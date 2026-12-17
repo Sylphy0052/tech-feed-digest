@@ -155,6 +155,9 @@ article .reason{color:#70d8c6;font-size:12px}
 .insight .kicker:before{content:"";display:inline-block;width:15px;height:2px;background:#55e2ca;vertical-align:middle;margin-right:9px}
 .insight button{font-size:12px;color:#84dbd5}
 .insight button:hover{background:transparent;color:white}
+#digest:not(:empty){margin-bottom:15px;border:1px solid var(--line);border-radius:10px;padding:13px 16px;background:#111e31}
+#digest .row{flex-wrap:wrap}
+#digest p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;line-height:1.85}
 .bar{background:#253249}.bar div{background:linear-gradient(90deg,#45debf,#7578ff);animation:grow .8s both;transform-origin:left}.delta{background:#133d3d;color:#7ce2c7}
 .trend{cursor:auto}
 dialog{box-shadow:0 25px 90px #0009,0 0 36px #3d93ff11;border:1px solid #364964;background:#111b2e}
@@ -220,7 +223,7 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 <button data-act="reset">デモをリセット</button><small><span id="info">サンプルデータを使用<br>再読み込みでリセット</span></small></footer></aside>
 <main>
 <section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span><div id="dates"></div></div>
-<div id="context"></div><div id="list"></div></section><section id="detail" aria-label="深掘り調査"></section>
+<div id="context"></div><div id="digest" aria-live="polite"></div><div id="list"></div></section><section id="detail" aria-label="深掘り調査"></section>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog><div id="toast" role="status"></div>
 <script>
@@ -1005,6 +1008,48 @@ async function find(){
  window.scrollTo(0,0)
 }
 function isNewOrStored(x){return !state.removed.includes(x.key)}
+let digest=null
+function digestInput(day){
+ const items=state.items.filter(x=>!x.members&&x.date===day)
+ const ready=items.filter(x=>x.summary?.trim()&&!x.summaryFailed)
+ const label='全取得元の'+items.length+'件中'+ready.length+'件が対象・未要約'+(items.length-ready.length)+'件'
+ return {ready,label,total:items.length,signature:JSON.stringify(items.map(x=>[x.key,x.summary,x.summaryFailed]))}
+}
+function digestView(){
+ if(digest&&digest.signature!==digestInput(digest.day).signature)digest=null
+ if(mode!=='feed')return ''
+ const {ready,label,total}=digestInput(date)
+ if(!total)return ''
+ const summary=digest?.day===date?digest.summary:''
+ return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small><span class="fill"></span>'+
+  btn('digest',summary?'作り直す':'作成する','','btn',ready.length?'':'disabled')+'</div>'+
+  (!ready.length?'<small>記事の「…」から個別に要約すると作成できます。</small>':'')+
+  (summary?'<p>'+esc(summary)+'</p>':'')
+}
+function digestBox(){
+ const {label}=digestInput(date)
+ box('日別ダイジェストを作成','<p>'+esc(date)+'（初回取得日）</p><p>'+label+'</p>'+
+  '<p class="note">'+(demo?'デモでは外部に送信せず、個別要約の冒頭を並べます。':
+   '絞り込みに関係なく、その日の個別要約をClaudeに送ります。本文や調査履歴は送りません。件数によっては複数回に分けて要約します。')+
+  '結果はこの画面だけに表示し、再読み込みで消えます。</p>','make-digest',demo?'作成する':'Claudeに送って作成')
+}
+async function makeDigest(){
+ const day=date
+ const {ready,signature}=digestInput(day)
+ modal.close()
+ if(digest?.day===day){
+  digest=null
+  $('digest').innerHTML=digestView()
+ }
+ progress('日別ダイジェストを作成中…')
+ await writing
+ if(failed||!ready.length||signature!==digestInput(day).signature)throw Error('対象が変わりました。再読み込みしてください。')
+ const summary=demo?ready.map(x=>x.summary.split('。')[0]+'。').join('\n'):
+  (await api('digest',{date:day,version})).summary
+ if(signature!==digestInput(day).signature)throw Error('対象が変わったため結果を破棄しました。')
+ digest={day,signature,summary}
+ toast(dateLabel(day)+'のダイジェストを作成しました')
+}
 function render(){
  navigation()
  const terms=preference()
@@ -1020,6 +1065,7 @@ function render(){
   mode==='search'?esc(notice):mode==='feed'&&terms.length?'おすすめ順　'+esc(terms.join(' ・ ')):''
  $('context').classList.toggle('signal',mode==='feed')
  if(mode==='feed')insight(list,terms)
+ $('digest').innerHTML=digestView()
  $('list').innerHTML=(mode==='trend'?trendView(list):list.map(card).join(''))||
   '<div class="empty"><b>表示できる項目がありません</b><p>取得元・日付・検索条件を変えてください。</p>'+
   btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import')+'</div>'
@@ -1159,6 +1205,8 @@ async function action(act,x,b){
  else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
  else switch(act){
  case 'status':return statusBox()
+ case 'digest':return digestBox()
+ case 'make-digest':await makeDigest();break
  case 'compose':return draftBox(x)
  case 'draft':return postDraft()
  case 'copy-draft':await navigator.clipboard.writeText($('draft-text').value);b.textContent='コピーしました';return
