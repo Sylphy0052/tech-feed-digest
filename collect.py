@@ -3,6 +3,7 @@ import hashlib
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from discovery import (OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
@@ -174,7 +175,12 @@ def update_kind(old, page):
     return "same"
 
 
-def collect(settings, state, current, deleted=None):
+def collect(settings, state, current, deleted=None, progress=None):
+    started = monotonic()
+    reports = {}
+    total_summary_time = 0
+    summary_count = 0
+    page_count = 0
     terms = settings["terms"][:8]
     while terms and len(" OR ".join(terms)) > QUERY_LIMIT:
         terms.pop()
@@ -185,29 +191,43 @@ def collect(settings, state, current, deleted=None):
     stop_reason = None
     if len(terms) < len(settings["terms"]):
         messages.append(f"検索文字数の上限により先頭{len(terms)}語を使用しました。")
-    for site in settings["sites"]:
-        count = updated = duplicates = 0
+    for index, site in enumerate(settings["sites"], 1):
+        site_start = monotonic()
+        count = updated = duplicates = summaries = fetched = 0
+        summary_time = 0
+        summary_failures = Counter()
+
+        def notify(stage):
+            if progress:
+                progress(dict(site=site, index=index, total=len(settings["sites"]), stage=stage,
+                              started=started, fetched=page_count, summaries=summary_count))
+
+        notify("取得中")
         failures = Counter()
         if not current():
             return None
         try:
             targets = subscriptions(settings, site)
         except ValueError as exc:
-            messages.append(f"{site} 設定失敗1件（{exc}）")
-            continue
-        if targets:
-            pages = feed_pages(site, targets, identify, removed, failures, current)
-        elif terms:
-            try:
-                pages = candidates(site, " OR ".join(terms), removed, failures, current)
-            except UsageLimitError as exc:
-                stop_reason = str(exc)
-                messages.append(f"{site} 検索失敗1件（{stop_reason}）")
-                break
+            failures["設定", str(exc)] += 1
+            pages = ()
         else:
-            messages.append(f"{site} 検索語なしのため検索しませんでした。")
-            continue
+            if targets:
+                pages = feed_pages(site, targets, identify, removed, failures, current)
+            elif terms:
+                try:
+                    pages = candidates(site, " OR ".join(terms), removed, failures, current)
+                except UsageLimitError as exc:
+                    stop_reason = str(exc)
+                    failures["検索", stop_reason] += 1
+                    pages = ()
+            else:
+                messages.append(f"{site} 検索語なしのため検索しませんでした。")
+                continue
         for page in pages:
+            fetched += 1
+            page_count += 1
+            notify("取得中")
             key = page["key"]
             if key in processed:
                 continue
@@ -235,13 +255,19 @@ def collect(settings, state, current, deleted=None):
                         changes.append(dict(key=old["key"], sources=sources))
                     continue
             page.update(s=site, summary="", tags=[], summaryFailed=False, excerpt=not page["fullText"])
+            notify("要約中")
+            summary_start = monotonic()
             try:
                 page.update(summarize(page["text"]))
             except ValueError as exc:
-                failures["要約", str(exc)] += 1
+                summary_failures["要約", str(exc)] += 1
                 page["summaryFailed"] = True
                 if isinstance(exc, UsageLimitError):
                     stop_reason = str(exc)
+            summary_time += monotonic() - summary_start
+            summaries += 1
+            summary_count += 1
+            notify("取得中")
             if old:
                 changes.append(dict(key=old["key"], before=revision(old), page=page, sources=sources))
                 updated += 1
@@ -253,9 +279,21 @@ def collect(settings, state, current, deleted=None):
                 count += 1
             if stop_reason:
                 break
-        status = failure_report(failures) or "失敗0件"
-        messages.append(f"{site} 新規{count}件・更新{updated}件・重複{duplicates}件・{status}")
+        elapsed = monotonic() - site_start
+        total_summary_time += summary_time
+        reason = failure_report(failures)
+        outcome = "中断" if stop_reason else ("取得失敗" if reason else "取得成功")
+        details = (f"取得{fetched}件（新着{count}件・更新{updated}件・重複{duplicates}件）"
+                   f"・取得失敗{failures.total()}件・要約{summaries}件（失敗{summary_failures.total()}件）"
+                   f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
+        errors = "、".join(filter(None, (reason, failure_report(summary_failures))))
+        reports[site] = dict(stamp=stamp(), success=not failures and not stop_reason,
+                             outcome=outcome, errors=errors, details=details)
+        messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
             break
-    return {"items": added, "changes": changes, "message": " / ".join(messages),
-            "stamp": stamp(), "stopReason": stop_reason}
+    elapsed = monotonic() - started
+    totals = (f"取得{page_count}件・要約{summary_count}件・計{elapsed:.1f}秒"
+              f"（取得等{elapsed - total_summary_time:.1f}秒・要約{total_summary_time:.1f}秒）")
+    return {"items": added, "changes": changes, "message": " / ".join([totals, *messages]),
+            "stamp": stamp(), "stopReason": stop_reason, "sites": reports}

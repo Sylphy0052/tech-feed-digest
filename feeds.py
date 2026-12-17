@@ -108,7 +108,9 @@ def feed_pages(site, targets, identify, removed, failures, current):
             failures["本文取得", str(exc)] += 1
             if "429" in str(exc):
                 break
+            if not page["text"]:
+                continue  # Already counted this article's fetch failure.
         if page["text"]:
             yield page
         else:
-            failures["要約", "本文も抜粋もありません。"] += 1
+            failures["本文取得", "本文も抜粋もありません。"] += 1
