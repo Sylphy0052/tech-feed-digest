@@ -7,7 +7,8 @@ from threading import Lock, Thread
 from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before, stamp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import OFFICIAL, UsageLimitError, article_path, daily_digest, search, summarize, investigate
+from discovery import (OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
+                       investigate, search, summarize)
 from reader import preview
 from notebook import destination, draft
 from library import answer
@@ -338,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise ValueError("入力形式を確認してください。")
             result = api(self.path.removeprefix("/"), payload)
+        except ResearchTimeout as exc:
+            result = {"timedOut": True, "pages": exc.pages, "notice": exc.notice}
         except (json.JSONDecodeError, UnicodeError, TypeError, KeyError):
             result = {"error": "入力形式を確認してください。"}
         except ValueError as exc:

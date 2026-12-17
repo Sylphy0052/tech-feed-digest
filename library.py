@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from contextlib import nullcontext
 
-from discovery import generate, public_sources
+from discovery import WebResearch, generate, public_sources
 
 EXCERPT_LIMIT = 700
 
@@ -105,7 +105,7 @@ def records(items, groups, tokens, scan, *, hybrid_query=None, check=None, cache
     return selected, report
 
 
-def summarize_group(rows, prompt, check):
+def summarize_group(rows, prompt, check, research):
     result = generate(
         '質問に日本語で回答してください。今回の資料だけを根拠にし、過去の会話は質問の解釈にだけ使う。'
         '期間の比較では対象期間と直前の期間を区別する。件数は集計に従い、部分資料の傾向を全体に広げない。'
@@ -114,7 +114,7 @@ def summarize_group(rows, prompt, check):
         '根拠がない場合は空配列。形式は[{"text":"要点","source":0,"quote":"引用"}]。',
         dict(prompt, 資料=[{"番号": i, "期間": row["ref"]["period"], "種別": row["ref"]["kind"],
                           "補足": row.get("info", ""), "内容": row["text"]} for i, row in enumerate(rows)]),
-        before_send=check)
+        before_send=check, research=research)
     if not isinstance(result, list):
         raise ValueError("回答形式を確認できません。再試行してください。")
     points = []
@@ -152,8 +152,9 @@ def answer(state, request, check, *, cache_path=None):
                                hybrid_query=hybrid_query, check=check, cache=cache)
     keys = sorted({key for row in rows for key in row["keys"]})
     notice = ""
-    if request.get("query"):
-        pages, notice = public_sources(request["query"], before_send=check)
+    research = WebResearch() if request.get("query") else None
+    if research:
+        pages, notice = public_sources(request["query"], research, before_send=check)
         for page in pages:
             ref = dict(name=page["title"], url=page["url"], kind="Web", period="期間外も含む")
             rows.append(dict(text=page["text"][:4000], info=page["title"], ref=ref))
@@ -161,22 +162,24 @@ def answer(state, request, check, *, cache_path=None):
     if not rows:
         raise ValueError("関連資料がありません。全件を選ぶか、期間や質問を変えてください。" + notice)
     try:
-        points = answer_points(rows, question, context, report, check)
+        points = answer_points(rows, question, context, report, check, research)
     except ValueError as exc:
         if notice:
             raise ValueError(f"{exc} {notice}") from exc
         raise
+    if research:
+        research.remaining()
     if notice:
         report.append(notice)
     return dict(points=points, keys=keys, report=report)
 
 
-def answer_points(rows, question, context, report, check):
+def answer_points(rows, question, context, report, check, research):
     prompt = {"質問": question, "直前の会話": context, "集計": report}
     while True:
         points = []
         for i in range(0, len(rows), 10):
-            points.extend(summarize_group(rows[i:i+10], prompt, check))
+            points.extend(summarize_group(rows[i:i+10], prompt, check, research))
         if not points:
             raise ValueError("資料から回答の根拠を確認できませんでした。")
         if len(rows) <= 10 or len(points) == 1:

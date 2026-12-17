@@ -1193,6 +1193,14 @@ function sampleAnswer(request){
  }
  return {points,keys:rows.map(x=>x.key),report:['デモ用の回答例です。実際の検索や集計は行いません。']}
 }
+function showResearchTimeout(result){
+ toast('')
+ const pages=result.pages.map(page=>'<p>'+link(page.url,page.title)+'</p>').join('')
+ box('Web調査を3分で打ち切りました',
+  '<p>本文を読めた公開ページは'+result.pages.length+'件です。</p>'+pages+
+  (result.notice?'<p>'+esc(result.notice)+'</p>':'')+
+  '<p class="note">回答は保存していません。以前の履歴はそのままです。</p>')
+}
 async function sendAsk(){
  const request=pendingAsk
  pendingAsk=null
@@ -1204,8 +1212,9 @@ async function sendAsk(){
  const before=version
  const result=demo?sampleAnswer(request):await api('answer',{...request,version})
  await writing
- if(failed||version!==before||result.keys.some(key=>state.removed.includes(key)))
+ if(failed||version!==before||(!result.timedOut&&result.keys.some(key=>state.removed.includes(key))))
   throw Error('保存内容が変わったため、回答を破棄しました。')
+ if(result.timedOut)return showResearchTimeout(result)
  const turn={question:request.question,scope:request.scope,query:request.query,stamp:now(),points:result.points,report:result.report}
  const previous=state.chats||[]
  const next={...chat,keys:[...new Set([...chat.keys,...result.keys])],turns:[...chat.turns,turn]}
@@ -1311,6 +1320,10 @@ async function research(x){
   if(x.history.length)points=[{...points.at(-1),text:'回答例　'+points.at(-1).text}]
  }else{
   const result=await api('research',{query:keywords,question,context})
+  if(result.timedOut){
+   if(present(x))showResearchTimeout(result)
+   return
+  }
   points=result.points
   limitNotice=result.notice
  }

@@ -252,13 +252,13 @@ def read_page(url, feed=False, limited_hosts=()):
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False, limited_hosts=()):
+def preview(url, *, feed=False, limited_hosts=(), timeout=15):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     try:
         args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
         request = json.dumps({"url": url, "limited_hosts": list(limited_hosts)})
         job = subprocess.run(args, input=request, text=True,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=min(15, timeout))
     except subprocess.TimeoutExpired as exc:
         raise ValueError("ページ取得の制限時間に達しました。") from exc
     if job.returncode:
