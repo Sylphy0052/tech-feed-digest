@@ -158,6 +158,23 @@ article .reason{color:#70d8c6;font-size:12px}
 #digest:not(:empty){margin-bottom:15px;border:1px solid var(--line);border-radius:10px;padding:13px 16px;background:#111e31}
 #digest .row{flex-wrap:wrap}
 #digest p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;line-height:1.85}
+#ask-panel,.exchange{padding:20px;border:1px solid var(--line);background:#111b2e;border-radius:14px;margin-bottom:16px}
+#ask-panel{background:linear-gradient(135deg,#142a38,#151c35)}
+#ask-panel .row,.exchange .row{flex-wrap:wrap}
+#ask-panel .row label{margin:0}
+#ask-panel [hidden]{display:none}
+#ask-panel textarea{margin:8px 0 12px}
+#ask-panel input[type=date]{width:152px}
+#ask-filters,#ask-web{margin-top:13px}
+#ask-filters .row+.row{margin:12px 0 5px}
+#ask-web input{width:100%}
+#ask-info{margin:12px 0;color:#9ed9dc}
+.exchange{overflow-wrap:anywhere}
+.exchange p{white-space:pre-wrap;line-height:1.85;margin:12px 0 4px}
+.exchange h3{font-size:17px;margin:5px 0}
+.exchange a{color:#7ae3d4;white-space:normal;text-align:left}
+.chat-row{display:block;width:100%;padding:13px;text-align:left;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.chat-row.active{background:#20334d;color:var(--blue)}
 .bar{background:#253249}.bar div{background:linear-gradient(90deg,#45debf,#7578ff);animation:grow .8s both;transform-origin:left}.delta{background:#133d3d;color:#7ce2c7}
 .trend{cursor:auto}
 dialog{box-shadow:0 25px 90px #0009,0 0 36px #3d93ff11;border:1px solid #364964;background:#111b2e}
@@ -223,7 +240,23 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 <button data-act="reset">デモをリセット</button><small><span id="info">サンプルデータを使用<br>再読み込みでリセット</span></small></footer></aside>
 <main>
 <section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span><div id="dates"></div></div>
-<div id="context"></div><div id="digest" aria-live="polite"></div><div id="list"></div></section><section id="detail" aria-label="深掘り調査"></section>
+<div id="context"></div><div id="digest" aria-live="polite"></div>
+<div id="ask-panel" hidden>
+ <div class="row"><b id="ask-heading">新しい質問</b><span class="fill"></span>
+ <select id="ask-scope" aria-label="参照範囲"><option value="local">収集データのみ</option><option value="web">Webのみ</option><option value="both">収集データとWeb</option></select></div>
+ <textarea id="ask-question" rows="3" maxlength="500" aria-label="質問" placeholder="例：最近のAIエージェント開発で、どんな課題が話題になった？"></textarea>
+ <div id="ask-filters">
+  <div class="row"><select id="ask-method" aria-label="資料の選び方"><option value="all">全件を分けて読む</option><option value="rank">関連資料を探す（各期間最大10件）</option></select>
+  <label><input type="checkbox" id="ask-star">お気に入りのみ</label></div>
+  <div class="row"><label>初回取得日　<input type="date" id="ask-from" aria-label="開始日"></label>〜
+  <input type="date" id="ask-to" aria-label="終了日"><label><input type="checkbox" id="ask-compare">直前の同期間と比較</label></div>
+  <small>日付は日本時間です。空欄なら全期間、取得元は左側で選べます。</small>
+ </div>
+ <label id="ask-web" hidden>Webに送る検索語<input id="ask-query" maxlength="200" placeholder="公開情報だけで入力してください"></label>
+ <p id="ask-info" aria-live="polite"></p>
+ <div class="row"><small id="ask-hint"></small><span class="fill"></span><button class="btn primary" data-act="ask-review">送信内容を確認</button></div>
+</div>
+<div id="list"></div></section><section id="detail" aria-label="深掘り調査"></section>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog><div id="toast" role="status"></div>
 <script>
@@ -553,7 +586,8 @@ const sites=Object.values(domains)
 function filterSites(){
  return ['',...sites.filter(s=>state.settings.sites.includes(s)||state.items.some(x=>x.s===s)||results.some(x=>x.s===s))]
 }
-const navNames={feed:'フィード',trend:'話題の傾向',star:'お気に入り',spark:'調査履歴'}
+paths.ask=paths.spark
+const navNames={feed:'フィード',ask:'AIに質問',trend:'話題の傾向',star:'お気に入り',spark:'調査履歴'}
 let today=demo?'2026-12-17':new Date(Date.now()+9*3600000).toISOString().slice(0,10)
 const shift=(iso,n)=>new Date(Date.parse(iso)+86400000*n).toISOString().slice(0,10)
 const dateLabel=d=>new Date(d).toLocaleDateString('ja-JP',{timeZone:'UTC',month:'long',day:'numeric',weekday:'short'})
@@ -610,6 +644,7 @@ function meta(x){
 }
 function visible(x){return !source||x.s===source}
 function base(){
+ if(mode==='ask')return state.items.filter(x=>!x.members)
  if(mode==='star')return state.items.filter(x=>x.star)
  if(mode==='spark')return state.items.filter(x=>x.history.length)
  if(mode==='search')return results
@@ -629,7 +664,7 @@ function navigation(){
   square('prev','left','前日','')+btn('days',dateLabel(date),'cal','')+square('next','right','翌日','',date===today?'disabled':'')+'</div>':''
  $('title').textContent=mode==='feed'?(date===today?'今日のフィード':'フィード'):navNames[mode]||'検索結果'
  $('status').textContent=busy||(state.runs.length?'最終取得 '+state.runs[0].stamp.slice(-5):'')|| (demo?'最終取得 09:42':'取得状況')
- $('count').textContent=entries.filter(visible).length+'件'
+ $('count').textContent=mode==='ask'?'':entries.filter(visible).length+'件'
 }
 for(const b of document.querySelectorAll('header .btn,footer button')){
  if(paths[b.dataset.act])b.insertAdjacentHTML('afterbegin',ico(b.dataset.act))
@@ -725,6 +760,7 @@ function merge(x){
  return existing
 }
 function removeItem(x){
+ state.chats=(state.chats||[]).filter(chat=>!chat.keys.includes(x.key))
  state.removed.push(x.key)
  if(x.articleKey&&x.articleKey!==x.key)state.removed.push(x.articleKey)
  state.items=state.items.filter(y=>y.key!==x.key)
@@ -1050,8 +1086,124 @@ async function makeDigest(){
  digest={day,signature,summary}
  toast(dateLabel(day)+'のダイジェストを作成しました')
 }
+let chatId='',pendingAsk=null
+const currentChat=()=>state.chats?.find(chat=>chat.id===chatId)
+const useLibrary=()=>$('ask-scope').value!=='web'
+const useWeb=()=>$('ask-scope').value!=='local'
+function askGroups(){
+ if(!useLibrary())return []
+ const start=$('ask-from').value,end=$('ask-to').value
+ if(start&&end&&start>end)throw Error('開始日は終了日以前にしてください。')
+ if(end>today||start>today)throw Error('今日までの日付を指定してください。')
+ const items=base().filter(x=>visible(x)&&(!$('ask-star').checked||x.star))
+ function group(from,to,label){
+  const keys=items.filter(x=>(!from||x.date>=from)&&(!to||x.date<=to)).map(x=>x.key)
+  return {keys,label:label+(from||to?(from||'最初')+'〜'+(to||'今日'):'全期間')}
+ }
+ const groups=[group(start,end,'対象　')]
+ if($('ask-compare').checked){
+  if(!start||!end)throw Error('比較する期間の開始日と終了日を選んでください。')
+  const days=(Date.parse(end)-Date.parse(start))/86400000+1
+  groups.push(group(shift(start,-days),shift(start,-1),'直前　'))
+ }
+ return groups
+}
+function askLabel(groups){
+ const filter=(source||'全取得元')+($('ask-star').checked?'・お気に入りのみ':'')
+ return [groups.length?filter:'',...groups.map(g=>g.label+'　'+g.keys.length+'件'),useWeb()?'Web検索':''].filter(Boolean).join(' ／ ')
+}
+function updateAsk(){
+ $('ask-filters').hidden=!useLibrary()
+ $('ask-web').hidden=!useWeb()
+ $('sources').hidden=!useLibrary()
+ $('sources').previousElementSibling.hidden=!useLibrary()
+ $('ask-hint').textContent=demo?'デモでは外部に送信しません。':'回答と出典をこのPCに保存します。'
+ try{$('ask-info').textContent=askLabel(askGroups())}
+ catch(e){$('ask-info').textContent=e.message}
+}
+$('ask-panel').oninput=updateAsk
+function exchange(turn){
+ return '<section class="exchange"><small>'+esc(turn.stamp)+'</small><h3>'+esc(turn.question)+'</h3>'+
+   '<small>'+esc(turn.scope)+(turn.query?' ／ 検索語　'+esc(turn.query):'')+'</small>'+
+  turn.report.map(r=>'<div><small>'+esc(r)+'</small></div>').join('')+
+  turn.points.map(p=>'<p>'+esc(p.text)+'</p>'+p.refs.map(ref=>'<div class="refs">'+
+   link(ref.url,ref.kind+'　'+(ref.date?ref.date+'　':'')+ref.name,'refurl')+'</div>').join('')).join('')+'</section>'
+}
+function renderChats(){
+ updateAsk()
+ const chat=currentChat()
+ $('ask-heading').textContent=chat?'追加質問（直前のやり取りを参照）':'新しい質問'
+ $('list').innerHTML=chat?[...chat.turns].reverse().map(exchange).join(''):
+  '<div class="empty"><b>保存した資料を横断して質問できます</b><p>傾向を調べるときは全件、特定の技術を探すときは関連資料を選んでください。</p></div>'
+ $('detail').innerHTML='<div class="ribbon"><h2>会話履歴</h2></div><div class="body">'+
+  btn('new-chat','新しい会話','ask')+(chat?btn('forget-chat','この会話を削除','trash','btn danger'):'')+
+  ((state.chats||[]).map((c,i)=>btn('chat-'+i,esc(c.turns[0].question)+'<br><small>'+esc(c.turns.at(-1).stamp)+'　'+c.turns.length+'往復</small>','','chat-row'+(c===chat?' active':''))).join('')||
+  '<p class="note">まだ会話はありません。</p>')+'</div>'
+}
+function confirmAsk(){
+ const question=$('ask-question').value.trim()
+ const query=useWeb()?$('ask-query').value.trim():''
+ if(!question)throw Error('質問を入力してください。')
+ if(useWeb()&&!query)throw Error('Webに送る検索語を入力してください。')
+ const groups=askGroups()
+ if(groups.length&&!groups.some(g=>g.keys.length))throw Error('対象が0件です。取得元や期間を変えてください。')
+ const scan=$('ask-method').value==='all'
+ const last=currentChat()?.turns.at(-1)
+ const context=last?[last.question,...last.points.map(p=>p.text)].join('\n').slice(0,3000):''
+ const scope=askLabel(groups)+(groups.length?' ／ '+(scan?'全件':'関連資料'):'')
+ pendingAsk={question,query,groups,scan,context,scope}
+ const local=groups.length?'<p class="note">'+(scan?'資料を10件ずつ読み、複数回に分けてまとめる場合があります。':'質問に含まれる語で各期間最大10件を選びます。')+
+  '記事・投稿のタイトル、取得元、初回取得日、要約と本文の一部、関連する調査履歴の質問と要点を使います。非公開の投稿も含みます。</p>':''
+ box('質問と送信内容の確認','<p>'+esc(question)+'</p><p class="hint">'+esc(scope)+'</p>'+local+
+  (query?'<p>Web検索に送る語　'+esc(query)+'</p><small>非公開の情報を含めないでください。</small>':'')+
+  '<p class="note">'+(demo?'デモはサンプル回答を表示します。外部には送信しません。':
+  '質問と資料'+(context?'、直前の質問と回答':'')+'をClaudeに送ります。会話と出典はPCに保存します。')+'</p>',
+  'send-ask',demo?'回答例を見る':'送信して質問')
+}
+function sampleAnswer(request){
+ const rows=request.groups.flatMap(g=>g.keys.map(k=>state.items.find(x=>x.key===k)))
+ const points=rows.slice(0,3).map(x=>({text:'回答例　'+(x.summary||x.text),refs:[{name:x.title,url:x.url,kind:'収集',date:x.date}]}))
+ if(request.query){
+  const p=demoItems[0].points[0]
+  points.push({text:'Webの回答例　'+p.text,refs:[{...p,kind:'Web'}]})
+ }
+ return {points,keys:rows.map(x=>x.key),report:['デモ用の回答例です。実際の検索や集計は行いません。']}
+}
+async function sendAsk(){
+ const request=pendingAsk
+ pendingAsk=null
+ modal.close()
+ progress('回答を作成中…')
+ const chat=currentChat()||{id:crypto.randomUUID(),keys:[],turns:[]}
+ await writing
+ if(failed)throw Error('保存状態を確認してください。')
+ const before=version
+ const result=demo?sampleAnswer(request):await api('answer',{...request,version})
+ await writing
+ if(failed||version!==before||result.keys.some(key=>state.removed.includes(key)))
+  throw Error('保存内容が変わったため、回答を破棄しました。')
+ const turn={question:request.question,scope:request.scope,query:request.query,stamp:now(),points:result.points,report:result.report}
+ const previous=state.chats||[]
+ const next={...chat,keys:[...new Set([...chat.keys,...result.keys])],turns:[...chat.turns,turn]}
+ state.chats=[next,...previous.filter(c=>c.id!==chat.id)]
+ try{await save()}catch(error){state.chats=previous;throw error}
+ chatId=chat.id
+ if($('ask-question').value.trim()===request.question)$('ask-question').value=''
+ if($('ask-query').value.trim()===request.query)$('ask-query').value=''
+ toast('会話履歴に回答を追加しました')
+}
+
 function render(){
  navigation()
+ $('sources').hidden=false
+ $('sources').previousElementSibling.hidden=false
+ $('ask-panel').hidden=mode!=='ask'
+ $('detail').setAttribute('aria-label',mode==='ask'?'会話履歴':'深掘り調査')
+ if(mode==='ask'){
+  $('context').innerHTML=''
+  $('digest').innerHTML=''
+  return renderChats()
+ }
  const terms=preference()
  const entries=base().filter(visible)
  const list=mode==='feed'?ranked(entries,terms):[...entries]
@@ -1200,17 +1352,29 @@ function statusBox(){
 }
 async function action(act,x,b){
  if(act.startsWith('mode-'))changeView(act.slice(5))
+ else if(act.startsWith('chat-')){
+  chatId=state.chats[+act.slice(5)].id
+  $('ask-question').value=''
+  $('ask-query').value=''
+ }
  else if(act.startsWith('site-')){source=filterSites()[+act.slice(5)];active=null;trendRoot=null}
  else if(act.startsWith('period-')){period=+act.slice(7);trendRoot=null}
  else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
  else switch(act){
  case 'status':return statusBox()
+ case 'ask-review':return confirmAsk()
+ case 'send-ask':await sendAsk();break
+ case 'new-chat':chatId='';$('ask-question').value='';$('ask-query').value='';break
+ case 'forget-chat':return box('この会話を削除しますか？','<p>質問、回答、出典をすべて削除します。元の記事は残ります。</p>','erase-chat','削除する')
+ case 'erase-chat':
+  state.chats=state.chats.filter(c=>c.id!==chatId)
+  modal.close();chatId='';await save();break
  case 'digest':return digestBox()
  case 'make-digest':await makeDigest();break
  case 'compose':return draftBox(x)
  case 'draft':return postDraft()
  case 'copy-draft':await navigator.clipboard.writeText($('draft-text').value);b.textContent='コピーしました';return
- case 'close':return modal.close()
+ case 'close':pendingAsk=null;return modal.close()
  case 'reset':return location.reload()
  case 'days':
   return box('初回取得日','<input type="date" id="day" min="2000-01-01" max="'+today+'" value="'+date+'">','jump','表示')
@@ -1239,7 +1403,7 @@ async function action(act,x,b){
  case 'approve':await research(chosen);break
  case 'copy':await navigator.clipboard.writeText(b.dataset.url);return toast('URLをコピーしました')
  case 'options':return options(x)
- case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴を削除し、再登録を防ぐ識別情報だけを残します。','delete','削除する')
+ case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴と、この項目を使ったAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
  case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
  case 'import':return importDialog()
  case 'load':await importFile();break
@@ -1393,13 +1557,13 @@ function dailyOptions(){
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 async function refreshDaily(){
- if(busy||failed||modal.open||$('follow')?.value||document.hidden)return
+ if(busy||failed||modal.open||$('follow')?.value||document.hidden||$('ask-question').value||$('ask-query').value)return
  const before=version
  try{
   const remote=await api('version')
   if(remote.version===before||busy||modal.open)return
   const data=await api('load')
-  if(version!==before||busy||modal.open||$('follow')?.value)return
+  if(version!==before||busy||modal.open||$('follow')?.value||$('ask-question').value||$('ask-query').value)return
   loadState(data);changeView('feed');render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}

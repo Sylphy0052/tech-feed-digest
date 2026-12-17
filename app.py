@@ -10,6 +10,7 @@ from pathlib import Path
 from discovery import OFFICIAL, article_path, daily_digest, search, summarize, investigate
 from reader import preview
 from notebook import destination, draft
+from library import answer
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -18,6 +19,7 @@ HOME = Path.home() / ".local/share/tech-feed-digest"
 LIMIT = 32 * 1024 * 1024
 COLLECTION_LOCK = Lock()
 DIGEST_LOCK = Lock()
+ANSWER_LOCK = Lock()
 
 
 def append_history(state, item, entry):
@@ -174,32 +176,35 @@ def schedule():
         time.sleep(60)
 
 
-def make_digest(payload):
-    day = payload["date"]
+def from_saved_data(command, payload):
     version = payload["version"]
 
     def check_version():
         if store("version", {})["version"] != version:
-            raise ValueError("保存内容が変わりました。再読み込みしてから作成してください。")
+            raise ValueError("保存内容が変わりました。再読み込みしてからやり直してください。")
 
     check_version()
-    state = store("load", {})["state"]
-    items = state["items"] if state else []
-    summaries = [x["summary"] for x in items if x["date"] == day and not x.get("members")
-                 and x.get("summary", "").strip() and not x.get("summaryFailed")]
-    summary = daily_digest(summaries, check_version)
+    state = store("load", {})["state"] or {"items": []}
+    if command == "answer":
+        result = answer(state, payload, check_version)
+    else:
+        summaries = [x["summary"] for x in state["items"]
+                     if x["date"] == payload["date"] and not x.get("members")
+                     and x.get("summary", "").strip() and not x.get("summaryFailed")]
+        result = {"summary": daily_digest(summaries, check_version)}
     check_version()
-    return {"summary": summary}
+    return result
 
 
 def api(command, payload):
-    if command == "digest":
-        if not DIGEST_LOCK.acquire(blocking=False):
-            raise ValueError("日別ダイジェストを作成中です。")
+    if command in ("digest", "answer"):
+        lock = ANSWER_LOCK if command == "answer" else DIGEST_LOCK
+        if not lock.acquire(blocking=False):
+            raise ValueError("同じ処理を実行中です。")
         try:
-            return make_digest(payload)
+            return from_saved_data(command, payload)
         finally:
-            DIGEST_LOCK.release()
+            lock.release()
     if command == "destination":
         return {"host": destination().netloc}
     if command == "draft":
