@@ -814,12 +814,19 @@ function grouped(items){
  }
  return [...groups.entries()].sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0],'ja'))
 }
-function interests(){
- return grouped(state.items.filter(x=>!x.members&&(x.star||x.saved.some(s=>['ブックマーク','ストック','いいね'].includes(s)))))
+function interests(items=state.items){
+ return grouped(items.filter(x=>!x.members&&(x.star||x.saved.some(s=>['ブックマーク','ストック','いいね'].includes(s)))))
   .filter(([,evidence])=>evidence.length>=2)
 }
-function preference(settings=state.settings){
- const inferred=settings.auto?interests().map(([term])=>term):[]
+// Imported posts can contribute to local recommendations, never to automatic Web queries.
+function publicArticle(x){
+ return x&&!x.members&&x.saved.length===0
+}
+function searchTerms(settings=state.settings){
+ return preference(settings,state.items.filter(publicArticle))
+}
+function preference(settings=state.settings,items=state.items){
+ const inferred=settings.auto?interests(items).map(([term])=>term):[]
  const terms=[...new Set([...settings.include,...inferred])]
  const selected=[]
  for(const term of terms){
@@ -895,7 +902,7 @@ function readSettings(){
 }
 function previewSettings(){
  const prefs=readSettings()
- const terms=preference(prefs)
+ const terms=searchTerms(prefs)
  $('preview').textContent=searchSites(prefs).length?
   '公開検索の語（最大8件、区切りを含めて350文字まで）　'+(terms.join('、')||'なし。公開検索を行うには追加語を入力してください。'):
   'フィードの直接取得に検索語は不要です。'
@@ -904,7 +911,7 @@ function settingsBox(){
  const prefs=state.settings
  const evidence=interests().map(([term,items])=>'<details><summary>'+esc(term)+' · '+items.length+'件</summary>'+
   items.map(x=>'<div class="note">'+esc([x.s,...x.saved,x.star?'星':''].filter(Boolean).join(' / '))+'<br>'+esc(x.title)+'</div>').join('')+'</details>').join('')
- box('取得設定','<p>保存と星に共通する話題を次回の取得とおすすめ順に反映します。除外語、追加語、推測の順に優先します。</p>'+
+ box('取得設定','<p>興味の推測を使うと、星を付けた公開記事2件以上に共通する語が公開検索の候補になります。取り込んだ投稿からは検索語を推測しません。除外語、追加語、推測の順に優先します。</p>'+
  '<div class="row"><b>LLM公式サイト</b>'+btn('official-only','公式だけを選択','','text')+'</div>'+
  sourceChoices(prefs,official)+'<label>技術記事・投稿</label>'+sourceChoices(prefs,community)+
  '<p class="note">ここで選んだ取得元を新着検索、手動取得、定期実行に使います。</p>'+
@@ -917,7 +924,7 @@ function settingsBox(){
  '<div class="hint" id="preview"></div>'+dailyOptions()+
  (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
  '<p class="note">資料のベクトルをこのPCに保存します。チェックを外して保存するか、記事を削除すると、保存したベクトルをすべて消去します。</p>')+
- '<b>推測の根拠</b>'+
+ '<b>おすすめの根拠</b><p class="note">PC内のおすすめには、取り込んだいいねやブックマーク、ストックも反映します。公開検索に使いたい語は「追加語」に入力してください。</p>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()
@@ -928,6 +935,9 @@ function settingsBox(){
  for(const id of ['auto','include','exclude',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
  previewSettings()
 }
+function dailyTerms(daily){
+ return daily.publicTermsOnly===true?daily.terms:daily.terms.filter(term=>state.settings.include.includes(term))
+}
 function showCollection(scheduled=false){
  const daily=state.settings.daily
  if(scheduled&&!daily){
@@ -936,7 +946,7 @@ function showCollection(scheduled=false){
  }
  const prefs=scheduled?daily:state.settings
  const {exclude}=prefs
- const terms=scheduled?daily.terms:preference()
+ const terms=scheduled?dailyTerms(daily):searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  box(scheduled?'調査実行':'取得・要約',
  (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
@@ -1263,12 +1273,16 @@ async function previewBox(value,site){
 }
 function researchBox(x,question=''){
  chosen=x
- const terms=x.tags.slice(0,3).join(' ')||(!x.saved.length?x.title.slice(0,80):'')
+ const canSuggest=x.members?x.members.every(key=>publicArticle(state.items.find(item=>item.key===key))):publicArticle(x)
+ const terms=canSuggest?(x.tags.slice(0,3).join(' ')||x.title.slice(0,80)):''
  box(question?'追加調査の確認':'深掘り調査','<p>'+esc(x.title)+'</p>'+
   '<label>質問・依頼<textarea rows="3" maxlength="500" id="question">'+esc(question||'概要と背景を、具体例を交えて教えてください。')+'</textarea></label>'+
-  '<label>外部に送る検索語<input id="keywords" maxlength="200" value="'+esc(terms)+'"></label>'+
+  '<label>外部に送る検索語<input id="keywords" maxlength="200" placeholder="公開してよい検索語を入力" value="'+esc(terms)+'"></label>'+
   '<p class="note">検索語には非公開の本文や個人情報を含めないでください。'+
-  (demo?'デモでは質問に応じた回答例を表示します。':'検索後、記事や以前の回答、質問と公開資料をClaudeに送ります。')+'</p>',
+  (demo?'デモでは質問に応じた回答例を表示します。':
+   '検索後、質問、直近2回までのやり取り、公開資料をClaudeに送ります。'+
+   (x.members?'話題名と各記事のタイトルも送ります。':'投稿や記事のタイトル、要約、本文（先頭から最大2,500文字）も送ります。')+
+   '送信できない情報が含まれる場合は「閉じる」を押してください。')+'</p>',
   'approve','確認して調査')
 }
 function present(x){
@@ -1432,9 +1446,9 @@ async function action(act,x,b){
   validateFeeds(prefs.feeds)
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
   if($('daily').checked){
-   const terms=preference(prefs)
+   const terms=searchTerms(prefs)
    if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
-   prefs.daily={sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
+   prefs.daily={publicTermsOnly:true,sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
   }
   state.settings=prefs;modal.close();await save();toast('設定を保存しました');break
  }
@@ -1512,7 +1526,7 @@ async function collect(scheduled=false){
  const daily=state.settings.daily
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
- const terms=scheduled?daily.terms:preference()
+ const terms=scheduled?dailyTerms(daily):searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  let added=0,updated=0,report
  if(demo){
@@ -1560,10 +1574,12 @@ async function updateSummary(x){
 }
 function dailyOptions(){
  const daily=state.settings.daily
+ const terms=daily?dailyTerms(daily):[]
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
-  (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+(daily.terms.length?' ／ '+esc(daily.terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
+  (daily&&terms.length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+(terms.length?' ／ '+esc(terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){

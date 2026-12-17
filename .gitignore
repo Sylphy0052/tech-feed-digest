@@ -3,3 +3,6 @@ __pycache__/
 .env
 data/
 *.local.json
+
+docs/issue/
+docs/mr/
