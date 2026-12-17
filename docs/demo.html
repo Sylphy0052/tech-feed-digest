@@ -321,5 +321,83 @@ async function importFile(){
  toast('新規'+added+'件、既存'+(entries.length-added-skipped-removed)+'件、形式不備'+skipped+'件、削除済み'+removed+'件')
 }
 
+const words=s=>[...new Set(s.toLowerCase().split(/[,、\n]/).map(t=>t.trim()).filter(Boolean))]
+const searchable=x=>[x.title,x.summary,x.text,...x.tags].join(' ').toLowerCase()
+function topics(x){
+ const tech=x.title.match(/[a-z][a-z0-9.+#-]{1,25}/gi)||[]
+ return [...new Set([...tagsOf(x),...tech.map(t=>t.toLowerCase())])]
+}
+function grouped(items){
+ const groups=new Map()
+ for(const x of items)for(const term of topics(x)){
+   if(!groups.has(term))groups.set(term,[])
+   groups.get(term).push(x)
+ }
+ return [...groups.entries()].sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0],'ja'))
+}
+function interests(){
+ return grouped(state.items.filter(x=>!x.members&&(x.star||x.saved.some(s=>['ブックマーク','ストック','いいね'].includes(s)))))
+  .filter(([,evidence])=>evidence.length>=2)
+}
+function preference(settings=state.settings){
+ const inferred=settings.auto?interests().map(([term])=>term):[]
+ const terms=[...new Set([...settings.include,...inferred])]
+ return terms.filter(t=>!settings.exclude.some(v=>t.includes(v))).slice(0,8)
+}
+function matches(x,terms){return terms.filter(t=>searchable(x).includes(t))}
+function priority(x,terms){
+ if(matches(x,state.settings.exclude).length)return []
+ return matches(x,terms)
+}
+function ranked(list,terms){
+ const weights=new Map(list.map(x=>[x,priority(x,terms)]))
+ const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
+ return [...list].sort((a,b)=>score(b)-score(a)||(b.date+b.time).localeCompare(a.date+a.time))
+}
+function readSettings(){
+ return {sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
+  include:words($('include').value),exclude:words($('exclude').value)}
+}
+function previewSettings(){
+ const prefs=readSettings()
+ $('preview').textContent='次回の取得語（最大8件）　'+(preference(prefs).join('、')||'なし。追加語を入力してください。')
+}
+function settingsBox(){
+ const prefs=state.settings
+ const evidence=interests().map(([term,items])=>'<details><summary>'+esc(term)+' · '+items.length+'件</summary>'+
+  items.map(x=>'<div class="note">'+esc([x.s,...x.saved,x.star?'星':''].filter(Boolean).join(' / '))+'<br>'+esc(x.title)+'</div>').join('')+'</details>').join('')
+ box('取得設定','<p>保存と星に共通する話題を次回の取得とおすすめ順に反映します。除外語、追加語、推測の順に優先します。</p>'+
+ '<label>取得元</label>'+sites.map((s,i)=>'<label class="check"><input type="checkbox" id="check'+i+'" '+(prefs.sites.includes(s)?'checked':'')+'>'+s+'</label>').join('')+
+ '<label><input type="checkbox" id="auto" '+(prefs.auto?'checked':'')+'> 興味の推測を使う</label>'+
+ '<label>追加語（カンマ区切り）<input id="include" maxlength="100" value="'+esc(prefs.include.join(', '))+'" placeholder="例：TypeScript, CSS"></label>'+
+ '<label>除外語<input id="exclude" maxlength="100" value="'+esc(prefs.exclude.join(', '))+'"></label>'+
+ '<div class="hint" id="preview"></div><b>推測の根拠</b>'+
+ (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
+ for(const id of ['auto','include','exclude'])$(id).oninput=previewSettings
+ previewSettings()
+}
+function showCollection(){
+ const terms=preference()
+ if(!terms.length)return settingsBox()
+ box('次回の取得条件','<p>'+esc(state.settings.sites.join('・'))+'で次の語を検索します。</p>'+
+ '<div class="hint">'+esc(terms.join('、'))+'</div><p>検索語に非公開の情報を含めないでください。変更する場合は取得設定を開いてください。</p>'+
+ '<p class="note">'+(demo?'デモではサンプルだけを検索します。':'Claude Codeで各サイトを検索します。最大6件の公開記事を取り込み、取得した本文や抜粋をClaudeに送って要約します。')+'</p>',
+ 'collect','確認して取得・要約')
+}
+function card(x){
+ const marked=x.star?'お気に入りを解除':'お気に入りに登録'
+ const badge=x.saved.length?'<small>'+esc(x.saved.join('・'))+'</small>':''
+ const reason=mode==='feed'?priority(x,preference()):[]
+ const action=x.history.length?btn('show','調査結果','spark','text invest'):btn('research','調査する','spark','text invest')
+ return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
+  '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
+  (x.members?'':square('star','star',marked,'star'+(x.star?' on':''),'aria-pressed="'+Boolean(x.star)+'"'))+'</div>'+
+  '<h2>'+esc(x.title)+'</h2><p>'+esc(x.summary||x.text.slice(0,145))+'</p>'+
+  (reason.length?'<p class="reason">おすすめの理由　'+esc(reason.join('・'))+'</p>':'')+
+  '<div class="row actions">'+x.tags.slice(0,2).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
+  '<span class="fill"></span>'+(x.members?'':x.example?btn('original','原文例','out','text'):link(x.url,'原文'))+
+  action+square('options','more','その他の操作')+'</div></article>'
+}
+
 </script>
 </body></html>
