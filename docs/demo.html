@@ -1074,8 +1074,9 @@ async function action(act,x,b){
 }
 async function dispatch(act,x,b){
  if(failed&&act!=='close')return toast('変更を保存できません。再読み込みしてください。')
+ const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','prev','next'].includes(act)
  if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
- if(busy&&!['close','status','options','confirm','delete','show','copy'].includes(act))
+ if(busy&&!browsing&&!['close','status','options','confirm','delete','show','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
  const owner=!busy
  try{
