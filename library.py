@@ -27,7 +27,9 @@ def excerpt(body, hits):
     # the final window doesn't line up with the 100-character stride.
     first = min(last, max(0, min(hits.values()) - 200))
     best, coverage = first, 0
-    for start in (first, *range(0, last, 100), last):
+    # Two terms can fit together only between strides. Also try their offsets.
+    offsets = sorted({pos for pos in hits.values() if 0 < pos < last and pos % 100})
+    for start in (first, *range(0, last, 100), last, *offsets):
         window = body[start:start + EXCERPT_LIMIT].lower()
         count = sum(token in window for token in hits)
         if count > coverage:
@@ -46,7 +48,7 @@ def material(item, tokens, period):
     hits = {t: pos for t in tokens if (pos := folded.find(t)) >= 0}
     score = sum(3 for t in tokens if t in header) + len(hits)
     source = dict(name=title, url=item["url"], kind="収集", date=item["date"], period=period)
-    return dict(text=summary[:900] + "\n" + excerpt(body, hits),
+    return dict(text=summary[:900], body=body, hits=hits,
                 info=f'{item["s"]} {item["date"]} {title}', ref=source,
                 score=score, keys=[item["key"]])
 
@@ -78,6 +80,9 @@ def records(items, groups, tokens, scan):
         if not scan:
             rows.sort(key=lambda row: -row["score"])
             rows = [row for row in rows if row["score"]][:10]
+        for row in rows:
+            if "body" in row:
+                row["text"] += "\n" + excerpt(row.pop("body"), row.pop("hits"))
         selected.extend(rows)
         counts = "、".join(f"{s} {n}件" for s, n in sites.items())
         report.append(f'{period}　記事・投稿{sum(sites.values())}件' +
