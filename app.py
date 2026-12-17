@@ -58,7 +58,12 @@ def apply_collection(state, settings, today, result, immediate=False):
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
         updated += 1
     known = known_keys(state)
-    state["items"][:0] = [x for x in result["items"] if not seen_before(x["url"], known)]
+    additions = []
+    for item in result["items"]:
+        if not seen_before(item["url"], known):
+            additions.append(item)
+            known.add(item["key"])
+    state["items"][:0] = additions
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
     state["runs"] = [report] + state["runs"][:29]
