@@ -157,7 +157,7 @@ def update_kind(old, page):
     # as fullText=False. Never replace ambiguous legacy text with an excerpt.
     if not page["fullText"] and not old.get("excerpt"):
         return "same"
-    if page["fullText"] and old.get("fullText") is False:
+    if page["fullText"] and old.get("fullText") is False and (old.get("excerpt") or old.get("saved")):
         return "summarize"
     if page["text"][:SUMMARY_LIMIT] != old.get("text", "")[:SUMMARY_LIMIT]:
         return "summarize"
