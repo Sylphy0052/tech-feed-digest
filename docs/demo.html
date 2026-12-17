@@ -791,7 +791,9 @@ function priority(x,terms){
 function ranked(list,terms){
  const weights=new Map(list.map(x=>[x,priority(x,terms)]))
  const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
- return [...list].sort((a,b)=>score(b)-score(a)||(b.date+b.time).localeCompare(a.date+a.time))
+ const published=x=>Object.values(official).includes(x.s)?x.posted||'':x.date
+ return [...list].sort((a,b)=>score(b)-score(a)||published(b).localeCompare(published(a))||
+  (b.date+b.time).localeCompare(a.date+a.time))
 }
 function sourceChoices(prefs,group){
  return Object.entries(group).map(([host,name])=>{
