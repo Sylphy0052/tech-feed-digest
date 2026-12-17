@@ -56,6 +56,7 @@ def material(item, tokens, period):
 def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
     selected = []
     report = []
+    used_batches = set()
     for group in groups:
         keys = set(group["keys"])
         period = group["label"]
@@ -79,7 +80,7 @@ def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
                                      keys=[item["key"], *item.get("members", [])]))
         if hybrid_query:
             from hybrid import rank
-            rows = rank(rows, hybrid_query, check)
+            rows = rank(rows, hybrid_query, check, used_batches)
         elif not scan:
             rows.sort(key=lambda row: -row["score"])
             rows = [row for row in rows if row["score"]][:10]

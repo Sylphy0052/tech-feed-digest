@@ -66,7 +66,9 @@ def vectors(texts):
         raise ValueError("ローカルで意味検索を実行できません。" + SETUP) from exc
 
 
-def similarities(question, rows, check):
+def similarities(question, rows, check, used_batches=None):
+    if used_batches is None:
+        used_batches = set()
     cache = _passage_cache
     query = vectors(["query: " + question])[0]
     scores = []
@@ -77,20 +79,25 @@ def similarities(question, rows, check):
                  for row in rows[start:start + BATCH_SIZE]]
         # Quantized inference can depend on the other inputs in the batch.
         key = tuple(sha256(text.encode()).digest() for text in texts)
-        if key in cache:
+        batch = cache.get(key)
+        if batch is None:
+            batch = vectors(texts)
+        # Pin the first distinct batches across both periods. Otherwise a
+        # repeated scan one batch over capacity evicts every upcoming hit.
+        if len(used_batches) < MAX_BATCHES:
+            used_batches.add(key)
+            cache[key] = batch
             cache.move_to_end(key)
-        else:
-            cache[key] = vectors(texts)
             if len(cache) > MAX_BATCHES:
                 cache.popitem(last=False)
-        scores.extend((cache[key] @ query).tolist())
+        scores.extend((batch @ query).tolist())
     return scores
 
 
-def rank(rows, question, check):
+def rank(rows, question, check, used_batches=None):
     if not rows:
         return []
-    scores = similarities(question, rows, check)
+    scores = similarities(question, rows, check, used_batches)
     lexical = sorted((i for i, row in enumerate(rows) if row["score"]), key=lambda i: -rows[i]["score"])
     semantic = sorted(range(len(rows)), key=lambda i: -scores[i])
     # A small RRF constant keeps a top semantic hit competitive even when
