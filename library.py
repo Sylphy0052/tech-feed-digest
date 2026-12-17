@@ -63,7 +63,9 @@ def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
     report = []
     # Reward contiguous matches without changing keyword-only results or excerpt selection.
     phrases = japanese_terms(hybrid_query, 4) if hybrid_query else ()
-    used_batches = set()
+    if hybrid_query:
+        from hybrid import SearchCache, rank
+        cache = SearchCache()
     for group in groups:
         keys = set(group["keys"])
         period = group["label"]
@@ -87,8 +89,7 @@ def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
                     rows.append(dict(text=point["text"], info=entry["question"], score=score, ref=ref,
                                      keys=[item["key"], *item.get("members", [])]))
         if hybrid_query:
-            from hybrid import rank
-            rows = rank(rows, hybrid_query, check, used_batches)
+            rows = rank(rows, hybrid_query, check, cache)
         elif not scan:
             rows.sort(key=lambda row: -row["score"])
             rows = [row for row in rows if row["score"]][:10]
