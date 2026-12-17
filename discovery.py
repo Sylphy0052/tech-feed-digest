@@ -234,9 +234,9 @@ def generate(instruction, data, *, before_send=None, research=None):
         raise ValueError("AIの回答形式を確認できません。再試行してください。") from error
 
 
-def summarize(text):
+def summarize(text, *, before_send=None):
     result = generate('目的・方法・結果が本文なしで分かるように約3行で要約し、話題を抽出。'
-                      '{"summary":"...","tags":["技術名"]}', text[:SUMMARY_LIMIT])
+                      '{"summary":"...","tags":["技術名"]}', text[:SUMMARY_LIMIT], before_send=before_send)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str) or not result["summary"].strip():
         raise ValueError("要約を取得できません。")
     tags = result.get("tags")

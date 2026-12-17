@@ -280,7 +280,17 @@ def api(command, payload):
         page["key"] = identify(page["url"])
         return page
     if command == "summarize":
-        return summarize(payload["text"])
+        def check_version():
+            if payload.get("version") != store("version", {})["version"]:
+                raise ValueError("保存内容が変わりました。再読み込みしてからやり直してください。")
+
+        try:
+            return summarize(payload["text"], before_send=check_version)
+        except UsageLimitError as exc:
+            return {"failure": str(exc), "stopped": True}
+        except ValueError as exc:
+            check_version()
+            return {"failure": str(exc)}
     if command == "research":
         return investigate(payload)
     if command == "search":

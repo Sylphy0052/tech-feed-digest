@@ -736,7 +736,7 @@ function importEntry(row){
  }
  const kinds=savedKinds[provider(u)]
  if(!kinds)return {reason:'urlはZenn・Qiita・Xのいずれかにしてください。'}
- if(typeof row.text!=='string'||!row.text.trim())return {reason:'textに本文または抜粋を入力してください。'}
+ if(typeof row.text!=='string'||!row.text.slice(0,32000).trim())return {reason:'textに本文または抜粋を入力してください。'}
  if(!kinds.includes(row.saved))return {reason:'savedは「'+kinds.join('」「')+'」から選んでください。'}
  for(const field of ['title','user','posted']){
   if(row[field]!=null&&typeof row[field]!=='string')return {reason:field+'は文字列で指定してください。'}
@@ -746,9 +746,10 @@ function importEntry(row){
 async function normalize(row,importURL=null){
  const u=importURL||publicURL(row.url),s=provider(u)
  const key=(!importURL&&row.key)||await keyFor(u)
- const text=String(row.text||'').trim().slice(0,32000)
- const title=String(row.title||'').trim().slice(0,200)||text.slice(0,200)
- if(!text)throw Error('本文を確認できません。')
+ const raw=String(row.text||'')
+ const text=Array.from(importURL?raw.trimEnd():raw.trim()).slice(0,32000).join('')
+ if(!text.trim())throw Error('本文を確認できません。')
+ const title=Array.from(String(row.title||'').trim()||text).slice(0,200).join('')
  return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
    date:now().slice(0,10),time:now().slice(-5),posted:String(row.posted||'').slice(0,35),
    tags:Array.isArray(row.tags)?row.tags.slice(0,15).filter(t=>typeof t==='string').map(t=>t.slice(0,42)):[],
@@ -760,17 +761,36 @@ function merge(x){
  if(!existing){state.items.unshift(x);return x}
  existing.saved=[...new Set([...existing.saved,...x.saved])]
  existing.tags=[...new Set([...existing.tags,...x.tags])]
- if(x.saved.length&&x.fullText&&!x.example){
-  existing.fullText=true
-  existing.excerpt=false
-  if(x.text!==existing.text){
-   existing.text=x.text
-   existing.title=x.title
-   existing.summary=''
-   existing.summaryFailed=false
-  }
- }
  return existing
+}
+// Compare Unicode characters, matching discovery.summarize.
+const summaryInput=text=>Array.from(text).slice(0,18000).join('')
+function mergeImports(entries){
+ // Choose the final input before invalidating any existing summary.
+ const unique=new Map()
+ let removed=0,added=0
+ for(const x of entries){
+  if(state.removed.includes(x.key)){removed++;continue}
+  const prior=unique.get(x.key)
+  if(!prior){unique.set(x.key,x);continue}
+  const item=prior.fullText&&!x.fullText?prior:x
+  item.saved=[...new Set([...prior.saved,...x.saved])]
+  item.tags=[...new Set([...prior.tags,...x.tags])]
+  unique.set(x.key,item)
+ }
+ const targets=[]
+ for(const x of unique.values()){
+  const item=merge(x)
+  if(item===x){added++;targets.push(item);continue}
+  if(x.example||(!x.fullText&&!item.excerpt))continue
+  if((x.fullText&&!item.fullText)||summaryInput(x.text)!==summaryInput(item.text)){
+   item.summary=''
+   item.summaryFailed=false
+   targets.push(item)
+  }
+  Object.assign(item,{text:x.text,title:x.title,fullText:x.fullText,excerpt:x.excerpt})
+ }
+ return {added,removed,targets}
 }
 function removeItem(x){
  state.chats=(state.chats||[]).filter(chat=>!chat.keys.includes(x.key))
@@ -787,10 +807,13 @@ function removeItem(x){
 function importDialog(){
  const content=demo?'<p>Xのブックマーク「読みやすいREADMEに必要な最初の一歩」を取り込みます。</p>':
  '<p>Zenn・Qiita・Xの保存情報をJSON配列で読み込みます。上限は2MBです。</p>'+
- '<input type="file" id="file" accept=".json,application/json"><p class="note">本文はPCに保存します。要約を指示すると本文をClaudeに送信します。</p>'
- box('保存情報の取り込み',content,'load',demo?'サンプルを取り込む':'取り込む')
+ '<input type="file" id="file" accept=".json,application/json">'+
+ '<p class="note">要約を選ぶと、新着と変更があった投稿の本文または抜粋を、1件につき先頭18,000文字までClaudeに送ります。非公開の投稿も対象です。</p>'+
+ btn('load-summary','保存してClaudeで要約')
+ box('保存情報の取り込み',content,'load',demo?'サンプルを取り込む':'PCに保存のみ')
 }
-async function importFile(){
+async function importFile(summarize){
+ progress('取り込み中…')
  let entries=[demoItems[9]]
  const issues=[]
  if(!demo){
@@ -810,22 +833,37 @@ async function importFile(){
    }
    entries=await Promise.all(valid)
  }
- let added=0,removed=0
- for(const x of entries){
-  const n=state.items.length
-  if(!merge(x))removed++
-  added+=state.items.length-n
- }
+ const {added,removed,targets}=mergeImports(entries)
  modal.close()
- mode='feed';source='';date=today;active=null
+ changeView('feed')
  if(entries.length>removed)await save()
- const summary='新規'+added+'件、既存'+(entries.length-added-removed)+'件、形式不備'+issues.length+'件、削除済み'+removed+'件'
- if(!issues.length)return toast(summary)
- box('保存情報の取り込み結果','<p>'+summary+'</p>'+
+ let summary='新規'+added+'件、既存'+(entries.length-added-removed)+'件、形式不備'+issues.length+'件、削除済み'+removed+'件'
+ if(summarize){
+  render()
+  let done=0,errors=0
+  for(const item of targets){
+   if(!present(item))continue
+   progress('要約中 '+(done+errors+1)+' / '+targets.length)
+   let result
+   try{result=await updateSummary(item)}catch(error){
+    if(failed)throw error
+    summary+='。要約を中断しました。'+error.message
+    break
+   }
+   if(result.failure)errors++
+   else done++
+   render()
+   if(result.stopped){summary+='。'+result.failure;break}
+  }
+  summary+='。要約成功'+done+'件、失敗'+errors+'件、未処理'+targets.filter(x=>present(x)&&!x.summary&&!x.summaryFailed).length+'件'
+  if(errors)summary+='。記事の「…」から再試行できます。'
+ }
+ if(!issues.length&&!summarize)return toast(summary)
+ box('保存情報の取り込み結果','<p>'+esc(summary)+'</p>'+(issues.length?
   '<label>形式不備で除外した項目（配列の先頭が1件目）'+
   '<textarea id="import-issues" readonly rows="6"></textarea></label>'+
-  '<p class="note">該当する項目を修正して、もう一度ファイルを取り込んでください。</p>')
- $('import-issues').value=issues.join('\n')
+  '<p class="note">該当する項目を修正して、もう一度ファイルを取り込んでください。</p>':''))
+ if(issues.length)$('import-issues').value=issues.join('\n')
 }
 
 const words=s=>[...new Set(s.toLowerCase().split(/[,、\n]/).map(t=>t.trim()).filter(Boolean))]
@@ -992,7 +1030,7 @@ function card(x){
  return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
   '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
   (x.members?'':square('star','star',marked,'star'+(x.star?' on':''),'aria-pressed="'+Boolean(x.star)+'"'))+'</div>'+
-  '<h2>'+esc(x.title)+'</h2><p>'+esc(x.summary||(x.summaryFailed?'要約失敗・':'')+'抜粋　'+x.text.slice(0,145))+'</p>'+
+  '<h2>'+esc(x.title)+'</h2><p>'+esc((x.summaryFailed?(x.summary?'再要約失敗・前回の要約　':'要約失敗・'):'')+(x.summary||'抜粋　'+x.text.slice(0,145)))+'</p>'+
   (reason.length?'<p class="reason">おすすめの理由　'+esc(reason.join('・'))+'</p>':'')+
   '<div class="row actions">'+x.tags.slice(0,2).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
   '<span class="fill"></span>'+(x.members?'':x.example?btn('original','原文例','out','text'):link(x.url,'原文'))+
@@ -1406,7 +1444,7 @@ function detail(x){
 function options(x){
  chosen=x
  box('項目の操作','<p>'+esc(x.title)+'</p><div class="rule"></div>'+
-  (!x.members&&!x.pending?btn('summary','本文をClaudeに送って再要約','update','opt'):'')+
+  (!x.members&&!x.pending?btn('summary',x.summaryFailed?'本文をClaudeに送って要約を再試行':'本文をClaudeに送って再要約','update','opt'):'')+
   (x.history.length?btn('again','新しい質問で調査','spark','opt'):'')+
   btn('confirm','この項目を削除','trash','opt danger'))
 }
@@ -1478,7 +1516,7 @@ async function action(act,x,b){
  case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴と、この項目を使ったAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
  case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
  case 'import':return importDialog()
- case 'load':await importFile();break
+ case 'load':case 'load-summary':await importFile(act==='load-summary');break
  case 'settings':return settingsBox()
  case 'add-feed':
   $('subscriptions').insertAdjacentHTML('beforeend',feedRow())
@@ -1504,7 +1542,14 @@ async function action(act,x,b){
  case 'collect-daily':modal.close();await collect(true);break
  case 'update':return showCollection()
  case 'collect':modal.close();await collect();break
- case 'summary':modal.close();await updateSummary(chosen);break
+ case 'summary':{
+  modal.close()
+  progress('要約中…')
+  const item=chosen
+  const result=await updateSummary(item)
+  if(present(item))toast(result.failure||'要約しました')
+  break
+ }
  case 'search':await find();break
  }
  render()
@@ -1611,15 +1656,17 @@ async function collect(scheduled=false){
  toast((stopReason||'')+'新着'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
 }
 async function updateSummary(x){
- progress('要約中…')
- const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text})
- if(present(x)){
+ const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version})
+ if(!present(x))return result
+ if(result.failure){
+  x.summaryFailed=true
+ }else{
   x.summary=result.summary
   x.tags=[...new Set([...x.tags,...result.tags])]
   x.summaryFailed=false
-  await save()
-  toast('要約しました')
  }
+ await save()
+ return result
 }
 function dailyOptions(){
  const daily=state.settings.daily
