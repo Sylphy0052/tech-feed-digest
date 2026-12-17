@@ -24,6 +24,7 @@ OFFICIAL = {
 }
 SLOTS = BoundedSemaphore(3)
 QUERY_LIMIT = 350
+SUMMARY_LIMIT = 18000
 
 
 def ask(prompt, search=False):
@@ -172,7 +173,7 @@ def generate(instruction, data):
 
 def summarize(text):
     result = generate('目的・方法・結果が本文なしで分かるように約3行で要約し、話題を抽出。'
-                      '{"summary":"...","tags":["技術名"]}', text[:18000])
+                      '{"summary":"...","tags":["技術名"]}', text[:SUMMARY_LIMIT])
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str) or not result["summary"].strip():
         raise ValueError("要約を取得できません。")
     tags = result.get("tags")
