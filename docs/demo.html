@@ -1011,7 +1011,9 @@ function progress(text){
 }
 async function discover(terms,targets){
  const failures=[],hits=[]
+ let searched=0
  for(const site of targets){
+  searched++
   progress(site+'を検索中…')
   try{
    if(demo){
@@ -1024,6 +1026,7 @@ async function discover(terms,targets){
    }else{
     const data=await api('search',{site,query:terms.join(' OR ')})
     if(data.failure)failures.push(site+'：'+data.failure)
+    if(data.stopped)break
     for(const result of data.results){
       const u=publicURL(result.url)
       if(provider(u)!==site)continue
@@ -1034,7 +1037,8 @@ async function discover(terms,targets){
   }catch(e){failures.push(site+'：'+e.message)}
  }
  const fresh=Array.from(new Map(hits.filter(isNew).map(x=>[x.key,x])).values())
- const status=targets.map(site=>{
+ const status=targets.map((site,i)=>{
+  if(i>=searched)return site+' 未検索'
   const error=failures.find(f=>f.startsWith(site+'：'))
   const count=fresh.filter(x=>x.s===site).length
   return error&&!count?error:site+' '+count+'件'+(error?'・'+error.slice(site.length+1):'')
@@ -1528,7 +1532,7 @@ async function collect(scheduled=false){
  const {sites:targets,exclude}=prefs
  const terms=scheduled?dailyTerms(daily):searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
- let added=0,updated=0,report
+ let added=0,updated=0,report,stopReason
  if(demo){
   const {fresh}=await discover(terms,searchSites(prefs))
   const counts=[]
@@ -1549,6 +1553,7 @@ async function collect(scheduled=false){
   const result=await api('collect',scheduled?{daily}:{current:prefs,terms})
   added=result.added
   updated=result.updated
+  stopReason=result.stopReason
   await writing
   if(failed)throw Error('調査完了後に画面を再読み込みしてください。')
   loadState(await api('load'))
@@ -1559,7 +1564,7 @@ async function collect(scheduled=false){
   await save()
  }
  changeView('feed')
- toast('新着'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
+ toast((stopReason||'')+'新着'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
 }
 async function updateSummary(x){
  progress('要約中…')
