@@ -862,7 +862,7 @@ async function importFile(shouldSummarize){
   summary+='。要約成功'+done+'件、失敗'+errors+'件、未処理'+targets.filter(x=>present(x)&&!x.summary&&!x.summaryFailed).length+'件'
   if(errors)summary+='。記事の「…」から再試行できます。'
  }
- if(!issues.length&&!summarize)return toast(summary)
+ if(!issues.length&&!shouldSummarize)return toast(summary)
  box('保存情報の取り込み結果','<p>'+esc(summary)+'</p>'+(issues.length?
   '<label>形式不備で除外した項目（配列の先頭が1件目）'+
   '<textarea id="import-issues" readonly rows="6"></textarea></label>'+
