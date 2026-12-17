@@ -1,14 +1,18 @@
 """Local multilingual retrieval. Only load inference dependencies when requested."""
 from collections import OrderedDict
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from hashlib import sha256
+import sqlite3
 import sys
 
-from setup_hybrid import HOME, MODEL, PACKAGES
+from setup_hybrid import HOME, MODEL, PACKAGES, REVISION
 
 SETUP = "python3 setup_hybrid.pyを実行し、アプリを再起動してください。"
 BATCH_SIZE = 8
 MAX_BATCHES = 1280
+# Bump when the input format, pooling or vector encoding changes.
+CACHE_FORMAT = f"{REVISION}/{MODEL}/passage-v1".encode()
 _passage_cache = OrderedDict()
 
 
@@ -66,20 +70,67 @@ def vectors(texts):
         raise ValueError("ローカルで意味検索を実行できません。" + SETUP) from exc
 
 
+@contextmanager
+def persistent_cache(path, version):
+    with closing(sqlite3.connect(path)) as db:
+        cache = SearchCache(db)
+        yield cache
+        cache.save(version)
+
+
 class SearchCache:
     """One question, including both periods of a comparison."""
 
-    def __init__(self):
+    def __init__(self, db=None):
         self.cache = _passage_cache
         self.used = set()
         self.displaced = {}
+        self.db = db
+        if db is not None:
+            self.stored = {key for (key,) in db.execute("SELECT key FROM passage_cache")}
+            self.damaged = set()
+
+    def restore(self, key, count):
+        # The query encoder has already loaded the optional dependencies.
+        import numpy as np
+
+        row = self.db.execute("SELECT data FROM passage_cache WHERE key=?", (key,)).fetchone()
+        if row:
+            data = row[0]
+            if isinstance(data, bytes) and len(data) == 32 + count * 384 * 4:
+                raw = data[32:]
+                if sha256(key + raw).digest() == data[:32]:
+                    batch = np.frombuffer(raw, dtype="<f4").reshape(count, 384)
+                    if np.isfinite(batch).all():
+                        return batch
+        self.damaged.add(key)
+        return None
+
+    def save(self, version):
+        if not self.used:
+            return
+        # Persist only inputs from this search, never unrelated memory entries.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.db.execute("SELECT version FROM feed WHERE id=1").fetchone() != (version,):
+                raise ValueError("保存内容が変わりました。再読み込みしてからやり直してください。")
+            self.db.executemany("DELETE FROM passage_cache WHERE key=?",
+                                ((key,) for key in self.stored - self.used))
+            for key in self.used:
+                if key in self.stored and key not in self.damaged:
+                    continue
+                raw = self.cache[key].astype("<f4", copy=False).tobytes()
+                data = sha256(key + raw).digest() + raw
+                self.db.execute("REPLACE INTO passage_cache VALUES (?,?)", (key, data))
 
     def passages(self, texts):
         # Quantized inference can depend on the other inputs in the batch.
-        key = tuple(sha256(text.encode()).digest() for text in texts)
+        key = sha256(CACHE_FORMAT + b"".join(sha256(text.encode()).digest() for text in texts)).digest()
         batch = self.cache.get(key)
         if batch is None:
             batch = self.displaced.get(key)
+        if batch is None and self.db is not None and key in self.stored:
+            batch = self.restore(key, len(texts))
         if batch is None:
             batch = vectors(texts)
         # Pin the first distinct batches across both periods.
