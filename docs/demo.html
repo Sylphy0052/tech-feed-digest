@@ -1489,7 +1489,7 @@ function runLog(sites,runs){
  const history=runs.map((run,i)=>'<details '+(i?'':'open')+'><summary>'+esc(run.stamp)+'</summary><p>'+
   esc(run.message).replaceAll(' / ','<br>')+'</p></details>').join('')
  return (latest?'<h3>取得元ごとの最新結果（日本時間）</h3>'+latest:'')+
-  (history?'<h3>実行履歴（直近30回）</h3>'+history:'<p>まだ取得していません。</p>')
+  (history?'<h3>実行履歴（直近30回）</h3>'+history:'<p>まだ取得結果はありません。</p>')
 }
 let logVersion,watchTimer,watchId=0
 function statusBox(){
@@ -1502,23 +1502,23 @@ function statusBox(){
 async function watchCollection(){
  clearTimeout(watchTimer)
  const id=++watchId
- const showing=modal.open&&$('run-log')
+ const runLogElement=modal.open?$('run-log'):null
  try{
-  const status=await api('collection-status',showing?{version:logVersion}:{})
+  const status=await api('collection-status',runLogElement?{version:logVersion}:{})
   if(id!==watchId)return
   collection=status.active
-  if(showing&&showing.isConnected&&status.runs){
+  if(runLogElement?.isConnected&&status.runs){
    logVersion=status.version
-   showing.innerHTML=runLog(status.sites,status.runs)
+   runLogElement.innerHTML=runLog(status.sites,status.runs)
   }
   updateStatus()
  }catch{
   if(id!==watchId)return
   collection=null
   updateStatus()
-  if(showing&&showing.isConnected)$('run-active').textContent='進捗を確認できません。再接続中です。'
+  if(runLogElement?.isConnected)$('run-active').textContent='進捗を確認できません。再接続中です。'
  }finally{
-  if(id===watchId)watchTimer=setTimeout(watchCollection,collecting||collection||showing?1500:10000)
+  if(id===watchId)watchTimer=setTimeout(watchCollection,collecting||collection||runLogElement?1500:10000)
  }
 }
 async function action(act,x,b){
