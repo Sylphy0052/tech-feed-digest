@@ -736,7 +736,7 @@ function importEntry(row){
  if(typeof row.text!=='string'||!row.text.trim())return {reason:'textに本文または抜粋を入力してください。'}
  if(!kinds.includes(row.saved))return {reason:'savedは「'+kinds.join('」「')+'」から選んでください。'}
  for(const field of ['title','user','posted']){
-  if(row[field]!==null&&typeof row[field]==='object')return {reason:field+'は文字列で指定してください。'}
+  if(row[field]!=null&&typeof row[field]!=='string')return {reason:field+'は文字列で指定してください。'}
  }
  return {u}
 }
