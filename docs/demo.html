@@ -147,7 +147,7 @@ const data=[
 const demo=document.documentElement.dataset.mode==='demo'
 const sites=['Zenn','Qiita','X']
 const navNames={feed:'フィード',trend:'話題の傾向',star:'お気に入り',spark:'調査履歴'}
-const today=demo?'2026-12-17':new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+let today=demo?'2026-12-17':new Date(Date.now()+9*3600000).toISOString().slice(0,10)
 const shift=(iso,n)=>new Date(Date.parse(iso)+86400000*n).toISOString().slice(0,10)
 const dateLabel=d=>new Date(d).toLocaleDateString('ja-JP',{timeZone:'UTC',month:'long',day:'numeric',weekday:'short'})
 const now=()=>demo?'2026-12-17 10:00':new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace('T',' ')
@@ -195,6 +195,7 @@ function base(){
  return state.items.filter(x=>!x.members&&x.date===date)
 }
 function navigation(){
+ if(!demo)today=now().slice(0,10)
  const entries=base()
  $('nav').innerHTML=Object.entries(navNames).map(([id,name])=>btn('mode-'+id,name,id,mode===id?'active':'')).join('')
  $('sources').innerHTML=['',...sites].map((s,i)=>btn('site-'+i,(s?logo(s):ico('layers'))+(s||'すべて')+
@@ -202,7 +203,7 @@ function navigation(){
  $('dates').innerHTML=['feed','trend'].includes(mode)?'<div class="date">'+
   square('prev','left','前日','')+btn('days',dateLabel(date),'cal','')+square('next','right','翌日','',date===today?'disabled':'')+'</div>':''
  $('title').textContent=mode==='feed'?(date===today?'今日のフィード':'フィード'):navNames[mode]||'検索結果'
- $('status').textContent=busy||state.runs[0]?.stamp.slice(-5)|| (demo?'最終取得 09:42':'取得状況')
+ $('status').textContent=busy||(state.runs.length?'最終取得 '+state.runs[0].stamp.slice(-5):'')|| (demo?'最終取得 09:42':'取得状況')
  $('count').textContent=entries.filter(visible).length+'件'
 }
 for(const b of document.querySelectorAll('header .btn,footer button')){
@@ -371,7 +372,7 @@ function settingsBox(){
  '<label><input type="checkbox" id="auto" '+(prefs.auto?'checked':'')+'> 興味の推測を使う</label>'+
  '<label>追加語（カンマ区切り）<input id="include" maxlength="100" value="'+esc(prefs.include.join(', '))+'" placeholder="例：TypeScript, CSS"></label>'+
  '<label>除外語<input id="exclude" maxlength="100" value="'+esc(prefs.exclude.join(', '))+'"></label>'+
- '<div class="hint" id="preview"></div><b>推測の根拠</b>'+
+ '<div class="hint" id="preview"></div>'+dailyOptions()+'<b>推測の根拠</b>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  for(const id of ['auto','include','exclude'])$(id).oninput=previewSettings
  previewSettings()
@@ -392,7 +393,7 @@ function card(x){
  return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
   '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
   (x.members?'':square('star','star',marked,'star'+(x.star?' on':''),'aria-pressed="'+Boolean(x.star)+'"'))+'</div>'+
-  '<h2>'+esc(x.title)+'</h2><p>'+esc(x.summary||x.text.slice(0,145))+'</p>'+
+  '<h2>'+esc(x.title)+'</h2><p>'+esc(x.summary||(x.summaryFailed?'要約失敗・':'')+'抜粋　'+x.text.slice(0,145))+'</p>'+
   (reason.length?'<p class="reason">おすすめの理由　'+esc(reason.join('・'))+'</p>':'')+
   '<div class="row actions">'+x.tags.slice(0,2).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
   '<span class="fill"></span>'+(x.members?'':x.example?btn('original','原文例','out','text'):link(x.url,'原文'))+
@@ -651,6 +652,11 @@ async function action(act,x,b){
  case 'prefs':{
   const prefs=readSettings()
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
+  if($('daily').checked){
+   const terms=preference(prefs)
+   if(!terms.length||!$('clock').value)throw Error('毎日の取得語と時刻を設定してください。')
+   prefs.daily={sites:prefs.sites,terms,exclude:prefs.exclude,time:$('clock').value}
+  }
   state.settings=prefs;modal.close();await save();toast('設定を保存しました');break
  }
  case 'update':return showCollection()
@@ -701,10 +707,63 @@ async function init(){
   const data=await api('load')
   version=data.version
   if(data.state)state=data.state
+  setInterval(refreshDaily,60000)
  }
  render()
 }
 init().catch(e=>{failed=true;toast(e.message)})
+
+async function collect(){
+ const terms=preference(),{sites:targets,exclude}=state.settings
+ if(!terms.length)return settingsBox()
+ let added=0,report
+ if(demo){
+  const {fresh,status}=await discover(terms,targets)
+  for(const x of fresh)if(!matches(x,exclude).length&&merge(x))added++
+  report={stamp:now(),message:status}
+ }else{
+  progress('取得・要約中…')
+  await save()
+  const result=await api('collect',{sites:targets,terms,exclude})
+  for(const x of result.items)if(isNew(x)&&merge(x))added++
+  report={stamp:result.stamp,message:result.message}
+ }
+ state.runs=[report,...state.runs.slice(0,29)]
+ await save()
+ changeView('feed')
+ toast('新着'+added+'件。取得状況から内訳を確認できます。')
+}
+async function updateSummary(x){
+ progress('要約中…')
+ const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text})
+ if(present(x)){
+  x.summary=result.summary
+  x.tags=[...new Set([...x.tags,...result.tags])]
+  x.summaryFailed=false
+  await save()
+  toast('要約しました')
+ }
+}
+function dailyOptions(){
+ const daily=state.settings.daily
+ return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
+  '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
+  '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
+  (daily?'<p>登録中の語　'+esc(daily.terms.join('、'))+'</p>':'')+
+  '<p class="note">'+(demo?'デモでは設定だけを体験できます。':'サーバー起動中に毎日1回、上記の語を検索し公開本文をClaudeに送ります。')+'</p>'
+}
+async function refreshDaily(){
+ if(busy||failed||modal.open||$('follow')?.value||document.hidden)return
+ const before=version
+ try{
+  const remote=await api('version')
+  if(remote.version===before||busy||modal.open)return
+  const data=await api('load')
+  if(version!==before||busy||modal.open||$('follow')?.value)return
+  state=data.state;version=data.version;results=[];changeView('feed');render()
+  toast('保存済みのフィードを更新しました')
+ }catch{toast('サーバーへの接続を確認してください。')}
+}
 
 </script>
 </body></html>

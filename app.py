@@ -2,6 +2,9 @@
 import json
 import os
 import sqlite3
+import time
+from threading import Thread
+from collect import collect, stamp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import search, summarize, investigate
@@ -32,7 +35,45 @@ def store(command, payload):
         return dict(version=version + 1)
 
 
+def schedule():
+    """Run once per JST day while this process is running, even without a browser."""
+    while True:
+        try:
+            data = store("load", {})
+            state = data["state"]
+            settings = state and state["settings"].get("daily")
+            today, clock = stamp().split()
+            if settings and clock >= settings["time"] and state.get("lastDaily") != today:
+                def current():
+                    latest = store("load", {})["state"]
+                    return latest["settings"].get("daily") == settings
+
+                result = collect(settings, state, current)
+                if result and current():
+                    for _ in range(3):
+                        data = store("load", {})
+                        fresh = data["state"]
+                        if fresh["settings"].get("daily") != settings:
+                            break
+                        known = set(fresh["removed"]) | {x["key"] for x in fresh["items"]}
+                        fresh["items"][:0] = [x for x in result["items"] if x["key"] not in known]
+                        fresh["runs"] = [{"stamp": result["stamp"], "message": result["message"]}] + fresh["runs"][:29]
+                        fresh["lastDaily"] = today
+                        try:
+                            store("save", data)
+                            break
+                        except ValueError:
+                            continue
+        except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
+            print("日次取得を完了できませんでした。", type(error).__name__, flush=True)
+        time.sleep(60)
+
+
 def api(command, payload):
+    if command == "collect":
+        return collect(payload, store("load", {})["state"], lambda: True)
+    if command == "version":
+        return {"version": store("load", {})["version"]}
     if command == "preview":
         return preview(payload["url"])
     if command == "summarize":
@@ -94,4 +135,6 @@ if __name__ == "__main__":
     os.umask(0o077)
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     print(f"http://{HOST}/")
-    ThreadingHTTPServer(ADDRESS, Handler).serve_forever()
+    server = ThreadingHTTPServer(ADDRESS, Handler)
+    Thread(target=schedule, daemon=True).start()
+    server.serve_forever()
