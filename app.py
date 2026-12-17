@@ -4,7 +4,8 @@ import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import search
+from discovery import search, summarize, investigate
+from reader import preview
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -32,6 +33,12 @@ def store(command, payload):
 
 
 def api(command, payload):
+    if command == "preview":
+        return preview(payload["url"])
+    if command == "summarize":
+        return summarize(payload["text"])
+    if command == "research":
+        return investigate(payload)
     if command == "search":
         return {"results": search(payload["query"], payload["site"])}
     if command in ("load", "save"):

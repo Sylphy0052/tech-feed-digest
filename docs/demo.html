@@ -496,5 +496,96 @@ function render(){
  detail(selected)
 }
 
+let previewItem=null,chosen=null
+const waves=Array.from({length:18},(_,i)=>'<path d="M0 '+(79+i*2)+' C70 '+(88-i*4)+' 95 '+(-49+i*5)+' 205 '+(26+i*3)+'" stroke="currentColor" opacity=".4" stroke-width=".9" fill="none"/>').join('')
+function urlBox(value=''){
+ box('URLから確認','<p>公開記事のURLを入力してください。ログイン情報や秘密のリンクを含めないでください。</p>'+
+  '<label>記事・投稿のURL<input id="url" type="url" value="'+esc(value)+'" placeholder="https://…"></label>'+
+  (demo?'<p class="note">デモでは任意のURLにサンプルの内容を表示します。</p>':''),
+  'preview','内容を確認')
+}
+async function getPage(value){
+ const u=publicURL(value)
+ const key=await keyFor(u)
+ if(state.removed.includes(key))throw Error('この項目は削除済みです。')
+ const existing=state.items.find(x=>x.key===key||x.url===u.href)
+ if(existing)return existing
+ if(demo)return {...demoItems[0],key,url:u.href,s:provider(u),date:today,star:false,saved:[],history:[]}
+ const x=await normalize(await api('preview',{url:u.href}))
+ if(state.removed.includes(x.key))throw Error('この項目は削除済みです。')
+ return state.items.find(y=>y.key===x.key)||x
+}
+async function previewBox(value){
+ progress('原文を確認中…')
+ const x=await getPage(value)
+ previewItem=x
+ box(x.title,'<p>'+esc(x.s)+'</p><p>'+esc(x.text.slice(0,380))+'…</p>'+
+  link(x.url,x.url)+'<div class="rule"></div>'+btn('add','フィードに追加','feed')+
+  '<p class="note">調査を実行するとフィードにも保存します。</p>','fromURL','調査へ')
+}
+function researchBox(x,question=''){
+ chosen=x
+ const terms=x.tags.slice(0,3).join(' ')||(!x.saved.length?x.title.slice(0,80):'')
+ box(question?'追加調査の確認':'深掘り調査','<p>'+esc(x.title)+'</p>'+
+  '<label>質問・依頼<textarea rows="3" maxlength="500" id="question">'+esc(question||'概要と背景を、具体例を交えて教えてください。')+'</textarea></label>'+
+  '<label>外部に送る検索語<input id="keywords" maxlength="200" value="'+esc(terms)+'"></label>'+
+  '<p class="note">検索語には非公開の本文や個人情報を含めないでください。'+
+  (demo?'デモでは質問に応じた回答例を表示します。':'検索後、記事や以前の回答、質問と公開資料をClaudeに送ります。')+'</p>',
+  'approve','確認して調査')
+}
+function present(x){
+ return !state.removed.includes(x.key)&&!x.members?.some(k=>state.removed.includes(k))
+}
+async function research(x){
+ const question=$('question').value.trim(),keywords=$('keywords').value.trim()
+ if(!keywords||!question)throw Error('質問と検索語を入力してください。')
+ modal.close()
+ if(!present(x))return
+ const context=[x.title,x.summary,x.text.slice(0,2500),...x.history.slice(-2).map(h=>
+   h.question+' '+h.points.map(p=>p.text).join(' '))].join('\n')
+ progress('調査中…')
+ toast('公開資料から根拠を調べています')
+ let points
+ if(demo){
+  await pause(850)
+  points=x.points||demoItems[0].points
+  if(x.history.length)points=[points.at(-1)]
+ }else{
+  points=(await api('research',{query:keywords,question,context})).points
+ }
+ if(!present(x))return
+ const item=merge(x)
+ item.history.push({question,keywords,points,stamp:now()})
+ await save()
+ mode='spark';source='';active=item.key
+ window.scrollTo(0,0)
+ toast('履歴に追加しました')
+}
+function reference(p,i){
+ return '<div class="point"><b>'+(i+1)+'</b><p>'+esc(p.text)+'</p></div>'+
+  '<div class="refs">'+link(p.url,p.name,'refurl')+'</div>'+
+  '<small>'+esc(p.url)+'</small>'+btn('copy','URLをコピー','','text','data-url="'+esc(p.url)+'"')
+}
+function detail(x){
+ let html='<div class="ribbon"><svg aria-hidden="true" class="wave" viewBox="0 0 200 80" preserveAspectRatio="none">'+waves+
+  '</svg><h2 class="row">'+ico('spark')+'深掘り調査</h2></div><div class="body">'
+ if(!x)html+='<p>記事を選ぶか、話題やURLから調査を始めてください。</p>'
+ else{
+  html+='<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'
+  if(x.members)html+=x.members.map(k=>state.items.find(y=>y.key===k)).filter(Boolean).map(y=>link(y.url,y.title)).join('<br>')
+  else html+=link(x.url,x.example?'参考リンク':'原文を開く')
+  html+='<div class="rule"></div>'
+  if(x.history.length){
+   html+=x.history.map((h,i)=>'<div class="entry"><small>'+esc(h.stamp)+'　'+(i?'追加調査':'調査結果')+
+    '</small><h4>'+esc(h.question)+'</h4>'+(h.keywords?'<small>検索語　'+esc(h.keywords)+'</small>':'')+
+    h.points.map(reference).join('')+'</div>').join('')
+  }else html+='<p>この記事についてWeb全体を調べて、根拠のある回答と出典を残します。</p>'
+  html+=btn('research','調査する','spark','btn primary')
+  html+='<p class="note">'+(demo?'デモの回答と出典はサンプルです。リンク先は外部サイトです。':'出典を開いて内容を確認してください。')+'</p>'
+ }
+ $('detail').innerHTML=html+'</div>'
+ $('detail').scrollTop=0
+}
+
 </script>
 </body></html>
