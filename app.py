@@ -7,7 +7,7 @@ from threading import Lock, Thread
 from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before, stamp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import OFFICIAL, article_path, daily_digest, search, summarize, investigate
+from discovery import OFFICIAL, UsageLimitError, article_path, daily_digest, search, summarize, investigate
 from reader import preview
 from notebook import destination, draft
 from library import answer
@@ -139,7 +139,8 @@ def store(command, payload):
             db.commit()
             clear_passage_cache()
         if command == "manual":
-            return {"added": len(state["items"]) - before, "updated": updated}
+            return {"added": len(state["items"]) - before, "updated": updated,
+                    "stopReason": payload["result"].get("stopReason")}
         if command == "history":
             return dict(version=version + 1, state=state)
         return dict(version=version + 1)
@@ -282,10 +283,13 @@ def api(command, payload):
     if command == "research":
         return investigate(payload)
     if command == "search":
-        if payload["site"] in OFFICIAL:
-            state = store("load", {})["state"] or dict(items=[], removed=[])
-            return fresh_articles(payload["site"], payload["query"], state)
-        return {"results": search(payload["query"], payload["site"])}
+        try:
+            if payload["site"] in OFFICIAL:
+                state = store("load", {})["state"] or dict(items=[], removed=[])
+                return fresh_articles(payload["site"], payload["query"], state)
+            return {"results": search(payload["query"], payload["site"])}
+        except UsageLimitError as exc:
+            return {"results": [], "failure": str(exc), "stopped": True}
     if command in ("load", "save", "history"):
         result = store(command, payload)
         # Keep original IDs for saved stars and topic references.

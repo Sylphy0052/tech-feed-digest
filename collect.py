@@ -5,7 +5,8 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from discovery import OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, article_path, search, summarize
+from discovery import (OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
+                       article_path, search, summarize)
 from feeds import feed_pages, subscriptions
 from reader import preview
 
@@ -92,9 +93,16 @@ def publication(page, site):
 def candidates(site, query, seen, failures, current):
     try:
         hits = search(query, site)
+    except UsageLimitError:
+        raise
     except ValueError as exc:
         failures["検索", str(exc)] += 1
-        return
+        return ()
+    # Report search limits before iterating over the lazy page fetches.
+    return article_pages(site, hits, seen, failures, current)
+
+
+def article_pages(site, hits, seen, failures, current):
     pending = {}
     visited = set()
     resolved = set()
@@ -174,6 +182,7 @@ def collect(settings, state, current, deleted=None):
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
     processed = set()
     added, changes, messages = [], [], []
+    stop_reason = None
     if len(terms) < len(settings["terms"]):
         messages.append(f"検索文字数の上限により先頭{len(terms)}語を使用しました。")
     for site in settings["sites"]:
@@ -189,7 +198,12 @@ def collect(settings, state, current, deleted=None):
         if targets:
             pages = feed_pages(site, targets, identify, removed, failures, current)
         elif terms:
-            pages = candidates(site, " OR ".join(terms), removed, failures, current)
+            try:
+                pages = candidates(site, " OR ".join(terms), removed, failures, current)
+            except UsageLimitError as exc:
+                stop_reason = str(exc)
+                messages.append(f"{site} 検索失敗1件（{stop_reason}）")
+                break
         else:
             messages.append(f"{site} 検索語なしのため検索しませんでした。")
             continue
@@ -226,6 +240,8 @@ def collect(settings, state, current, deleted=None):
             except ValueError as exc:
                 failures["要約", str(exc)] += 1
                 page["summaryFailed"] = True
+                if isinstance(exc, UsageLimitError):
+                    stop_reason = str(exc)
             if old:
                 changes.append(dict(key=old["key"], before=revision(old), page=page, sources=sources))
                 updated += 1
@@ -235,6 +251,11 @@ def collect(settings, state, current, deleted=None):
                 page.setdefault("user", "")
                 added.append(page)
                 count += 1
+            if stop_reason:
+                break
         status = failure_report(failures) or "失敗0件"
         messages.append(f"{site} 新規{count}件・更新{updated}件・重複{duplicates}件・{status}")
-    return {"items": added, "changes": changes, "message": " / ".join(messages), "stamp": stamp()}
+        if stop_reason:
+            break
+    return {"items": added, "changes": changes, "message": " / ".join(messages),
+            "stamp": stamp(), "stopReason": stop_reason}

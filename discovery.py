@@ -27,6 +27,20 @@ QUERY_LIMIT = 350
 SUMMARY_LIMIT = 18000
 
 
+class UsageLimitError(ValueError):
+    """Stop the current operation without changing the authentication mode."""
+
+
+def check_usage(event):
+    # Only trust CLI metadata, never text from articles, tools or generated answers.
+    info = event.get("rate_limit_info") if event.get("type") == "rate_limit_event" else None
+    error = event.get("error") if event.get("type") == "assistant" else None
+    if error == "rate_limit" or (isinstance(info, dict) and info.get("status") == "rejected"):
+        raise UsageLimitError("Claudeの利用制限に達したため処理を停止しました。")
+    if error == "billing_error":
+        raise UsageLimitError("Claudeの請求に関するエラーで処理を停止しました。")
+
+
 def ask(prompt, search=False, *, before_send=None):
     tools = "WebSearch" if search else ""
     command = [
@@ -50,12 +64,18 @@ def ask(prompt, search=False, *, before_send=None):
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError("Claude Codeを起動できないか、時間切れです。") from error
+    events = []
     try:
-        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        for line in proc.stdout.splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                raise ValueError("CLIの応答形式が異なります。")
+            check_usage(event)
+            events.append(event)
     except json.JSONDecodeError as error:
         raise ValueError("Claude Codeの出力形式を確認してください。") from error
-    if any(not isinstance(event, dict) for event in events):
-        raise ValueError("CLIの応答形式が異なります。")
     if proc.returncode or not events or events[-1].get("is_error"):
         raise ValueError("Claude Codeのログイン、利用枠、実行権限を確認してください。")
     return events
