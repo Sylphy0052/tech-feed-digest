@@ -225,27 +225,46 @@ def daily_digest(summaries, check_version):
 
 
 def public_sources(query, before_send=None):
-    from reader import preview
+    from reader import RateLimited, preview
     sources = []
+    limited_hosts = set()
     candidates = search(query, before_send=before_send)
     if not candidates:
         raise ValueError("検索結果が0件です。検索語を変更してください。")
     for candidate in candidates[:5]:
         try:
-            page = preview(candidate["url"])
+            page = preview(candidate["url"], limited_hosts=limited_hosts)
+        except RateLimited as exc:
+            limited_hosts.add(exc.host)
+            continue
         except ValueError:
             continue
         if not any(p["url"] == page["url"] for p in sources):
             sources.append(page)
         if len(sources) == 3:
             break
-    if not sources:
+    if not sources and not limited_hosts:
         raise ValueError("検索結果の公開本文を取得できませんでした。")
-    return sources
+    notice = ""
+    if limited_hosts:
+        notice = "アクセス制限（HTTP 429）のため、" + "、".join(sorted(limited_hosts)) + "からの取得を停止しました。"
+    return sources, notice
 
 
 def investigate(payload):
-    sources = public_sources(payload["query"])
+    sources, notice = public_sources(payload["query"])
+    if not sources:
+        raise ValueError("公開本文を取得できませんでした。" + notice)
+    try:
+        points = research_points(payload, sources)
+    except ValueError as exc:
+        if notice:
+            raise ValueError(f"{exc} {notice}") from exc
+        raise
+    return {"points": points, "notice": notice}
+
+
+def research_points(payload, sources):
     evidence = [p["text"][:6500] for p in sources]
     answers = generate(
         '質問に対して追加で判明した点を最大3件。資料の連番(0始まり)と、根拠となる原文の'
@@ -262,4 +281,4 @@ def investigate(payload):
             points.append(dict(text=text[:1200], url=sources[i]["url"], name=sources[i]["title"]))
     if not points:
         raise ValueError("根拠を確認できません。以前の回答はそのまま残ります。")
-    return {"points": points[:3]}
+    return points[:3]

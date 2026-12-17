@@ -151,14 +151,27 @@ def answer(state, request, check, *, cache_path=None):
         rows, report = records(state["items"], request["groups"], tokens, request["scan"],
                                hybrid_query=hybrid_query, check=check, cache=cache)
     keys = sorted({key for row in rows for key in row["keys"]})
+    notice = ""
     if request.get("query"):
-        pages = public_sources(request["query"], before_send=check)
+        pages, notice = public_sources(request["query"], before_send=check)
         for page in pages:
             ref = dict(name=page["title"], url=page["url"], kind="Web", period="期間外も含む")
             rows.append(dict(text=page["text"][:4000], info=page["title"], ref=ref))
         report.append(f"Web　公開ページ{len(pages)}件")
     if not rows:
-        raise ValueError("関連資料がありません。全件を選ぶか、期間や質問を変えてください。")
+        raise ValueError("関連資料がありません。全件を選ぶか、期間や質問を変えてください。" + notice)
+    try:
+        points = answer_points(rows, question, context, report, check)
+    except ValueError as exc:
+        if notice:
+            raise ValueError(f"{exc} {notice}") from exc
+        raise
+    if notice:
+        report.append(notice)
+    return dict(points=points, keys=keys, report=report)
+
+
+def answer_points(rows, question, context, report, check):
     prompt = {"質問": question, "直前の会話": context, "集計": report}
     while True:
         points = []
@@ -167,5 +180,5 @@ def answer(state, request, check, *, cache_path=None):
         if not points:
             raise ValueError("資料から回答の根拠を確認できませんでした。")
         if len(rows) <= 10 or len(points) == 1:
-            return dict(points=points, keys=keys, report=report)
+            return points
         rows = points

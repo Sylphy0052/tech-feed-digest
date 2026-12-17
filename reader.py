@@ -172,7 +172,13 @@ class ArticleBody(HTMLParser):
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
 
-def read_page(url, feed=False):
+class RateLimited(ValueError):
+    def __init__(self, host):
+        super().__init__("アクセス制限のため取得を停止しました（HTTP 429）。")
+        self.host = host
+
+
+def read_page(url, feed=False, limited_hosts=()):
     deadline = time.monotonic() + 15
     origin = urlsplit(url).hostname
     for _ in range(5):
@@ -186,6 +192,10 @@ def read_page(url, feed=False):
         host = target.hostname
         if feed and (target.scheme != "https" or host != origin or host not in ("qiita.com", "zenn.dev")):
             raise ValueError("配信元のURLを確認してください。")
+        # Check every redirect before DNS, including absolute names ending in a dot.
+        hostname = (host or "").rstrip(".")
+        if hostname in limited_hosts:
+            raise RateLimited(hostname)
         ip = address(host, port)
         conn = http.client.HTTPConnection(host, port, timeout=6)
         try:
@@ -201,6 +211,8 @@ def read_page(url, feed=False):
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 url = urljoin(url, response.getheader("Location"))
                 continue
+            if response.status == 429:
+                raise RateLimited(hostname)
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
             if feed and response.headers.get_content_type() not in FEED_TYPES:
@@ -240,17 +252,20 @@ def read_page(url, feed=False):
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False):
+def preview(url, *, feed=False, limited_hosts=()):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     try:
         args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
-        job = subprocess.run(args, input=url, text=True,
+        request = json.dumps({"url": url, "limited_hosts": list(limited_hosts)})
+        job = subprocess.run(args, input=request, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("ページ取得の制限時間に達しました。") from exc
     if job.returncode:
         raise ValueError("公開ページを読み取れませんでした。")
     result = json.loads(job.stdout)
+    if "limited_host" in result:
+        raise RateLimited(result["limited_host"])
     if "error" in result:
         raise ValueError(result["error"])
     return result
@@ -258,7 +273,9 @@ def preview(url, *, feed=False):
 
 if __name__ == "__main__":
     try:
-        result = read_page(sys.stdin.read(), feed="--feed" in sys.argv)
+        result = read_page(**json.load(sys.stdin), feed="--feed" in sys.argv)
+    except RateLimited as error:
+        result = {"limited_host": error.host}
     except (OSError, http.client.HTTPException):
         result = {"error": "公開ページへの接続に失敗しました。"}
     except ValueError as error:
