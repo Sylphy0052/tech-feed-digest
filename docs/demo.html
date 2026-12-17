@@ -179,6 +179,14 @@ article .reason{color:#70d8c6;font-size:12px}
 .trend{cursor:auto}
 dialog{box-shadow:0 25px 90px #0009,0 0 36px #3d93ff11;border:1px solid #364964;background:#111b2e}
 dialog[open]{animation:rise .24s ease-out}
+dialog:has(#run-log){width:760px;max-height:84vh}
+#run-active:not(:empty){background:var(--tint);color:var(--blue);padding:12px;border-radius:8px}
+#run-log h3{font-size:15px;margin:20px 0 10px}
+#run-log section{padding:12px 0;border-top:1px solid var(--line)}
+#run-log p{margin:4px 0;overflow-wrap:anywhere}
+#run-log summary{line-height:1.7}
+#run-log .problem{color:#ffbc91}
+#run-log .ok{color:var(--blue)}
 dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 .danger,[role=alert]{color:#ffa9bc}
 #toast{box-shadow:0 12px 42px #040a18aa;background:#203851;border:1px solid #426077}
@@ -620,6 +628,7 @@ if(demo){
  state.settings.include=['ai']
  state.settings.daily={sites:state.settings.sites,terms:['ai'],exclude:[],time:'08:00'}
 }
+let collection=null,collecting=false
 let mode='feed',source='',date=today,active=null,period=1,results=[],notice='',query='',busy='',timer
 const modal=$('modal')
 function toast(text){
@@ -663,7 +672,7 @@ function navigation(){
  $('dates').innerHTML=['feed','trend'].includes(mode)?'<div class="date">'+
   square('prev','left','前日','')+btn('days',dateLabel(date),'cal','')+square('next','right','翌日','',date===today?'disabled':'')+'</div>':''
  $('title').textContent=mode==='feed'?(date===today?'今日のフィード':'フィード'):navNames[mode]||'検索結果'
- $('status').textContent=busy||(state.runs.length?'最終取得 '+state.runs[0].stamp.slice(-5):'')|| (demo?'最終取得 09:42':'取得状況')
+ updateStatus()
  $('count').textContent=mode==='ask'?'':entries.filter(visible).length+'件'
 }
 for(const b of document.querySelectorAll('header .btn,footer button')){
@@ -1460,9 +1469,57 @@ function focusedItem(){
  if(mode==='trend')return trendRoot
  return [...state.items,...results].find(x=>x.key===active)
 }
+function updateStatus(){
+ const live=collection&&(!busy||collecting)
+ const last=state.runs[0]?.stamp.slice(-5)
+ $('status').textContent=live?collection.stage+' '+collection.index+'/'+collection.total:
+  busy||(last?'最終取得 '+last:demo?'最終取得 09:42':'取得状況')
+ const line=$('run-active')
+ if(line){
+  const c=collection
+  line.textContent=c?c.site+'を'+c.stage+'（'+c.index+' / '+c.total+'サイト）　取得'+c.fetched+
+   '件・要約処理'+c.summaries+'件・経過'+c.seconds+'秒':''
+ }
+}
+function runLog(sites,runs){
+ const latest=Object.entries(sites).map(([site,r])=>
+  '<section><strong>'+esc(site)+'</strong>　<span class="'+(r.success?'ok':'problem')+'">'+esc(r.outcome)+'</span>'+
+  '<p>最終実行 '+esc(r.stamp)+'　｜　最終成功 '+esc(r.lastSuccess||'記録なし')+'</p>'+
+  '<small>'+esc(r.details)+'</small>'+(r.errors?'<p class="problem">'+esc(r.errors)+'</p>':'')+'</section>').join('')
+ const history=runs.map((run,i)=>'<details '+(i?'':'open')+'><summary>'+esc(run.stamp)+'</summary><p>'+
+  esc(run.message).replaceAll(' / ','<br>')+'</p></details>').join('')
+ return (latest?'<h3>取得元ごとの最新結果（日本時間）</h3>'+latest:'')+
+  (history?'<h3>実行履歴（直近30回）</h3>'+history:'<p>まだ取得していません。</p>')
+}
+let logVersion,watchTimer,watchId=0
 function statusBox(){
- box('取得状況',state.runs.map(run=>'<p>'+esc(run.stamp)+'<br>'+esc(run.message).replaceAll(' / ','<br>')+'</p>').join('<hr>')||
-  '<p>まだ取得していません。</p>')
+ box('取得状況','<div id="run-active" role="status"></div><div id="run-log">'+
+  runLog(state.siteStatus||{},state.runs)+'</div>')
+ logVersion=version
+ updateStatus()
+ if(!demo)watchCollection()
+}
+async function watchCollection(){
+ clearTimeout(watchTimer)
+ const id=++watchId
+ const showing=modal.open&&$('run-log')
+ try{
+  const status=await api('collection-status',showing?{version:logVersion}:{})
+  if(id!==watchId)return
+  collection=status.active
+  if(showing&&showing.isConnected&&status.runs){
+   logVersion=status.version
+   showing.innerHTML=runLog(status.sites,status.runs)
+  }
+  updateStatus()
+ }catch{
+  if(id!==watchId)return
+  collection=null
+  updateStatus()
+  if(showing&&showing.isConnected)$('run-active').textContent='進捗を確認できません。再接続中です。'
+ }finally{
+  if(id===watchId)watchTimer=setTimeout(watchCollection,collecting||collection||showing?1500:10000)
+ }
 }
 async function action(act,x,b){
  if(act.startsWith('mode-'))changeView(act.slice(5))
@@ -1596,6 +1653,7 @@ document.addEventListener('keydown',e=>{
 })
 $('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
 function loadState(data){
+ if(date===today&&!demo)date=now().slice(0,10)
  version=data.version
  if(data.state)state=data.state
  for(const item of state.items){
@@ -1613,6 +1671,7 @@ async function init(){
   $('info').textContent='本人用・PCに保存'
   document.querySelector('[data-act=reset]').remove()
   loadState(await api('load'))
+  watchCollection()
   setInterval(refreshDaily,60000)
  }
  render()
@@ -1643,20 +1702,28 @@ async function collect(scheduled=false){
   if(scheduled)await writing
   else await save()
   if(failed)throw Error('設定を確認して再読み込みしてください。')
-  const result=await api('collect',scheduled?{daily}:{current:prefs,terms})
-  added=result.added
-  updated=result.updated
-  stopReason=result.stopReason
-  await writing
-  if(failed)throw Error('調査完了後に画面を再読み込みしてください。')
-  loadState(await api('load'))
+  collecting=true
+  watchCollection()
+  try{
+   const result=await api('collect',scheduled?{daily}:{current:prefs,terms})
+   added=result.added
+   updated=result.updated
+   stopReason=result.stopReason
+   await writing
+   if(failed)throw Error('調査完了後に画面を再読み込みしてください。')
+   loadState(await api('load'))
+  }finally{
+   collecting=false
+   collection=null
+   watchCollection()
+  }
  }
  if(report){
   report.message=(scheduled?'手動・定期条件':'手動・現在の条件')+'　'+report.message
   state.runs=[report,...state.runs.slice(0,29)]
   await save()
  }
- changeView('feed')
+ if(demo||mode!=='feed')changeView('feed')
  toast((stopReason||'')+'新着'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
 }
 async function updateSummary(x){
@@ -1693,7 +1760,9 @@ async function refreshDaily(){
   if(remote.version===before||busy||modal.open)return
   const data=await api('load')
   if(version!==before||busy||modal.open||editingQuestion())return
-  loadState(data);changeView('feed');render()
+  loadState(data)
+  if(mode!=='feed')changeView('feed')
+  render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}
 }

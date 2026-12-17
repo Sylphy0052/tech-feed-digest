@@ -21,6 +21,27 @@ LIMIT = 32 * 1024 * 1024
 COLLECTION_LOCK = Lock()
 DIGEST_LOCK = Lock()
 ANSWER_LOCK = Lock()
+PROGRESS_LOCK = Lock()
+_active_collection = None
+
+
+def publish_progress(snapshot):
+    global _active_collection
+    with PROGRESS_LOCK:
+        _active_collection = snapshot
+
+
+def collection_status(payload):
+    with PROGRESS_LOCK:
+        active = _active_collection
+    if active:
+        active = dict(active, seconds=int(time.monotonic() - active["started"]))
+    response = dict(active=active)
+    if "version" in payload and store("version", {})["version"] != payload["version"]:
+        saved = store("load", {})
+        state = saved["state"] or {}
+        response.update(version=saved["version"], sites=state.get("siteStatus", {}), runs=state.get("runs", []))
+    return response
 
 
 def append_history(state, item, entry):
@@ -70,6 +91,12 @@ def apply_collection(state, settings, today, result, immediate=False):
     state["items"][:0] = additions
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
+    sites = state.setdefault("siteStatus", {})
+    for site, latest in result.get("sites", {}).items():
+        success = sites.get(site, {}).get("lastSuccess")
+        if latest["success"]:
+            success = latest["stamp"]
+        sites[site] = dict(latest, lastSuccess=success)
     state["runs"] = [report] + state["runs"][:29]
     if today:
         state["lastDaily"] = today
@@ -165,7 +192,10 @@ def collect_saved(state, settings, terms=None):
         return saved == settings
 
     query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
-    return collect(query, state, current, lambda url: seen_before(url, removed))
+    try:
+        return collect(query, state, current, lambda url: seen_before(url, removed), publish_progress)
+    finally:
+        publish_progress(None)
 
 
 def due_settings():
@@ -244,6 +274,8 @@ def api(command, payload):
         return {"host": destination().netloc}
     if command == "draft":
         return draft(payload)
+    if command == "collection-status":
+        return collection_status(payload)
     if command == "collect":
         if not COLLECTION_LOCK.acquire(blocking=False):
             raise ValueError("取得中です。完了後にもう一度実行してください。")

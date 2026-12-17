@@ -111,4 +111,4 @@ def feed_pages(site, targets, identify, removed, failures, current):
         if page["text"]:
             yield page
         else:
-            failures["要約", "本文も抜粋もありません。"] += 1
+            failures["本文取得", "本文も抜粋もありません。"] += 1
