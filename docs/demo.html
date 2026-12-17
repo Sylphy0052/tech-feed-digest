@@ -173,6 +173,10 @@ dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 @keyframes float{to{transform:translateY(6px)}}
 @keyframes pop{50%{transform:scale(1.32) rotate(12deg)}}
 @media(max-width:1250px){main{margin-left:176px;grid-template-columns:minmax(0,1fr) 328px;padding:20px 16px;gap:16px}aside{width:176px;padding-inline:9px}.toolbar h1{font-size:19px}article{padding-inline:15px}header{gap:6px;padding-inline:12px}.brand{font-size:17px}.tag:nth-child(2){display:none}.insight strong{font-size:16px}}
+aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
+#sources button{overflow-wrap:anywhere;padding-block:7px}
+#sources .domain{min-width:0;text-align:left}
+#sources button svg{flex:none}
 @media(max-width:1080px){
  header{position:relative;flex-wrap:wrap;height:auto;padding-block:10px}
  aside{position:static;width:auto;flex-direction:row;flex-wrap:wrap;gap:6px;padding:6px 12px}
@@ -205,7 +209,7 @@ dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 <button class="btn" data-act="import">保存情報を取込</button>
 <button class="btn primary" data-act="update">取得・要約</button>
 </header>
-<aside><nav aria-label="表示内容" id="nav"></nav><div class="label">取得元</div><nav aria-label="取得元" id="sources"></nav><footer><button data-act="settings">取得設定</button>
+<aside><nav aria-label="表示内容" id="nav"></nav><div class="label">取得元</div><nav aria-label="取得元" id="sources"></nav><footer><button class="run-now" data-act="run-now">調査実行</button><button data-act="settings">取得設定</button>
 <button data-act="reset">デモをリセット</button><small><span id="info">サンプルデータを使用<br>再読み込みでリセット</span></small></footer></aside>
 <main>
 <section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span><div id="dates"></div></div>
@@ -217,6 +221,7 @@ dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 const $=id=>document.getElementById(id)
 const paths={
  trend:'M3 20h18M5 16l5-6 4 3 6-9m-5 0h5v5',
+ 'run-now':'M6 4l13 8-13 8Z',
  settings:'M3 6h5m5 0h8M3 17h10m5 0h3M8 3h5v6H8zM13 14h5v6h-5z',
  feed:'M4 4h16v16H4zM4 10h16M10 10v10',
  star:'m12 2 3.1 6.4 7 1-5 4.9 1.2 7L12 18l-6.3 3.3 1.2-7-5-4.9 7-1Z',
@@ -232,10 +237,12 @@ const paths={
  check:'m4 12 5 5L20 6',trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7'}
 const ico=k=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'" '+(k==='more'?'style="stroke-width:4"':'')+'/></svg>'
 const logos={
+ Anthropic:'<path fill="#efa978" d="M1 20 8 4h4l7 16h-4l-1.4-3.5H6.4L5 20zm6.8-7h4.4L10 7.5zM14 4h4l6 16h-4z"/>',
+ OpenAI:'<g fill="none" stroke="#68ead5" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></g>',
  Zenn:'<path fill="#329bff" d="M1 20 13 3h5L6 20zm10 0 8-11h4l-8 11z"/>',
  Qiita:'<rect x="1" y="1" width="22" height="22" rx="6" fill="#55b926"/><path d="M16 16a6 6 0 1 1 .1-.1L20 19" stroke="white" stroke-width="2.4" fill="none"/>',
  X:'<path fill="#141820" d="M2 3h6.2l5.2 7L20 3h2l-7.6 8.3L22 21h-6.3L10 13.5 3.2 21H1l8-8.8zm3 1.5L16.5 19h2.3L7.4 4.5z"/>'}
-const logo=s=>'<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">'+logos[s]+'</svg>'
+const logo=s=>!logos[s]?ico('layers'):'<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">'+logos[s]+'</svg>'
 const btn=(act,label,icon='',cl='btn',attrs='')=>'<button class="'+cl+'" data-act="'+act+'" '+attrs+'>'+(icon?ico(icon):'')+label+'</button>'
 const square=(act,icon,label,cl='square',attrs='')=>btn(act,'',icon,cl,'title="'+label+'" aria-label="'+label+'" '+attrs)
 const data=[
@@ -526,7 +533,16 @@ const data=[
 ]
 
 const demo=document.documentElement.dataset.mode==='demo'
-const sites=['Zenn','Qiita','X']
+const community={'zenn.dev':'Zenn','qiita.com':'Qiita','x.com':'X'}
+const official={
+ 'anthropic.com':'Anthropic','openai.com':'OpenAI','deepmind.google':'Google DeepMind',
+ 'mistral.ai':'Mistral AI','ai.meta.com':'Meta AI','api-docs.deepseek.com':'DeepSeek'
+}
+const domains={...community,...official}
+const sites=Object.values(domains)
+function filterSites(){
+ return ['',...sites.filter(s=>state.settings.sites.includes(s)||state.items.some(x=>x.s===s)||results.some(x=>x.s===s))]
+}
 const navNames={feed:'フィード',trend:'話題の傾向',star:'お気に入り',spark:'調査履歴'}
 let today=demo?'2026-12-17':new Date(Date.now()+9*3600000).toISOString().slice(0,10)
 const shift=(iso,n)=>new Date(Date.parse(iso)+86400000*n).toISOString().slice(0,10)
@@ -543,7 +559,23 @@ function samples(){
  })
 }
 const demoItems=demo?samples():[]
-let state={items:demoItems.slice(0,8),removed:[],settings:{auto:true,sites,include:[],exclude:[]},runs:[]}
+if(demo){
+ for(const [site,model,url] of [
+  ['Anthropic','Claude','https://www.anthropic.com/news'],['OpenAI','GPT','https://openai.com/news/'],
+  ['Google DeepMind','Gemini','https://deepmind.google/blog/'],['Mistral AI','Mistral','https://mistral.ai/news/'],
+  ['Meta AI','Llama','https://ai.meta.com/blog/'],['DeepSeek','DeepSeek','https://api-docs.deepseek.com/updates/']
+ ]){
+  const text=model+'を使ったAIアプリのUI設計を紹介するデモ記事です。'
+  demoItems.push({s:site,title:model+'とAIアプリのUI設計（例）',url,text,summary:text,
+   tags:['AI','UI','LLM',site,model],key:'demo-'+site,date:today,time:'10:00',example:true,
+   star:false,saved:[],history:[],points:[{text,name:site+'のニュース',url}]})
+ }
+}
+let state={items:demoItems.slice(0,8),removed:[],settings:{auto:true,sites:Object.values(official),include:[],exclude:[]},runs:[]}
+if(demo){
+ state.settings.include=['ai']
+ state.settings.daily={sites:state.settings.sites,terms:['ai'],exclude:[],time:'08:00'}
+}
 let mode='feed',source='',date=today,active=null,period=1,results=[],notice='',query='',busy='',timer
 const modal=$('modal')
 function toast(text){
@@ -561,7 +593,7 @@ function link(url,label,cls='text'){
 }
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
 function meta(x){
- return '<span class="source">'+(logos[x.s]?logo(x.s):'')+esc(x.s)+'</span>'+
+ return '<span class="source">'+(sites.includes(x.s)?logo(x.s):'')+esc(x.s)+'</span>'+
   (x.user?' · '+esc(x.user):'')+' · '+esc(x.date)+' '+esc(x.time)
 }
 function visible(x){return !source||x.s===source}
@@ -575,8 +607,11 @@ function base(){
 function navigation(){
  if(!demo)today=now().slice(0,10)
  const entries=base()
+ const sources=filterSites()
+ if(!sources.includes(source))source=''
  $('nav').innerHTML=Object.entries(navNames).map(([id,name])=>btn('mode-'+id,name,id,mode===id?'active':'')).join('')
- $('sources').innerHTML=['',...sites].map((s,i)=>btn('site-'+i,(s?logo(s):ico('layers'))+(s||'すべて')+
+ $('sources').innerHTML=sources.map((s,i)=>btn('site-'+i,(logos[s]?logo(s):ico('layers'))+
+  '<span class="domain">'+esc(s||'すべて')+'</span>'+
   '<span>'+entries.filter(x=>!s||s===x.s).length+'</span>','',s===source?'active':'')).join('')
  $('dates').innerHTML=['feed','trend'].includes(mode)?'<div class="date">'+
   square('prev','left','前日','')+btn('days',dateLabel(date),'cal','')+square('next','right','翌日','',date===today?'disabled':'')+'</div>':''
@@ -631,7 +666,8 @@ function publicURL(value){
  return u
 }
 function provider(u){
- return ({'zenn.dev':'Zenn','qiita.com':'Qiita','x.com':'X','twitter.com':'X'})[u.hostname.replace(/^www\./,'')]||u.hostname
+ const host=u.hostname.replace(/^www\./,'')
+ return host==='twitter.com'?'X':domains[host]||host
 }
 async function keyFor(u){
  const status=provider(u)==='X'&&u.pathname.match(/\/status\/(\d+)/)
@@ -687,7 +723,7 @@ function removeItem(x){
 }
 function importDialog(){
  const content=demo?'<p>Xのブックマーク「読みやすいREADMEに必要な最初の一歩」を取り込みます。</p>':
- '<p>3サイトの保存情報をJSON配列で読み込みます。上限は2MBです。</p>'+
+ '<p>Zenn・Qiita・Xの保存情報をJSON配列で読み込みます。上限は2MBです。</p>'+
  '<input type="file" id="file" accept=".json,application/json"><p class="note">本文はPCに保存します。要約を指示すると本文をClaudeに送信します。</p>'
  box('保存情報の取り込み',content,'load',demo?'サンプルを取り込む':'取り込む')
 }
@@ -755,6 +791,13 @@ function ranked(list,terms){
  const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
  return [...list].sort((a,b)=>score(b)-score(a)||(b.date+b.time).localeCompare(a.date+a.time))
 }
+function sourceChoices(prefs,group){
+ return Object.entries(group).map(([host,name])=>{
+  const id='check'+sites.indexOf(name)
+  return '<label class="check" title="'+esc(host)+'"><input type="checkbox" id="'+id+'" '+
+   (prefs.sites.includes(name)?'checked':'')+'>'+esc(name)+'</label>'
+ }).join('')
+}
 function readSettings(){
  return {sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
   include:words($('include').value),exclude:words($('exclude').value)}
@@ -768,7 +811,9 @@ function settingsBox(){
  const evidence=interests().map(([term,items])=>'<details><summary>'+esc(term)+' · '+items.length+'件</summary>'+
   items.map(x=>'<div class="note">'+esc([x.s,...x.saved,x.star?'星':''].filter(Boolean).join(' / '))+'<br>'+esc(x.title)+'</div>').join('')+'</details>').join('')
  box('取得設定','<p>保存と星に共通する話題を次回の取得とおすすめ順に反映します。除外語、追加語、推測の順に優先します。</p>'+
- '<label>取得元</label>'+sites.map((s,i)=>'<label class="check"><input type="checkbox" id="check'+i+'" '+(prefs.sites.includes(s)?'checked':'')+'>'+s+'</label>').join('')+
+ '<div class="row"><b>LLM公式サイト</b>'+btn('official-only','公式だけを選択','','text')+'</div>'+
+ sourceChoices(prefs,official)+'<label>技術記事・投稿</label>'+sourceChoices(prefs,community)+
+ '<p class="note">ここで選んだ取得元を新着検索、手動取得、定期実行に使います。</p>'+
  '<label><input type="checkbox" id="auto" '+(prefs.auto?'checked':'')+'> 興味の推測を使う</label>'+
  '<label>追加語（カンマ区切り）<input id="include" maxlength="100" value="'+esc(prefs.include.join(', '))+'" placeholder="例：TypeScript, CSS"></label>'+
  '<label>除外語<input id="exclude" maxlength="100" value="'+esc(prefs.exclude.join(', '))+'"></label>'+
@@ -777,13 +822,21 @@ function settingsBox(){
  for(const id of ['auto','include','exclude'])$(id).oninput=previewSettings
  previewSettings()
 }
-function showCollection(){
- const terms=preference()
+function showCollection(scheduled=false){
+ const daily=state.settings.daily
+ if(scheduled&&!daily){
+  return box('調査実行','<p>定期実行と同じ条件で今すぐ取得・要約できます。「取得設定」で毎日の取得を有効にし、検索語と時刻を保存してください。</p>'+
+   btn('settings','取得設定を開く','settings')+'<p>定期実行を使わずに取得することもできます。</p>','update','現在の条件で取得へ')
+ }
+ const {sites:targets,exclude}=scheduled?daily:state.settings
+ const terms=scheduled?daily.terms:preference()
  if(!terms.length)return settingsBox()
- box('次回の取得条件','<p>'+esc(state.settings.sites.join('・'))+'で次の語を検索します。</p>'+
+ box(scheduled?'調査実行':'取得・要約',
+ (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
+ '<p>取得元　'+esc(targets.join('・'))+'</p><p>除外語　'+esc(exclude.join('、')||'なし')+'</p><b>検索語</b>'+
  '<div class="hint">'+esc(terms.join('、'))+'</div><p>検索語に非公開の情報を含めないでください。変更する場合は取得設定を開いてください。</p>'+
- '<p class="note">'+(demo?'デモではサンプルだけを検索します。':'Claude Codeで各サイトを検索します。最大6件の公開記事を取り込み、取得した本文や抜粋をClaudeに送って要約します。')+'</p>',
- 'collect','確認して取得・要約')
+ '<p class="note">'+(demo?'デモではサンプルだけを検索します。':'Claude Codeで各サイトを検索します。最大'+(targets.length*2)+'件の公開記事を取り込み、取得した本文や抜粋をClaudeに送って要約します。')+'</p>',
+ scheduled?'collect-daily':'collect',scheduled?'今すぐ調査する':'確認して取得・要約')
 }
 function card(x){
  const marked=x.star?'お気に入りを解除':'お気に入りに登録'
@@ -871,7 +924,7 @@ async function find(){
  const remote=$('scope').selectedIndex===1
  let found,info=''
  if(remote){
-  const {fresh,status}=await discover([term],sites)
+  const {fresh,status}=await discover([term],state.settings.sites)
   found=fresh;info=status
  }else found=state.items.filter(x=>!x.members&&searchable(x).includes(term))
  results=found.filter(isNewOrStored)
@@ -1029,7 +1082,7 @@ function statusBox(){
 }
 async function action(act,x,b){
  if(act.startsWith('mode-'))changeView(act.slice(5))
- else if(act.startsWith('site-')){source=['',...sites][+act.slice(5)];active=null;trendRoot=null}
+ else if(act.startsWith('site-')){source=filterSites()[+act.slice(5)];active=null;trendRoot=null}
  else if(act.startsWith('period-')){period=+act.slice(7);trendRoot=null}
  else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
  else switch(act){
@@ -1071,6 +1124,9 @@ async function action(act,x,b){
  case 'import':return importDialog()
  case 'load':await importFile();break
  case 'settings':return settingsBox()
+ case 'official-only':
+  sites.forEach((name,i)=>$('check'+i).checked=Object.values(official).includes(name))
+  return
  case 'prefs':{
   const prefs=readSettings()
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
@@ -1081,6 +1137,8 @@ async function action(act,x,b){
   }
   state.settings=prefs;modal.close();await save();toast('設定を保存しました');break
  }
+ case 'run-now':return showCollection(true)
+ case 'collect-daily':modal.close();await collect(true);break
  case 'update':return showCollection()
  case 'collect':modal.close();await collect();break
  case 'summary':modal.close();await updateSummary(chosen);break
@@ -1128,7 +1186,10 @@ $('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
 function loadState(data){
  version=data.version
  if(data.state)state=data.state
- for(const item of state.items)if(item.members)item.summary=topicSummary(item.members)
+ for(const item of state.items){
+  if(item.members)item.summary=topicSummary(item.members)
+  else if(item.url&&item.s.includes('.'))item.s=provider(new URL(item.url))
+ }
  persisted=signatures(state.items)
  results=[]
  trendRoot=null
@@ -1146,14 +1207,31 @@ async function init(){
 }
 init().catch(e=>{failed=true;toast(e.message)})
 
-async function collect(){
- const terms=preference(),{sites:targets,exclude}=state.settings
+async function collect(scheduled=false){
+ const daily=state.settings.daily
+ const {sites:targets,exclude}=scheduled?daily:state.settings
+ const terms=scheduled?daily.terms:preference()
  if(!terms.length)return settingsBox()
  let added=0,report
  if(demo){
-  const {fresh,status}=await discover(terms,targets)
-  for(const x of fresh)if(!matches(x,exclude).length&&merge(x))added++
-  report={stamp:now(),message:status}
+  const {fresh}=await discover(terms,targets)
+  const counts=[]
+  for(const site of targets){
+   const eligible=fresh.filter(x=>x.s===site&&!matches(x,exclude).length)
+   const before=added
+   for(const x of eligible.slice(0,2))if(merge(x))added++
+   counts.push(site+' 新規'+(added-before)+'件')
+  }
+  report={stamp:now(),message:counts.join(' / ')}
+ }else if(scheduled){
+  progress('定期条件で調査中…')
+  await writing
+  if(failed)throw Error('設定を確認して再読み込みしてください。')
+  const result=await api('collect',{daily})
+  added=result.added
+  await writing
+  if(failed)throw Error('調査完了後に画面を再読み込みしてください。')
+  loadState(await api('load'))
  }else{
   progress('取得・要約中…')
   await save()
@@ -1161,8 +1239,11 @@ async function collect(){
   for(const x of result.items)if(isNew(x)&&merge(x))added++
   report={stamp:result.stamp,message:result.message}
  }
- state.runs=[report,...state.runs.slice(0,29)]
- await save()
+ if(report){
+  report.message=(scheduled?'手動・定期条件':'手動・現在の条件')+'　'+report.message
+  state.runs=[report,...state.runs.slice(0,29)]
+  await save()
+ }
  changeView('feed')
  toast('新着'+added+'件。取得状況から内訳を確認できます。')
 }
@@ -1182,8 +1263,8 @@ function dailyOptions(){
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
-  (daily?'<p>登録中の語　'+esc(daily.terms.join('、'))+'</p>':'')+
-  '<p class="note">'+(demo?'デモでは設定だけを体験できます。':'サーバー起動中に毎日1回、上記の語を検索し公開本文をClaudeに送ります。')+'</p>'
+  (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+' ／ '+esc(daily.terms.join('、'))+'</p>':'')+
+  '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、上記の語を検索し公開本文をClaudeに送ります。')+'</p>'
 }
 async function refreshDaily(){
  if(busy||failed||modal.open||$('follow')?.value||document.hidden)return

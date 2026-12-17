@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from discovery import QUERY_LIMIT, search, summarize
+from discovery import QUERY_LIMIT, matches_site, search, summarize
 from reader import preview
 
 JST = timezone(timedelta(hours=9))
@@ -33,11 +33,14 @@ def identify(url):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+ARTICLE_PATHS = {"Qiita": "/items/", "Zenn": "/articles/", "X": "/status/"}
+
+
 def candidates(site, terms):
     for item in search(" OR ".join(terms), site):
         url = item["url"]
         path = urlsplit(url).path
-        if not re.search({"Qiita": "/items/", "Zenn": "/articles/", "X": "/status/"}[site], path):
+        if not path.strip("/") or ARTICLE_PATHS.get(site, "") not in path:
             continue
         yield url
 
@@ -69,6 +72,9 @@ def collect(settings, state, current):
                     errors += 1
                     if "429" in str(exc) or errors >= 3:
                         break
+                    continue
+                if site not in ARTICLE_PATHS and not matches_site(page["url"], site):
+                    errors += 1
                     continue
                 key = identify(page["url"])
                 body = (page["title"] + " " + page["text"]).lower()
