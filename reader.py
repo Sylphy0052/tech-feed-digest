@@ -5,6 +5,9 @@ import re
 import socket
 import ssl
 import time
+import subprocess
+import json
+import sys
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, quote
 
@@ -102,7 +105,25 @@ def read_page(url):
 
 
 def preview(url):
+    # Include DNS, TLS and redirects in the same wall-clock limit.
     try:
-        return read_page(url)
-    except (OSError, http.client.HTTPException) as error:
-        raise ValueError("公開ページへの接続に失敗しました。") from error
+        job = subprocess.run([sys.executable, "-I", __file__], input=url, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("ページ取得の制限時間に達しました。") from exc
+    if job.returncode:
+        raise ValueError("公開ページを読み取れませんでした。")
+    result = json.loads(job.stdout)
+    if "error" in result:
+        raise ValueError(result["error"])
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        result = read_page(sys.stdin.read())
+    except (OSError, http.client.HTTPException):
+        result = {"error": "公開ページへの接続に失敗しました。"}
+    except ValueError as error:
+        result = {"error": str(error)[:120]}
+    print(json.dumps(result))

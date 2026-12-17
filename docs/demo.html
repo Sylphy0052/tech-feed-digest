@@ -223,16 +223,290 @@ const logo=s=>'<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true
 const btn=(act,label,icon='',cl='btn',attrs='')=>'<button class="'+cl+'" data-act="'+act+'" '+attrs+'>'+(icon?ico(icon):'')+label+'</button>'
 const square=(act,icon,label,cl='square',attrs='')=>btn(act,'',icon,cl,'title="'+label+'" aria-label="'+label+'" '+attrs)
 const data=[
-['Zenn','haru_dev','09:35','CSSのコンテナクエリで、再利用しやすいUIを作る','カードを置いた領域の幅に応じてレイアウトを切り替える方法を紹介。サイドバーでもメイン領域でも、同じコンポーネントを使い回せます。','CSS,フロントエンド','カードの親要素にcontainer-type: inline-sizeを指定します。子要素のスタイルは、親の横幅を条件に切り替えられます。','同じ画面幅でも、配置先によってカードの幅は異なります。狭い領域では縦並び、広い領域では横並びにする使い方ができます。','CSS コンテナクエリ','https://developer.mozilla.org/ja/docs/Web/CSS/CSS_containment/Container_queries','コンテナクエリの仕様','https://www.w3.org/TR/css-contain-3/',0,true,true],
-['Qiita','sato_lab','09:12','PostgreSQLの遅いクエリをEXPLAINで読み解く','検索に時間がかかる原因を、実行計画から絞り込みます。推定行数と実際の行数を比較し、インデックスを追加する前に確認したい点を整理しています。','PostgreSQL,SQL','EXPLAINはどの手順でデータを取り出す予定かを示します。実際の行数を比べるにはANALYZEを付けます。','ANALYZEを付けると文が実行されます。更新を伴う文は、データへの影響を事前に確認する必要があります。','Using EXPLAIN','https://www.postgresql.org/docs/current/using-explain.html','EXPLAINのオプション','https://www.postgresql.org/docs/current/sql-explain.html',0,false,false],
-['X','mika_codes','08:47','レビューで見落としがちな「空の状態」の設計','検索結果が0件のときと、初めてページを開いたときでは、次に必要な操作が違います。状況ごとに案内を変えるUIの例を紹介した投稿です。','UIデザイン,アクセシビリティ','検索結果がない場合は、条件を解除する操作を案内します。未登録の場合には最初の登録方法を示します。','結果が変わったことはステータスメッセージで伝えます。フォーカスを移さずに更新を知らせる方法があります。','Empty states','https://carbondesignsystem.com/patterns/empty-states-pattern/','Status Messages','https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html',0,true,false],
-['Zenn','ao_engineer','08:22','Pythonのタスクを並行して実行するには','独立した処理をまとめて実行する例から、途中で失敗したタスクがあるときの例外処理までを解説しています。','Python,asyncio','TaskGroupは複数の処理をひとまとまりにします。ブロックを抜けるまでにタスクの終了を待ちます。','失敗の扱いは並行処理の設計に影響します。個別に失敗しても続けたい処理とは分けて考えます。','タスクグループ','https://docs.python.org/ja/3/library/asyncio-task.html#task-groups','例外グループ','https://docs.python.org/ja/3/library/exceptions.html#exception-groups',0,false,false],
-['Qiita','yuki_web','07:52','画像の読み込みでレイアウトが動くのを防ぐ','読み込み前に画像の表示領域を確保し、ページのずれを抑える方法を紹介します。','HTML,CSS','画像の幅と高さを指定して、読み込み前から縦横比を確保します。','表示領域の比率を決めるときは、CSSのaspect-ratioも選択肢です。','画像要素','https://developer.mozilla.org/ja/docs/Web/HTML/Element/img','aspect-ratio','https://developer.mozilla.org/ja/docs/Web/CSS/aspect-ratio',0,false,false],
-['X','tomo_git','19:25','作業を中断せずに別ブランチを確認する','Gitのworktreeを使い、別の作業ディレクトリでレビューする例です。','Git,開発環境','追加の作業ツリーを作れば、現在の変更を残したまま別ブランチを確認できます。','作業場所を一覧で確認し、対象のブランチを取り違えないようにします。','git worktree','https://git-scm.com/docs/git-worktree','git branch','https://git-scm.com/docs/git-branch',1,true,true],
-['Zenn','nagi_ui','11:06','フォームのエラーを分かりやすく表示する','入力欄の近くで、誤りの原因と直し方を伝える実装例です。','HTML,フォーム','修正方法を具体的に伝えます。','エラーは色以外でも見分けられるようにします。','Error identification','https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html','Use of color','https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html',1,false,false],
-['Qiita','hiro_dev','14:10','SQLiteのトランザクションを理解する','複数の更新をまとめて扱う例から、取り消しと確定の違いを説明します。','SQLite,DB','一連の更新をまとめて確定できます。','失敗した場合に取り消す範囲を事前に決めておきます。','Transaction','https://www.sqlite.org/lang_transaction.html','Atomic Commit','https://www.sqlite.org/atomiccommit.html',2,false,false],
-['Zenn','sora_js','09:45','遅い通信をキャンセルできる検索欄を作る','入力が変わったら、前の検索リクエストを中止する仕組みを紹介します。','JavaScript,Web API','新しい検索が始まったら古い処理を中止します。','中止と通信失敗を分けて表示します。','AbortController','https://developer.mozilla.org/ja/docs/Web/API/AbortController','Fetch API','https://developer.mozilla.org/ja/docs/Web/API/Fetch_API',0,false,false],
-['X','ren_docs','09:46','読みやすいREADMEに必要な最初の一歩','まず起動方法と最小限の使用例を先に置くと、利用者が試しやすくなります。','ドキュメント,開発環境','想定する読者と前提環境を書きます。','見出しで情報を探しやすくします。','READMEの書き方','https://www.makeareadme.com/','見出しの構造','https://www.w3.org/WAI/tutorials/page-structure/headings/',0,false,false]
+  {
+    "site": "Zenn",
+    "user": "haru_dev",
+    "time": "09:35",
+    "title": "CSSのコンテナクエリで、再利用しやすいUIを作る",
+    "summary": "カードを置いた領域の幅に応じてレイアウトを切り替える方法を紹介。サイドバーでもメイン領域でも、同じコンポーネントを使い回せます。",
+    "tags": [
+      "CSS",
+      "フロントエンド",
+      "UI"
+    ],
+    "daysAgo": 0,
+    "star": true,
+    "researched": true,
+    "saved": [
+      "いいね"
+    ],
+    "points": [
+      {
+        "text": "カードの親要素にcontainer-type: inline-sizeを指定します。子要素のスタイルは、親の横幅を条件に切り替えられます。",
+        "name": "CSS コンテナクエリ",
+        "url": "https://developer.mozilla.org/ja/docs/Web/CSS/CSS_containment/Container_queries"
+      },
+      {
+        "text": "同じ画面幅でも、配置先によってカードの幅は異なります。狭い領域では縦並び、広い領域では横並びにする使い方ができます。",
+        "name": "コンテナクエリの仕様",
+        "url": "https://www.w3.org/TR/css-contain-3/"
+      }
+    ]
+  },
+  {
+    "site": "Qiita",
+    "user": "sato_lab",
+    "time": "09:12",
+    "title": "PostgreSQLの遅いクエリをEXPLAINで読み解く",
+    "summary": "検索に時間がかかる原因を、実行計画から絞り込みます。推定行数と実際の行数を比較し、インデックスを追加する前に確認したい点を整理しています。",
+    "tags": [
+      "PostgreSQL",
+      "SQL"
+    ],
+    "daysAgo": 0,
+    "star": false,
+    "researched": false,
+    "saved": [
+      "ストック"
+    ],
+    "points": [
+      {
+        "text": "EXPLAINはどの手順でデータを取り出す予定かを示します。実際の行数を比べるにはANALYZEを付けます。",
+        "name": "Using EXPLAIN",
+        "url": "https://www.postgresql.org/docs/current/using-explain.html"
+      },
+      {
+        "text": "ANALYZEを付けると文が実行されます。更新を伴う文は、データへの影響を事前に確認する必要があります。",
+        "name": "EXPLAINのオプション",
+        "url": "https://www.postgresql.org/docs/current/sql-explain.html"
+      }
+    ]
+  },
+  {
+    "site": "X",
+    "user": "mika_codes",
+    "time": "08:47",
+    "title": "レビューで見落としがちな「空の状態」の設計",
+    "summary": "検索結果が0件のときと、初めてページを開いたときでは、次に必要な操作が違います。状況ごとに案内を変えるUIの例を紹介した投稿です。",
+    "tags": [
+      "UIデザイン",
+      "アクセシビリティ",
+      "UI"
+    ],
+    "daysAgo": 0,
+    "star": true,
+    "researched": false,
+    "saved": [
+      "ブックマーク"
+    ],
+    "points": [
+      {
+        "text": "検索結果がない場合は、条件を解除する操作を案内します。未登録の場合には最初の登録方法を示します。",
+        "name": "Empty states",
+        "url": "https://carbondesignsystem.com/patterns/empty-states-pattern/"
+      },
+      {
+        "text": "結果が変わったことはステータスメッセージで伝えます。フォーカスを移さずに更新を知らせる方法があります。",
+        "name": "Status Messages",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html"
+      }
+    ]
+  },
+  {
+    "site": "Zenn",
+    "user": "ao_engineer",
+    "time": "08:22",
+    "title": "Pythonのタスクを並行して実行するには",
+    "summary": "独立した処理をまとめて実行する例から、途中で失敗したタスクがあるときの例外処理までを解説しています。",
+    "tags": [
+      "Python",
+      "asyncio"
+    ],
+    "daysAgo": 0,
+    "star": false,
+    "researched": false,
+    "saved": [],
+    "points": [
+      {
+        "text": "TaskGroupは複数の処理をひとまとまりにします。ブロックを抜けるまでにタスクの終了を待ちます。",
+        "name": "タスクグループ",
+        "url": "https://docs.python.org/ja/3/library/asyncio-task.html#task-groups"
+      },
+      {
+        "text": "失敗の扱いは並行処理の設計に影響します。個別に失敗しても続けたい処理とは分けて考えます。",
+        "name": "例外グループ",
+        "url": "https://docs.python.org/ja/3/library/exceptions.html#exception-groups"
+      }
+    ]
+  },
+  {
+    "site": "Qiita",
+    "user": "yuki_web",
+    "time": "07:52",
+    "title": "画像の読み込みでレイアウトが動くのを防ぐ",
+    "summary": "読み込み前に画像の表示領域を確保し、ページのずれを抑える方法を紹介します。",
+    "tags": [
+      "HTML",
+      "CSS",
+      "UI"
+    ],
+    "daysAgo": 0,
+    "star": false,
+    "researched": false,
+    "saved": [],
+    "points": [
+      {
+        "text": "画像の幅と高さを指定して、読み込み前から縦横比を確保します。",
+        "name": "画像要素",
+        "url": "https://developer.mozilla.org/ja/docs/Web/HTML/Element/img"
+      },
+      {
+        "text": "表示領域の比率を決めるときは、CSSのaspect-ratioも選択肢です。",
+        "name": "aspect-ratio",
+        "url": "https://developer.mozilla.org/ja/docs/Web/CSS/aspect-ratio"
+      }
+    ]
+  },
+  {
+    "site": "X",
+    "user": "tomo_git",
+    "time": "19:25",
+    "title": "作業を中断せずに別ブランチを確認する",
+    "summary": "Gitのworktreeを使い、別の作業ディレクトリでレビューする例です。",
+    "tags": [
+      "Git",
+      "開発環境"
+    ],
+    "daysAgo": 1,
+    "star": true,
+    "researched": true,
+    "saved": [
+      "いいね"
+    ],
+    "points": [
+      {
+        "text": "追加の作業ツリーを作れば、現在の変更を残したまま別ブランチを確認できます。",
+        "name": "git worktree",
+        "url": "https://git-scm.com/docs/git-worktree"
+      },
+      {
+        "text": "作業場所を一覧で確認し、対象のブランチを取り違えないようにします。",
+        "name": "git branch",
+        "url": "https://git-scm.com/docs/git-branch"
+      }
+    ]
+  },
+  {
+    "site": "Zenn",
+    "user": "nagi_ui",
+    "time": "11:06",
+    "title": "フォームのエラーを分かりやすく表示する",
+    "summary": "入力欄の近くで、誤りの原因と直し方を伝える実装例です。",
+    "tags": [
+      "HTML",
+      "フォーム",
+      "UI"
+    ],
+    "daysAgo": 1,
+    "star": false,
+    "researched": false,
+    "saved": [],
+    "points": [
+      {
+        "text": "修正方法を具体的に伝えます。",
+        "name": "Error identification",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html"
+      },
+      {
+        "text": "エラーは色以外でも見分けられるようにします。",
+        "name": "Use of color",
+        "url": "https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html"
+      }
+    ]
+  },
+  {
+    "site": "Qiita",
+    "user": "hiro_dev",
+    "time": "14:10",
+    "title": "SQLiteのトランザクションを理解する",
+    "summary": "複数の更新をまとめて扱う例から、取り消しと確定の違いを説明します。",
+    "tags": [
+      "SQLite",
+      "DB"
+    ],
+    "daysAgo": 2,
+    "star": false,
+    "researched": false,
+    "saved": [],
+    "points": [
+      {
+        "text": "一連の更新をまとめて確定できます。",
+        "name": "Transaction",
+        "url": "https://www.sqlite.org/lang_transaction.html"
+      },
+      {
+        "text": "失敗した場合に取り消す範囲を事前に決めておきます。",
+        "name": "Atomic Commit",
+        "url": "https://www.sqlite.org/atomiccommit.html"
+      }
+    ]
+  },
+  {
+    "site": "Zenn",
+    "user": "sora_js",
+    "time": "09:45",
+    "title": "遅い通信をキャンセルできる検索欄を作る",
+    "summary": "入力が変わったら、前の検索リクエストを中止する仕組みを紹介します。",
+    "tags": [
+      "JavaScript",
+      "Web API"
+    ],
+    "daysAgo": 0,
+    "star": false,
+    "researched": false,
+    "saved": [],
+    "points": [
+      {
+        "text": "新しい検索が始まったら古い処理を中止します。",
+        "name": "AbortController",
+        "url": "https://developer.mozilla.org/ja/docs/Web/API/AbortController"
+      },
+      {
+        "text": "中止と通信失敗を分けて表示します。",
+        "name": "Fetch API",
+        "url": "https://developer.mozilla.org/ja/docs/Web/API/Fetch_API"
+      }
+    ]
+  },
+  {
+    "site": "X",
+    "user": "ren_docs",
+    "time": "09:46",
+    "title": "読みやすいREADMEに必要な最初の一歩",
+    "summary": "まず起動方法と最小限の使用例を先に置くと、利用者が試しやすくなります。",
+    "tags": [
+      "ドキュメント",
+      "開発環境"
+    ],
+    "daysAgo": 0,
+    "star": false,
+    "researched": false,
+    "saved": [
+      "ブックマーク"
+    ],
+    "points": [
+      {
+        "text": "想定する読者と前提環境を書きます。",
+        "name": "READMEの書き方",
+        "url": "https://www.makeareadme.com/"
+      },
+      {
+        "text": "見出しで情報を探しやすくします。",
+        "name": "見出しの構造",
+        "url": "https://www.w3.org/WAI/tutorials/page-structure/headings/"
+      }
+    ]
+  }
 ]
 
 const demo=document.documentElement.dataset.mode==='demo'
@@ -244,15 +518,12 @@ const dateLabel=d=>new Date(d).toLocaleDateString('ja-JP',{timeZone:'UTC',month:
 const now=()=>demo?'2026-12-17 10:00':new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace('T',' ')
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 function samples(){
- const saved=['いいね','ストック','ブックマーク','','','いいね','','','','ブックマーク']
- return data.map(([s,user,time,title,summary,tags,p1,p2,n1,u1,n2,u2,day,star,done],i)=>{
-   const date=shift(today,-day)
-   const points=[{text:p1,url:u1,name:n1},{text:p2,url:u2,name:n2}]
-   const history=done?[{question:title,points,stamp:date+' '+(day?'20:10':'09:41')}]:[]
-   const topics=tags.split(',')
-   if([0,2,4,6].includes(i))topics.push('UI')
-   return {s,user,date,time,title,summary,tags:topics,star,history,points,url:u1,
-     text:p1+p2,saved:saved[i]?[saved[i]]:[],key:'demo'+i,example:true}
+ return data.map((item,i)=>{
+   const {site,daysAgo,researched,title,points}=item
+   const date=shift(today,-daysAgo)
+   const history=researched?[{question:title,points,stamp:date+' '+(daysAgo?'20:10':'09:41')}]:[]
+   return {...item,s:site,date,history,url:points[0].url,text:points.map(p=>p.text).join(' '),
+    key:'demo'+i,example:true}
  })
 }
 const demoItems=demo?samples():[]
@@ -309,6 +580,10 @@ async function api(command,body={}){
  if(data.error)throw Error(data.error)
  return data
 }
+function signatures(items){
+ return new Map(items.map(x=>[x.key,JSON.stringify(x)]))
+}
+let persisted=new Map()
 let version=0,writing=Promise.resolve(),failed=false
 async function save(){
  if(demo)return
@@ -316,7 +591,11 @@ async function save(){
  writing=writing.then(async()=>{
    if(failed)return
    try{
-    version=(await api('save',{state:snapshot,version})).version
+    const next=signatures(snapshot.items)
+    const discard=[...persisted.keys()].filter(key=>!next.has(key))
+    snapshot.items=snapshot.items.filter(x=>next.get(x.key)!==persisted.get(x.key))
+    version=(await api('save',{state:snapshot,version,discard})).version
+    persisted=next
    }catch(error){
     failed=true
     box('変更を保存できませんでした',esc(error.message)+' 画面を再読み込みしてください。')
@@ -340,8 +619,10 @@ function provider(u){
 }
 async function keyFor(u){
  const status=provider(u)==='X'&&u.pathname.match(/\/status\/(\d+)/)
- const article=provider(u)==='Qiita'&&u.pathname.match(/\/items\/([\da-f]+)/i)
- const name=status?'X/'+status[1]:article?'Qiita/'+article[1]:u.href.replace(/\/$/,'')
+ const article=provider(u)==='Qiita'&&u.pathname.match(/\/items\/([a-z0-9_-]+)/i)
+ const zenn=provider(u)==='Zenn'&&u.pathname.match(/\/articles\/([^/]+)/)
+ const name=status?'X/'+status[1]:article?'Qiita/'+article[1]:zenn?'Zenn/'+u.pathname.replace(/\/+$/,''):
+  u.origin+u.pathname.replace(/\/+$/,'')+(u.searchParams.size?'?'+u.searchParams.toString():'')
  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(name))
  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
 }
@@ -806,6 +1087,7 @@ async function init(){
   const data=await api('load')
   version=data.version
   if(data.state)state=data.state
+  persisted=signatures(state.items)
   setInterval(refreshDaily,60000)
  }
  render()
@@ -859,7 +1141,7 @@ async function refreshDaily(){
   if(remote.version===before||busy||modal.open)return
   const data=await api('load')
   if(version!==before||busy||modal.open||$('follow')?.value)return
-  state=data.state;version=data.version;results=[];changeView('feed');render()
+  state=data.state;persisted=signatures(state.items);version=data.version;results=[];changeView('feed');render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}
 }

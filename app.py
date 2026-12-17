@@ -23,6 +23,9 @@ def store(command, payload):
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
         if command == "save":
             db.execute("BEGIN IMMEDIATE")
+        if command == "version":
+            row = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
+            return {"version": row[0] if row else 0}
         row = db.execute("SELECT version, body FROM feed WHERE id=1").fetchone()
         version, body = row or (0, "null")
         if command == "load":
@@ -32,6 +35,13 @@ def store(command, payload):
         state = payload.get("state")
         if not isinstance(state, dict) or not isinstance(state.get("items"), list):
             raise ValueError("保存形式が不正です。")
+        # A browser sends just changed records. Never send the full library back
+        # to remove one item, even if the library exceeds the POST limit.
+        if "discard" in payload:
+            existing = json.loads(body)["items"] if body else []
+            changes = {x["key"]: x for x in state["items"]}
+            discard = set(payload["discard"]) | changes.keys()
+            state["items"].extend(x for x in existing if x["key"] not in discard)
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
         return dict(version=version + 1)
 
@@ -78,7 +88,7 @@ def api(command, payload):
     if command == "collect":
         return collect(payload, store("load", {})["state"], lambda: True)
     if command == "version":
-        return {"version": store("load", {})["version"]}
+        return store("version", {})
     if command == "preview":
         return preview(payload["url"])
     if command == "summarize":

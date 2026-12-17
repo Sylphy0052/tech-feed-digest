@@ -2,7 +2,7 @@
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from discovery import search, summarize
 from reader import preview
@@ -16,11 +16,15 @@ def stamp():
 
 def identify(url):
     target = urlsplit(url)
-    name = target.hostname
-    patterns = {"qiita.com": ("Qiita", r"/items/([a-f0-9]+)"),
+    name = (target.hostname or "").removeprefix("www.")
+    patterns = {"qiita.com": ("Qiita", r"/items/([a-zA-Z0-9_-]+)"),
                 "x.com": ("X", r"/status/(\d+)"),
                 "twitter.com": ("X", r"/status/(\d+)")}
-    key = url.split("#")[0].rstrip("/")
+    query = urlencode([(k, v) for k, v in parse_qsl(target.query, keep_blank_values=True)
+                       if not k.startswith("utm_") and k not in ("s", "t", "ref")])
+    key = urlunsplit((target.scheme, target.netloc, target.path.rstrip("/"), query, ""))
+    if name == "zenn.dev" and "/articles/" in target.path:
+        key = "Zenn/" + target.path.rstrip("/")
     if name in patterns:
         site, pattern = patterns[name]
         match = re.search(pattern, target.path)
