@@ -1304,16 +1304,18 @@ async function research(x){
  const context=[x.title,exchanges[0],x.summary,x.text.slice(0,2500),exchanges[1]].filter(Boolean).join('\n')
  progress('調査中…')
  toast('公開資料から根拠を調べています')
- let points
+ let points,limitNotice
  if(demo){
   await pause(850)
   points=x.points||demoItems[0].points
   if(x.history.length)points=[{...points.at(-1),text:'回答例　'+points.at(-1).text}]
  }else{
-  points=(await api('research',{query:keywords,question,context})).points
+  const result=await api('research',{query:keywords,question,context})
+  points=result.points
+  limitNotice=result.notice
  }
  if(!present(x))return
- const entry={question,keywords,points,stamp:now()}
+ const entry={question,keywords,points,notice:limitNotice,stamp:now()}
  if(demo){
   merge(x).history.push(entry)
  }else{
@@ -1346,6 +1348,7 @@ function detail(x){
   if(x.history.length){
    html+=x.history.map((h,i)=>'<div class="entry"><small>'+esc(h.stamp)+'　'+(i?'追加調査':'調査結果')+
     '</small><h4>'+esc(h.question)+'</h4>'+(h.keywords?'<small>検索語　'+esc(h.keywords)+'</small>':'')+
+    (h.notice?'<p class="note">'+esc(h.notice)+'</p>':'')+
     h.points.map(reference).join('')+'</div>').join('')
   }else html+='<p>この記事についてWeb全体を調べて、根拠のある回答と出典を残します。</p>'
   if(x.pending)html+=btn('view-url','記事を確認して追加','out','btn primary')
