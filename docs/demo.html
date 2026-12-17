@@ -1126,8 +1126,8 @@ function exchange(turn){
  return '<section class="exchange"><small>'+esc(turn.stamp)+'</small><h3>'+esc(turn.question)+'</h3>'+
    '<small>'+esc(turn.scope)+(turn.query?' ／ 検索語　'+esc(turn.query):'')+'</small>'+
   turn.report.map(r=>'<div><small>'+esc(r)+'</small></div>').join('')+
-  turn.points.map(p=>'<p>'+esc(p.text)+'</p>'+p.refs.map(ref=>'<div class="refs">'+
-   link(ref.url,ref.kind+'　'+(ref.date?ref.date+'　':'')+ref.name,'refurl')+'</div>').join('')).join('')+'</section>'
+  turn.points.map(({text,ref})=>'<p>'+esc(text)+'</p><div class="refs">'+
+   link(ref.url,ref.kind+'　'+(ref.date||ref.period||'')+'　'+ref.name,'refurl')+'</div>').join('')+'</section>'
 }
 function renderChats(){
  updateAsk()
@@ -1153,7 +1153,8 @@ function confirmAsk(){
  const scope=askLabel(groups)+(groups.length?' ／ '+(scan?'全件':'関連資料'):'')
  pendingAsk={question,query,groups,scan,context,scope}
  const local=groups.length?'<p class="note">'+(scan?'資料を10件ずつ読み、複数回に分けてまとめる場合があります。':'質問に含まれる語で各期間最大10件を選びます。')+
-  '記事・投稿のタイトル、取得元、初回取得日、要約と本文の一部、関連する調査履歴の質問と要点を使います。非公開の投稿も含みます。</p>':''
+  'タイトル、取得元、初回取得日、要約（最大900文字）、本文（最大700文字）、調査履歴の質問と要点を使います。'+
+  '<b>非公開の投稿も対象です。短い投稿は全文を送ることがあります。</b></p>':''
  box('質問と送信内容の確認','<p>'+esc(question)+'</p><p class="hint">'+esc(scope)+'</p>'+local+
   (query?'<p>Web検索に送る語　'+esc(query)+'</p><small>非公開の情報を含めないでください。</small>':'')+
   '<p class="note">'+(demo?'デモはサンプル回答を表示します。外部には送信しません。':
@@ -1162,10 +1163,10 @@ function confirmAsk(){
 }
 function sampleAnswer(request){
  const rows=request.groups.flatMap(g=>g.keys.map(k=>state.items.find(x=>x.key===k)))
- const points=rows.slice(0,3).map(x=>({text:'回答例　'+(x.summary||x.text),refs:[{name:x.title,url:x.url,kind:'収集',date:x.date}]}))
+ const points=rows.slice(0,3).map(x=>({text:'回答例　'+(x.summary||x.text),ref:{name:x.title,url:x.url,kind:'収集',date:x.date}}))
  if(request.query){
   const p=demoItems[0].points[0]
-  points.push({text:'Webの回答例　'+p.text,refs:[{...p,kind:'Web'}]})
+  points.push({text:'Webの回答例　'+p.text,ref:{...p,kind:'Web'}})
  }
  return {points,keys:rows.map(x=>x.key),report:['デモ用の回答例です。実際の検索や集計は行いません。']}
 }
@@ -1556,14 +1557,17 @@ function dailyOptions(){
   (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+(daily.terms.length?' ／ '+esc(daily.terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
+function editingQuestion(){
+ return $('follow')?.value||(mode==='ask'&&($('ask-question').value||(useWeb()&&$('ask-query').value)))
+}
 async function refreshDaily(){
- if(busy||failed||modal.open||$('follow')?.value||document.hidden||$('ask-question').value||$('ask-query').value)return
+ if(busy||failed||modal.open||editingQuestion()||document.hidden)return
  const before=version
  try{
   const remote=await api('version')
   if(remote.version===before||busy||modal.open)return
   const data=await api('load')
-  if(version!==before||busy||modal.open||$('follow')?.value||$('ask-question').value||$('ask-query').value)return
+  if(version!==before||busy||modal.open||editingQuestion())return
   loadState(data);changeView('feed');render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}

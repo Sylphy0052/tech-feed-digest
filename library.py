@@ -27,9 +27,10 @@ def material(item, tokens, period):
     hits = [i for i in positions if i >= 0]
     start = max(0, min(hits, default=0) - 200)
     score = sum(3 for t in tokens if t in header) + len(hits)
-    source = dict(name=title, url=item["url"], kind="収集", date=item["date"])
-    text = f'{period} {item["date"]} {item["s"]} {title}\n{summary[:900]}\n{body[start:start+700]}'
-    return dict(text=text, refs=[source], score=score, keys=[item["key"]])
+    source = dict(name=title, url=item["url"], kind="収集", date=item["date"], period=period)
+    return dict(text=summary[:900] + "\n" + body[start:start+700],
+                info=f'{item["s"]} {item["date"]} {title}', ref=source,
+                score=score, keys=[item["key"]])
 
 
 def records(items, groups, tokens, scan):
@@ -51,11 +52,10 @@ def records(items, groups, tokens, scan):
                 continue
             for entry in item["history"]:
                 for point in entry["points"]:
-                    text = f'{period} 調査結果 {entry["question"]}\n{point["text"]}'
-                    folded = text.lower()
+                    folded = (entry["question"] + "\n" + point["text"]).lower()
                     score = sum(2 for t in tokens if t in folded)
-                    ref = dict(name=point["name"], url=point["url"], kind="調査")
-                    rows.append(dict(text=text, score=score, refs=[ref],
+                    ref = dict(name=point["name"], url=point["url"], kind="調査", period=period)
+                    rows.append(dict(text=point["text"], info=entry["question"], score=score, ref=ref,
                                      keys=[item["key"], *item.get("members", [])]))
         if not scan:
             rows.sort(key=lambda row: -row["score"])
@@ -71,9 +71,11 @@ def summarize_group(rows, prompt, check):
     result = generate(
         '質問に日本語で回答してください。今回の資料だけを根拠にし、過去の会話は質問の解釈にだけ使う。'
         '期間の比較では対象期間と直前の期間を区別する。件数は集計に従い、部分資料の傾向を全体に広げない。'
-        '根拠のある要点を最大4件。各要点に資料番号（0始まり）とその資料内にある連続した短い引用を付ける。'
+        '根拠のある要点を最大4件。各要点に資料番号（0始まり）と「内容」にある連続した6文字以上の'
+        '短い引用を付ける。「補足」のタイトルや過去の質問は根拠に使わない。'
         '根拠がない場合は空配列。形式は[{"text":"要点","source":0,"quote":"引用"}]。',
-        dict(prompt, 資料=[{"番号": i, "内容": row["text"]} for i, row in enumerate(rows)]),
+        dict(prompt, 資料=[{"番号": i, "期間": row["ref"]["period"], "種別": row["ref"]["kind"],
+                          "補足": row.get("info", ""), "内容": row["text"]} for i, row in enumerate(rows)]),
         before_send=check)
     if not isinstance(result, list):
         raise ValueError("回答形式を確認できません。再試行してください。")
@@ -84,7 +86,7 @@ def summarize_group(rows, prompt, check):
         index, text, quote = (point.get(k) for k in ("source", "text", "quote"))
         if (type(index) is int and 0 <= index < len(rows) and isinstance(text, str) and text.strip()
                 and isinstance(quote, str) and len(quote.strip()) >= 6 and quote in rows[index]["text"]):
-            points.append(dict(text=text.strip()[:1200], refs=rows[index]["refs"]))
+            points.append(dict(text=text.strip()[:1200], ref=rows[index]["ref"]))
             if len(points) == 4:
                 break
     if result and not points:
@@ -105,8 +107,8 @@ def answer(state, request, check):
     if request.get("query"):
         pages = public_sources(request["query"], before_send=check)
         for page in pages:
-            ref = dict(name=page["title"], url=page["url"], kind="Web")
-            rows.append(dict(text="Web " + page["title"] + "\n" + page["text"][:4000], refs=[ref]))
+            ref = dict(name=page["title"], url=page["url"], kind="Web", period="期間外も含む")
+            rows.append(dict(text=page["text"][:4000], info=page["title"], ref=ref))
         report.append(f"Web　公開ページ{len(pages)}件")
     if not rows:
         raise ValueError("関連資料がありません。全件を選ぶか、期間や質問を変えてください。")
@@ -119,8 +121,4 @@ def answer(state, request, check):
             raise ValueError("資料から回答の根拠を確認できませんでした。")
         if len(rows) <= 10 or len(points) == 1:
             return dict(points=points, keys=keys, report=report)
-        rows = []
-        for point in points:
-            ref = point["refs"][0]
-            label = ref["kind"] + " " + ref.get("date", "")
-            rows.append(dict(text=label + "\n" + point["text"], refs=point["refs"]))
+        rows = points
