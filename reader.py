@@ -11,9 +11,44 @@ import subprocess
 import json
 import sys
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, quote
+
+
+JST = timezone(timedelta(hours=9))
+
+
+def stamp():
+    return datetime.now(JST).strftime("%Y-%m-%d %H:%M")
+
+
+def posting_time(value):
+    value = value.strip()
+    try:
+        if len(value) == 10:
+            return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+        if not re.match(r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d", value):
+            return ""
+        posted = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if posted.tzinfo:
+            posted = posted.astimezone(JST)
+        return posted.isoformat(timespec="seconds" if value[16:17] == ":" else "minutes")
+    except (ValueError, OverflowError):
+        return ""
+
+
+def prefer_posted(previous, candidate):
+    # A date alone must not replace a known publication time.
+    def precision(value):
+        if not value:
+            return 0
+        if len(value) <= 10:
+            return 1
+        zoned = re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", value)
+        return (4 if zoned else 2) + (value[16:17] == ":")
+
+    return candidate if precision(candidate) >= precision(previous) else previous
 
 
 class Article(HTMLParser):
@@ -56,7 +91,7 @@ class Article(HTMLParser):
 
     def handle_data(self, data):
         if self.in_json and not self.published:
-            match = re.search(r'"datePublished"\s*:\s*"(\d{4}-\d\d-\d\d)', data)
+            match = re.search(r'"datePublished"\s*:\s*"(\d{4}-\d\d-\d\d[^"]{0,30})"', data)
             if match:
                 self.published = match[1]
         if not self.ignored and data.strip():
@@ -65,13 +100,9 @@ class Article(HTMLParser):
 
 def published_date(article, text):
     # A later <time> may describe a related story rather than the article.
-    for value in (article.meta_date, article.published):
-        if not value:
-            continue
-        try:
-            return datetime.strptime(value[:10], "%Y-%m-%d").date().isoformat()
-        except ValueError:
-            pass
+    posted = prefer_posted(posting_time(article.published), posting_time(article.meta_date))
+    if posted:
+        return posted
     for line in text[:1500].splitlines():
         if 10 <= len(line) <= 18 and re.search(r"\d{4}", line):
             for fmt in ("%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y", "%Y-%m-%d"):

@@ -5,7 +5,7 @@ from itertools import islice
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
-from reader import preview
+from reader import RateLimited, posting_time, prefer_posted, preview, stamp
 
 SOURCES = {
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
@@ -73,44 +73,52 @@ def parse_feed(site, xml):
         excerpt = (entry.findtext("{*}description") or entry.findtext("{*}summary")
                    or entry.findtext("{*}content") or "").strip()
         yield dict(url=url, title=(entry.findtext("{*}title") or "").strip()[:200],
-                   posted=posted[:10], text=excerpt[:32000], fullText=False,
+                   posted=posting_time(posted), text=excerpt[:32000], fullText=False,
                    user=urlsplit(url).path.split("/")[1])
 
 
 def feed_pages(site, targets, identify, removed, failures, current):
     articles = {}
+    limited = False
     for url, (label, limit) in targets.items():
         if not current():
             return
         try:
             xml = preview(url, feed=True)["xml"]
+            date, clock = stamp().split()
             for entry in islice(parse_feed(site, xml), limit):
                 key = identify(entry["url"])
                 if key in removed:
                     continue
-                page = articles.setdefault(key, dict(entry, key=key, sources=[]))
+                page = articles.setdefault(key, dict(entry, key=key, sources=[], date=date, time=clock))
+                page["text"] = page["text"] or entry["text"]
+                page["title"] = page["title"] or entry["title"]
+                page["posted"] = prefer_posted(page["posted"], entry["posted"])
                 if label not in page["sources"]:
                     page["sources"].append(label)
         except ValueError as exc:
             failures[label, str(exc)] += 1
-            if "429" in str(exc):
-                return
+            if isinstance(exc, RateLimited):
+                limited = True
+                break
     for page in articles.values():
         if not current():
             return
-        try:
-            body = preview(page["url"])
-            if not article_url(site, body["url"]) or identify(body["url"]) != page["key"]:
-                raise ValueError("記事の転送先を確認できませんでした。")
-            page.update(text=body["text"], fullText=body["fullText"],
-                        title=page["title"] or body["title"])
-        except ValueError as exc:
-            failures["本文取得", str(exc)] += 1
-            if "429" in str(exc):
-                break
-            if not page["text"]:
-                continue  # Already counted this article's fetch failure.
-        if page["text"]:
-            yield page
+        stage = "、".join(page["sources"]) + " 本文取得"
+        if limited:
+            failures[stage, "HTTP 429のため本文取得を見送りました。"] += 1
         else:
-            failures["本文取得", "本文も抜粋もありません。"] += 1
+            try:
+                body = preview(page["url"])
+                if not article_url(site, body["url"]) or identify(body["url"]) != page["key"]:
+                    raise ValueError("記事の転送先を確認できませんでした。")
+                if not body["text"].strip():
+                    raise ValueError("公開本文が不足しています。")
+                page.update(text=body["text"], fullText=body["fullText"],
+                            title=page["title"] or body["title"],
+                            posted=prefer_posted(body.get("posted", ""), page["posted"]))
+            except ValueError as exc:
+                failures[stage, str(exc)] += 1
+                limited = isinstance(exc, RateLimited)
+        page["title"] = page["title"] or page["url"]
+        yield page

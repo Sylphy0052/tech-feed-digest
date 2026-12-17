@@ -2,20 +2,14 @@
 import hashlib
 import re
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from discovery import (OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import feed_pages, subscriptions
-from reader import preview
-
-JST = timezone(timedelta(hours=9))
-
-
-def stamp():
-    return datetime.now(JST).strftime("%Y-%m-%d %H:%M")
+from reader import preview, stamp
 
 
 def legacy_key(url):
@@ -88,7 +82,7 @@ def publication(page, site):
                 posted = datetime.strptime("20" + match[1], "%Y%m%d").date().isoformat()
             except ValueError:
                 pass
-    return posted if posted <= stamp()[:10] else ""
+    return posted if posted[:10] <= stamp()[:10] else ""
 
 
 def candidates(site, query, seen, failures, current):
@@ -128,6 +122,7 @@ def article_pages(site, hits, seen, failures, current):
             if "429" in str(exc):
                 break
             continue
+        page["date"], page["time"] = stamp().split()
         target = page["url"]
         if site in OFFICIAL and not article_path(target, site):
             failures["本文取得", "転送先が対象の公式記事ではありません。"] += 1
@@ -164,6 +159,10 @@ def revision(item):
 def update_kind(old, page):
     # Before explicit excerpt tracking, URL imports marked even full articles
     # as fullText=False. Never replace ambiguous legacy text with an excerpt.
+    if not page["text"]:
+        return "same"
+    if not old.get("text"):
+        return "summarize"
     if not page["fullText"] and not old.get("excerpt"):
         return "same"
     if page["fullText"] and old.get("fullText") is False and (old.get("excerpt") or old.get("saved")):
@@ -243,38 +242,40 @@ def collect(settings, state, current, deleted=None, progress=None):
                 continue
             processed.add(key)
             if old:
-                sources = page.get("sources", [])
+                change = dict(key=old["key"], sources=page.get("sources", []), posted=page.get("posted", ""))
+                changes.append(change)
                 kind = update_kind(old, page)
                 if kind == "text":
-                    changes.append(dict(key=old["key"], before=revision(old), text=page["text"], sources=sources))
+                    change.update(before=revision(old), text=page["text"])
                     updated += 1
                     continue
                 if kind == "same":
                     duplicates += 1
-                    if sources:
-                        changes.append(dict(key=old["key"], sources=sources))
                     continue
-            page.update(s=site, summary="", tags=[], summaryFailed=False, excerpt=not page["fullText"])
-            notify("要約中")
-            summary_start = monotonic()
-            try:
-                page.update(summarize(page["text"]))
-            except ValueError as exc:
-                summary_failures["要約", str(exc)] += 1
-                page["summaryFailed"] = True
-                if isinstance(exc, UsageLimitError):
-                    stop_reason = str(exc)
-            summary_time += monotonic() - summary_start
-            summaries += 1
-            summary_count += 1
-            notify("取得中")
+            else:
+                page.update(history=[], saved=[], star=False)
+                page.setdefault("user", "")
+            page.update(s=site, summary="", tags=[], summaryFailed=False,
+                        excerpt=bool(page["text"]) and not page["fullText"])
+            if page["text"]:
+                notify("要約中")
+                summary_start = monotonic()
+                try:
+                    page.update(summarize(page["text"]))
+                except ValueError as exc:
+                    stage = "、".join(page.get("sources", [])) + " 要約"
+                    summary_failures[stage.strip(), str(exc)] += 1
+                    page["summaryFailed"] = True
+                    if isinstance(exc, UsageLimitError):
+                        stop_reason = str(exc)
+                summary_time += monotonic() - summary_start
+                summaries += 1
+                summary_count += 1
+                notify("取得中")
             if old:
-                changes.append(dict(key=old["key"], before=revision(old), page=page, sources=sources))
+                change.update(before=revision(old), page=page)
                 updated += 1
             else:
-                date, clock = stamp().split()
-                page.update(date=date, time=clock, history=[], saved=[], star=False)
-                page.setdefault("user", "")
                 added.append(page)
                 count += 1
             if stop_reason:
