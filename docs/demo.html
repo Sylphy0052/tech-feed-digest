@@ -736,7 +736,7 @@ function importEntry(row){
  }
  const kinds=savedKinds[provider(u)]
  if(!kinds)return {reason:'urlはZenn・Qiita・Xのいずれかにしてください。'}
- if(typeof row.text!=='string'||!row.text.slice(0,32000).trim())return {reason:'textに本文または抜粋を入力してください。'}
+ if(typeof row.text!=='string'||!row.text.trim())return {reason:'textに本文または抜粋を入力してください。'}
  if(!kinds.includes(row.saved))return {reason:'savedは「'+kinds.join('」「')+'」から選んでください。'}
  for(const field of ['title','user','posted']){
   if(row[field]!=null&&typeof row[field]!=='string')return {reason:field+'は文字列で指定してください。'}
@@ -747,7 +747,9 @@ async function normalize(row,importURL=null){
  const u=importURL||publicURL(row.url),s=provider(u)
  const key=(!importURL&&row.key)||await keyFor(u)
  const raw=String(row.text||'')
- const text=Array.from(importURL?raw.trimEnd():raw.trim()).slice(0,32000).join('')
+ // Preserve indentation unless it would consume the entire summary input.
+ const body=importURL&&raw.slice(0,SUMMARY_LIMIT).trim()?raw.trimEnd():raw.trim()
+ const text=Array.from(body).slice(0,32000).join('')
  if(!text.trim())throw Error('本文を確認できません。')
  const title=Array.from(String(row.title||'').trim()||text).slice(0,200).join('')
  return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
@@ -764,7 +766,8 @@ function merge(x){
  return existing
 }
 // Compare Unicode characters, matching discovery.summarize.
-const summaryInput=text=>Array.from(text).slice(0,18000).join('')
+const SUMMARY_LIMIT=18000
+const summaryInput=text=>Array.from(text).slice(0,SUMMARY_LIMIT).join('')
 function mergeImports(entries){
  // Choose the final input before invalidating any existing summary.
  const unique=new Map()
@@ -780,8 +783,9 @@ function mergeImports(entries){
  }
  const targets=[]
  for(const x of unique.values()){
+  const count=state.items.length
   const item=merge(x)
-  if(item===x){added++;targets.push(item);continue}
+  if(state.items.length>count){added++;targets.push(item);continue}
   if(x.example||(!x.fullText&&!item.excerpt))continue
   if((x.fullText&&!item.fullText)||summaryInput(x.text)!==summaryInput(item.text)){
    item.summary=''
@@ -808,11 +812,11 @@ function importDialog(){
  const content=demo?'<p>Xのブックマーク「読みやすいREADMEに必要な最初の一歩」を取り込みます。</p>':
  '<p>Zenn・Qiita・Xの保存情報をJSON配列で読み込みます。上限は2MBです。</p>'+
  '<input type="file" id="file" accept=".json,application/json">'+
- '<p class="note">要約を選ぶと、新着と変更があった投稿の本文または抜粋を、1件につき先頭18,000文字までClaudeに送ります。非公開の投稿も対象です。</p>'+
+ '<p class="note">要約を選ぶと、新着と変更があった投稿の本文または抜粋を、1件につき先頭'+SUMMARY_LIMIT.toLocaleString('ja-JP')+'文字までClaudeに送ります。非公開の投稿も対象です。</p>'+
  btn('load-summary','保存してClaudeで要約')
  box('保存情報の取り込み',content,'load',demo?'サンプルを取り込む':'PCに保存のみ')
 }
-async function importFile(summarize){
+async function importFile(shouldSummarize){
  progress('取り込み中…')
  let entries=[demoItems[9]]
  const issues=[]
@@ -838,7 +842,7 @@ async function importFile(summarize){
  changeView('feed')
  if(entries.length>removed)await save()
  let summary='新規'+added+'件、既存'+(entries.length-added-removed)+'件、形式不備'+issues.length+'件、削除済み'+removed+'件'
- if(summarize){
+ if(shouldSummarize){
   render()
   let done=0,errors=0
   for(const item of targets){
