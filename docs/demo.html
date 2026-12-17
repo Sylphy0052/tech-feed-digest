@@ -859,7 +859,7 @@ async function importFile(shouldSummarize){
    render()
    if(result.stopped){summary+='。'+result.failure;break}
   }
-  summary+='。要約成功'+done+'件、失敗'+errors+'件、未処理'+targets.filter(x=>present(x)&&!x.summary&&!x.summaryFailed).length+'件'
+  summary+=(summary.endsWith('。')?'':'。')+'要約成功'+done+'件、失敗'+errors+'件、未処理'+targets.filter(x=>present(x)&&!x.summary&&!x.summaryFailed).length+'件'
   if(errors)summary+='。記事の「…」から再試行できます。'
  }
  if(!issues.length&&!shouldSummarize)return toast(summary)
