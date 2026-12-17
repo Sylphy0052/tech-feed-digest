@@ -1,6 +1,7 @@
 """Answer questions across saved items, with provenance through each reduction."""
 import re
 from collections import Counter
+from contextlib import nullcontext
 
 from discovery import generate, public_sources
 
@@ -58,14 +59,15 @@ def material(item, tokens, period, phrases=()):
                 score=score, keys=[item["key"]])
 
 
-def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
+def records(items, groups, tokens, scan, *, hybrid_query=None, check=None, cache=None):
     selected = []
     report = []
     # Reward contiguous matches without changing keyword-only results or excerpt selection.
     phrases = japanese_terms(hybrid_query, 4) if hybrid_query else ()
     if hybrid_query:
         from hybrid import SearchCache, rank
-        cache = SearchCache()
+        if cache is None:
+            cache = SearchCache()
     for group in groups:
         keys = set(group["keys"])
         period = group["label"]
@@ -130,7 +132,7 @@ def summarize_group(rows, prompt, check):
     return points
 
 
-def answer(state, request, check):
+def answer(state, request, check, *, cache_path=None):
     question = request["question"].strip()
     if not 1 <= len(question) <= 500:
         raise ValueError("質問を1〜500文字で入力してください。")
@@ -141,8 +143,13 @@ def answer(state, request, check):
     hybrid_query = None
     if request.get("hybrid") and not request["scan"]:
         hybrid_query = question + ("\n" + context.splitlines()[0] if context else "")
-    rows, report = records(state["items"], request["groups"], tokens, request["scan"],
-                           hybrid_query=hybrid_query, check=check)
+    storage = nullcontext()
+    if hybrid_query and cache_path is not None:
+        from hybrid import persistent_cache
+        storage = persistent_cache(cache_path, request["version"])
+    with storage as cache:
+        rows, report = records(state["items"], request["groups"], tokens, request["scan"],
+                               hybrid_query=hybrid_query, check=check, cache=cache)
     keys = sorted({key for row in rows for key in row["keys"]})
     if request.get("query"):
         pages = public_sources(request["query"], before_send=check)

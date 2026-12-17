@@ -890,7 +890,8 @@ function validateFeeds(feeds){
 }
 function readSettings(){
  return {feeds:readFeeds(),sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
-  include:words($('include').value),exclude:words($('exclude').value)}
+  include:words($('include').value),exclude:words($('exclude').value),
+  persistVectors:!demo&&$('persist-vectors').checked}
 }
 function previewSettings(){
  const prefs=readSettings()
@@ -913,7 +914,10 @@ function settingsBox(){
  '<label><input type="checkbox" id="auto" '+(prefs.auto?'checked':'')+'> 興味の推測を使う</label>'+
  '<label>追加語（カンマ区切り）<input id="include" maxlength="100" value="'+esc(prefs.include.join(', '))+'" placeholder="例：TypeScript, CSS"></label>'+
  '<label>除外語<input id="exclude" maxlength="100" value="'+esc(prefs.exclude.join(', '))+'"></label>'+
- '<div class="hint" id="preview"></div>'+dailyOptions()+'<b>推測の根拠</b>'+
+ '<div class="hint" id="preview"></div>'+dailyOptions()+
+ (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
+ '<p class="note">資料のベクトルをこのPCに保存します。チェックを外して保存するか、記事を削除すると、保存したベクトルをすべて消去します。</p>')+
+ '<b>推測の根拠</b>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()

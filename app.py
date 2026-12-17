@@ -83,6 +83,10 @@ def merge_changes(existing, state, discard):
     state["items"] = added + retained
 
 
+def persist_vectors(state):
+    return state.get("settings", {}).get("persistVectors") is True
+
+
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
@@ -113,7 +117,8 @@ def store(command, payload):
             state = payload.get("state")
             if not isinstance(state, dict) or not isinstance(state.get("items"), list):
                 raise ValueError("保存形式が不正です。")
-            existing = json.loads(body)["items"] if row else []
+            previous = json.loads(body) if row else {"items": []}
+            existing = previous["items"]
             if "discard" in payload:
                 discard = set(payload["discard"])
                 merge_changes(existing, state, discard)
@@ -121,6 +126,12 @@ def store(command, payload):
             else:
                 # A full replacement has no explicit list of deleted items.
                 invalidate_passages = existing != state["items"]
+            if persist_vectors(previous) and not persist_vectors(state):
+                invalidate_passages = True
+        if invalidate_passages or persist_vectors(state):
+            db.execute("CREATE TABLE IF NOT EXISTS passage_cache (key BLOB PRIMARY KEY, data BLOB) WITHOUT ROWID")
+        if invalidate_passages:
+            db.execute("DELETE FROM passage_cache")
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
         if invalidate_passages:
             # Publish the new version before exposing a fresh cache.
@@ -197,7 +208,8 @@ def from_saved_data(command, payload):
     check_version()
     state = store("load", {})["state"] or {"items": []}
     if command == "answer":
-        result = answer(state, payload, check_version)
+        cache_path = HOME / "feed.sqlite" if persist_vectors(state) else None
+        result = answer(state, payload, check_version, cache_path=cache_path)
     else:
         summaries = [x["summary"] for x in state["items"]
                      if x["date"] == payload["date"] and not x.get("members")
