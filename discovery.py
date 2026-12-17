@@ -95,8 +95,9 @@ def search_links(events):
                         continue
                     try:
                         parts = urlsplit(url)
+                        default_port = 443 if parts.scheme == "https" else 80
                         if (parts.scheme not in ("http", "https") or not parts.hostname
-                                or parts.username is not None or parts.port not in (None, 443 if parts.scheme == "https" else 80)):
+                                or parts.username is not None or parts.port not in (None, default_port)):
                             continue
                     except ValueError:
                         continue
@@ -120,8 +121,11 @@ def article_path(url, site):
     section, _, slug = path.removeprefix("/").partition("/")
     if section not in OFFICIAL[site] or not re.fullmatch(r"[a-zA-Z0-9_-]+", slug):
         return ""
-    if slug.lower() in {"rss", "feed", "archive", "index", "page", "category", "tag", "tags",
-                        "announcements", "features", "company", "products", "events", "policy"}:
+    if slug.lower() in {"rss", "feed", "archive", "index", "page", "category", "tag", "tags"}:
+        return ""
+    if site == "Anthropic" and section == "news" and slug.lower() in {
+        "announcements", "features", "partnerships", "policy", "product", "safeguards", "security"
+    }:
         return ""
     return path
 
@@ -141,7 +145,12 @@ def search(query, site=None):
                  + json.dumps(term, ensure_ascii=False), search=True)
     hits = search_links(events)
     if site in OFFICIAL:
-        hits = [x for x in hits if article_path(x["url"], site)]
+        unique = {}
+        for hit in hits:
+            path = article_path(hit["url"], site)
+            if path:
+                unique.setdefault(path, hit)
+        hits = list(unique.values())
     elif domain:
         hits = [x for x in hits if matches_site(x["url"], site)]
     return hits[:10]
