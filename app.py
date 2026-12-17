@@ -7,7 +7,7 @@ from threading import Lock, Thread
 from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before, stamp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import OFFICIAL, article_path, search, summarize, investigate
+from discovery import OFFICIAL, article_path, daily_digest, search, summarize, investigate
 from reader import preview
 from notebook import destination, draft
 
@@ -17,6 +17,7 @@ PAGE = Path(__file__).parent / "docs" / "demo.html"
 HOME = Path.home() / ".local/share/tech-feed-digest"
 LIMIT = 32 * 1024 * 1024
 COLLECTION_LOCK = Lock()
+DIGEST_LOCK = Lock()
 
 
 def append_history(state, item, entry):
@@ -173,7 +174,32 @@ def schedule():
         time.sleep(60)
 
 
+def make_digest(payload):
+    day = payload["date"]
+    version = payload["version"]
+
+    def check_version():
+        if store("version", {})["version"] != version:
+            raise ValueError("保存内容が変わりました。再読み込みしてから作成してください。")
+
+    check_version()
+    state = store("load", {})["state"]
+    items = state["items"] if state else []
+    summaries = [x["summary"] for x in items if x["date"] == day and not x.get("members")
+                 and x.get("summary", "").strip() and not x.get("summaryFailed")]
+    summary = daily_digest(summaries, check_version)
+    check_version()
+    return {"summary": summary}
+
+
 def api(command, payload):
+    if command == "digest":
+        if not DIGEST_LOCK.acquire(blocking=False):
+            raise ValueError("日別ダイジェストを作成中です。")
+        try:
+            return make_digest(payload)
+        finally:
+            DIGEST_LOCK.release()
     if command == "destination":
         return {"host": destination().netloc}
     if command == "draft":
