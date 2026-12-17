@@ -246,7 +246,7 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
  <select id="ask-scope" aria-label="参照範囲"><option value="local">収集データのみ</option><option value="web">Webのみ</option><option value="both">収集データとWeb</option></select></div>
  <textarea id="ask-question" rows="3" maxlength="500" aria-label="質問" placeholder="例：最近のAIエージェント開発で、どんな課題が話題になった？"></textarea>
  <div id="ask-filters">
-  <div class="row"><select id="ask-method" aria-label="資料の選び方"><option value="all">全件を分けて読む</option><option value="rank">関連資料を探す（各期間最大10件）</option></select>
+  <div class="row"><select id="ask-method" aria-label="資料の選び方"><option value="all">全件を分けて読む</option><option value="hybrid">ハイブリッド検索（キーワード＋意味）</option><option value="rank">キーワード検索</option></select>
   <label><input type="checkbox" id="ask-star">お気に入りのみ</label></div>
   <div class="row"><label>初回取得日　<input type="date" id="ask-from" aria-label="開始日"></label>〜
   <input type="date" id="ask-to" aria-label="終了日"><label><input type="checkbox" id="ask-compare">直前の同期間と比較</label></div>
@@ -1134,7 +1134,7 @@ function renderChats(){
  const chat=currentChat()
  $('ask-heading').textContent=chat?'追加質問（直前のやり取りを参照）':'新しい質問'
  $('list').innerHTML=chat?[...chat.turns].reverse().map(exchange).join(''):
-  '<div class="empty"><b>保存した資料を横断して質問できます</b><p>傾向を調べるときは全件、特定の技術を探すときは関連資料を選んでください。</p></div>'
+  '<div class="empty"><b>保存した資料を横断して質問できます</b><p>全体の傾向は全件、言い換えも含めて探すならハイブリッド検索を選んでください。</p></div>'
  $('detail').innerHTML='<div class="ribbon"><h2>会話履歴</h2></div><div class="body">'+
   btn('new-chat','新しい会話','ask')+(chat?btn('forget-chat','この会話を削除','trash','btn danger'):'')+
   ((state.chats||[]).map((c,i)=>btn('chat-'+i,esc(c.turns[0].question)+'<br><small>'+esc(c.turns.at(-1).stamp)+'　'+c.turns.length+'往復</small>','','chat-row'+(c===chat?' active':''))).join('')||
@@ -1148,11 +1148,16 @@ function confirmAsk(){
  const groups=askGroups()
  if(groups.length&&!groups.some(g=>g.keys.length))throw Error('対象が0件です。取得元や期間を変えてください。')
  const scan=$('ask-method').value==='all'
+ const hybrid=groups.length>0&&$('ask-method').value==='hybrid'
  const last=currentChat()?.turns.at(-1)
  const context=last?[last.question,...last.points.map(p=>p.text)].join('\n').slice(0,3000):''
- const scope=askLabel(groups)+(groups.length?' ／ '+(scan?'全件':'関連資料'):'')
- pendingAsk={question,query,groups,scan,context,scope}
- const local=groups.length?'<p class="note">'+(scan?'資料を10件ずつ読み、複数回に分けてまとめる場合があります。':'質問に含まれる語で各期間最大10件を選びます。')+
+ const method=scan?'全件':hybrid?'ハイブリッド検索':'キーワード検索'
+ const scope=askLabel(groups)+(groups.length?' ／ '+method:'')
+ pendingAsk={question,query,groups,scan,hybrid,context,scope}
+ const selection=scan?'資料を10件ずつ読み、複数回に分けてまとめる場合があります。':
+  hybrid?'PC内でキーワードと意味の近さを組み合わせ、語が一致しない資料も含めて各期間最大10件を選びます。':
+  '質問に含まれる語で各期間最大10件を選びます。'
+ const local=groups.length?'<p class="note">'+selection+
   'タイトル、取得元、初回取得日、要約（最大900文字）、本文（最大700文字）、調査履歴の質問と要点を使います。'+
   '<b>非公開の投稿も対象です。短い投稿は全文を送ることがあります。</b></p>':''
  box('質問と送信内容の確認','<p>'+esc(question)+'</p><p class="hint">'+esc(scope)+'</p>'+local+
@@ -1174,7 +1179,7 @@ async function sendAsk(){
  const request=pendingAsk
  pendingAsk=null
  modal.close()
- progress('回答を作成中…')
+ progress(request.hybrid?'意味検索・回答作成中…':'回答を作成中…')
  const chat=currentChat()||{id:crypto.randomUUID(),keys:[],turns:[]}
  await writing
  if(failed)throw Error('保存状態を確認してください。')
