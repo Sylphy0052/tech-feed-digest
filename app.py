@@ -95,6 +95,7 @@ def store(command, payload):
         version, body = row or (0, "null")
         if command == "load":
             return dict(version=version, state=json.loads(body))
+        invalidate_passages = False
         if command == "history":
             state = json.loads(body) if row else dict(items=[], removed=[], runs=[], settings=payload["settings"])
             append_history(state, payload["item"], payload["entry"])
@@ -112,10 +113,20 @@ def store(command, payload):
             state = payload.get("state")
             if not isinstance(state, dict) or not isinstance(state.get("items"), list):
                 raise ValueError("保存形式が不正です。")
+            existing = json.loads(body)["items"] if row else []
             if "discard" in payload:
-                existing = json.loads(body)["items"] if row else []
-                merge_changes(existing, state, set(payload["discard"]))
+                discard = set(payload["discard"])
+                merge_changes(existing, state, discard)
+                invalidate_passages = bool(discard)
+            else:
+                # A full replacement has no explicit list of deleted items.
+                invalidate_passages = existing != state["items"]
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
+        if invalidate_passages:
+            # Publish the new version before exposing a fresh cache.
+            from hybrid import clear_passage_cache
+            db.commit()
+            clear_passage_cache()
         if command == "manual":
             return {"added": len(state["items"]) - before, "updated": updated}
         if command == "history":
