@@ -26,6 +26,7 @@ OFFICIAL = {
 SLOTS = BoundedSemaphore(3)
 QUERY_LIMIT = 350
 SUMMARY_LIMIT = 18000
+WEB_RESEARCH_TIMEOUT_SECONDS = 3 * 60
 
 
 class UsageLimitError(ValueError):
@@ -53,7 +54,7 @@ class ResearchTimeout(Exception):
 
 class WebResearch:
     def __init__(self):
-        self.deadline = time.monotonic() + 180
+        self.deadline = time.monotonic() + WEB_RESEARCH_TIMEOUT_SECONDS
         self.sources = []
         self.limited_hosts = set()
 
