@@ -7,7 +7,12 @@ import tempfile
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 
-SITES = {"Zenn": "zenn.dev", "Qiita": "qiita.com", "X": "x.com"}
+SITES = {
+    "Zenn": "zenn.dev", "Qiita": "qiita.com", "X": "x.com",
+    "Anthropic": "anthropic.com", "OpenAI": "openai.com",
+    "Google DeepMind": "deepmind.google", "Mistral AI": "mistral.ai",
+    "Meta AI": "ai.meta.com", "DeepSeek": "api-docs.deepseek.com",
+}
 SLOTS = BoundedSemaphore(3)
 QUERY_LIMIT = 350
 
@@ -93,10 +98,17 @@ def search_links(events):
     return [{"url": k, "title": v} for k, v in links.items()]
 
 
+def matches_site(url, site):
+    domain = SITES[site]
+    return urlsplit(url).hostname in (domain, "www." + domain)
+
+
 def search(query, site=None):
     query = query.strip()
     if not query or len(query) > QUERY_LIMIT:
         raise ValueError(f"検索語を1〜{QUERY_LIMIT}文字で指定してください。")
+    if site is not None and site not in SITES:
+        raise ValueError("取得元を確認してください。")
     domain = SITES[site] if site else None
     term = f"site:{domain} {query}" if domain else query
     events = ask("Use WebSearch exactly once with the following literal query. "
@@ -104,7 +116,7 @@ def search(query, site=None):
                  + json.dumps(term, ensure_ascii=False), search=True)
     hits = search_links(events)
     if domain:
-        hits = [x for x in hits if urlsplit(x["url"]).hostname in (domain, "www." + domain)]
+        hits = [x for x in hits if matches_site(x["url"], site)]
     return hits[:10]
 
 
