@@ -26,6 +26,7 @@ class Article(HTMLParser):
         self.description = ""
         self.published = ""
         self.in_json = False
+        self.meta_date = ""
 
     def handle_starttag(self, tag, attrs):
         if self.ignored:
@@ -39,7 +40,10 @@ class Article(HTMLParser):
             props = dict(attrs)
             kind = props.get("property") or props.get("name") or props.get("itemprop")
             if kind in ("article:published_time", "datePublished", "pubdate"):
-                self.published = props.get("content") or props.get("datetime") or self.published
+                if tag == "meta" and not self.meta_date:
+                    self.meta_date = props.get("content") or ""
+                elif not self.published:
+                    self.published = props.get("datetime") or ""
             if props.get("property") == "og:description" or props.get("name") == "description":
                 self.description = props.get("content") or ""
 
@@ -61,9 +65,11 @@ class Article(HTMLParser):
 
 def published_date(article, text):
     # A later <time> may describe a related story rather than the article.
-    if article.published:
+    for value in (article.meta_date, article.published):
+        if not value:
+            continue
         try:
-            return datetime.strptime(article.published[:10], "%Y-%m-%d").date().isoformat()
+            return datetime.strptime(value[:10], "%Y-%m-%d").date().isoformat()
         except ValueError:
             pass
     for line in text[:1500].splitlines():
