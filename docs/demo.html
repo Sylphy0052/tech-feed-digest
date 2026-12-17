@@ -594,7 +594,8 @@ function link(url,label,cls='text'){
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
 function meta(x){
  return '<span class="source">'+(sites.includes(x.s)?logo(x.s):'')+esc(x.s)+'</span>'+
-  (x.user?' · '+esc(x.user):'')+' · '+esc(x.date)+' '+esc(x.time)
+  (x.user?' · '+esc(x.user):'')+' · '+esc(x.date)+' '+esc(x.time)+
+  (x.posted?' · 公開 '+esc(x.posted):!demo&&Object.values(official).includes(x.s)?' · 公開日不明':'')
 }
 function visible(x){return !source||x.s===source}
 function base(){
@@ -680,7 +681,7 @@ async function keyFor(u){
 }
 async function normalize(row,imported=false){
  const u=publicURL(row.url),s=provider(u)
- const key=await keyFor(u)
+ const key=(!imported&&row.key)||await keyFor(u)
  const title=String(row.title||row.text||'').trim().slice(0,200)
  const text=String(row.text||'').trim().slice(0,32000)
  const saved=String(row.saved||'')
@@ -713,6 +714,7 @@ function merge(x){
 }
 function removeItem(x){
  state.removed.push(x.key)
+ if(x.articleKey&&x.articleKey!==x.key)state.removed.push(x.articleKey)
  state.items=state.items.filter(y=>y.key!==x.key)
  results=results.filter(y=>y.key!==x.key)
  // Discard research based on a group that included this item.
@@ -789,7 +791,9 @@ function priority(x,terms){
 function ranked(list,terms){
  const weights=new Map(list.map(x=>[x,priority(x,terms)]))
  const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
- return [...list].sort((a,b)=>score(b)-score(a)||(b.date+b.time).localeCompare(a.date+a.time))
+ const published=x=>Object.values(official).includes(x.s)?x.posted||'':x.date
+ return [...list].sort((a,b)=>score(b)-score(a)||published(b).localeCompare(published(a))||
+  (b.date+b.time).localeCompare(a.date+a.time))
 }
 function sourceChoices(prefs,group){
  return Object.entries(group).map(([host,name])=>{
@@ -835,7 +839,7 @@ function showCollection(scheduled=false){
  (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
  '<p>取得元　'+esc(targets.join('・'))+'</p><p>除外語　'+esc(exclude.join('、')||'なし')+'</p><b>検索語</b>'+
  '<div class="hint">'+esc(terms.join('、'))+'</div><p>検索語に非公開の情報を含めないでください。変更する場合は取得設定を開いてください。</p>'+
- '<p class="note">'+(demo?'デモではサンプルだけを検索します。':'Claude Codeで各サイトを検索します。最大'+(targets.length*2)+'件の公開記事を取り込み、取得した本文や抜粋をClaudeに送って要約します。')+'</p>',
+ '<p class="note">'+(demo?'デモではサンプルだけを検索します。':'Claude Codeで各サイトを検索します。公式記事は公開日が新しい候補を優先します。最大'+(targets.length*2)+'件の公開記事を取り込み、取得した本文や抜粋をClaudeに送って要約します。')+'</p>',
  scheduled?'collect-daily':'collect',scheduled?'今すぐ調査する':'確認して取得・要約')
 }
 function card(x){
@@ -883,7 +887,7 @@ function topic(i){
   tags:[term],text:items.map(x=>x.title).join('\n'),summary:topicSummary(items),saved:[],history:[],points:items[0].points}
 }
 function isNew(x){
- return !state.removed.includes(x.key)&&!state.items.some(y=>y.key===x.key)
+ return !state.removed.includes(x.key)&&!state.items.some(y=>y.key===x.key||y.articleKey===x.key)
 }
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 function progress(text){
@@ -905,17 +909,23 @@ async function discover(terms,targets){
     }
    }else{
     const data=await api('search',{site,query:terms.join(' OR ')})
+    if(data.failure)failures.push(site+'：'+data.failure)
     for(const result of data.results){
       const u=publicURL(result.url)
       if(provider(u)!==site)continue
-      hits.push({s:site,key:await keyFor(u),url:u.href,title:result.title,text:'',summary:'原文を開くか、内容を確認して追加してください。',
+      hits.push({s:site,key:result.key||await keyFor(u),posted:result.posted,url:u.href,title:result.title,text:'',summary:'原文を開くか、内容を確認して追加してください。',
        pending:true,tags:[],saved:[],history:[],date:today,time:now().slice(-5)})
     }
    }
   }catch(e){failures.push(site+'：'+e.message)}
  }
  const fresh=Array.from(new Map(hits.filter(isNew).map(x=>[x.key,x])).values())
- const status=targets.map(site=>failures.find(f=>f.startsWith(site+'：'))||site+' '+fresh.filter(x=>x.s===site).length+'件')
+ const status=targets.map(site=>{
+  const error=failures.find(f=>f.startsWith(site+'：'))
+  const count=fresh.filter(x=>x.s===site).length
+  return error&&!count?error:site+' '+count+'件'+(error?'・'+error.slice(site.length+1):'')
+ })
+ fresh.sort((a,b)=>(b.posted||'').localeCompare(a.posted||''))
  return {fresh,status:status.join(' / ')}
 }
 async function find(){
@@ -963,20 +973,20 @@ function urlBox(value=''){
   (demo?'<p class="note">デモでは任意のURLにサンプルの内容を表示します。</p>':''),
   'preview','内容を確認')
 }
-async function getPage(value){
+async function getPage(value,site){
  const u=publicURL(value)
  const key=await keyFor(u)
  if(state.removed.includes(key))throw Error('この項目は削除済みです。')
  const existing=state.items.find(x=>x.key===key||x.url===u.href)
  if(existing)return existing
  if(demo)return {...demoItems[0],key,url:u.href,s:provider(u),date:today,star:false,saved:[],history:[]}
- const x=await normalize(await api('preview',{url:u.href}))
+ const x=await normalize(await api('preview',{url:u.href,site}))
  if(state.removed.includes(x.key))throw Error('この項目は削除済みです。')
- return state.items.find(y=>y.key===x.key)||x
+ return state.items.find(y=>y.key===x.key||y.articleKey===x.key)||x
 }
-async function previewBox(value){
+async function previewBox(value,site){
  progress('原文を確認中…')
- const x=await getPage(value)
+ const x=await getPage(value,site)
  previewItem=x
  box(x.title,'<p>'+esc(x.s)+'</p><p>'+esc(x.text.slice(0,380))+'…</p>'+
   link(x.url,x.url)+'<div class="rule"></div>'+btn('add','フィードに追加','feed')+
@@ -1077,7 +1087,7 @@ function focusedItem(){
  return [...state.items,...results].find(x=>x.key===active)
 }
 function statusBox(){
- box('取得状況',state.runs.map(run=>'<p>'+esc(run.stamp)+'<br>'+esc(run.message)+'</p>').join('<hr>')||
+ box('取得状況',state.runs.map(run=>'<p>'+esc(run.stamp)+'<br>'+esc(run.message).replaceAll(' / ','<br>')+'</p>').join('<hr>')||
   '<p>まだ取得していません。</p>')
 }
 async function action(act,x,b){
@@ -1097,7 +1107,7 @@ async function action(act,x,b){
  case 'jump':if(!$('day').value||!$('day').checkValidity())throw Error('日付を選択してください。')
   date=$('day').value;trendRoot=null;modal.close();break
  case 'prev':case 'next':date=shift(date,act==='prev'?-1:1);trendRoot=null;break
- case 'view-url':return previewBox(x.url)
+ case 'view-url':return previewBox(x.url,x.s)
  case 'url':return urlBox()
  case 'preview':return previewBox($('url').value)
  case 'fromURL':return researchBox(previewItem)
@@ -1106,13 +1116,13 @@ async function action(act,x,b){
   merge(previewItem);changeView('feed');date=previewItem.date;active=previewItem.key
   modal.close();await save();break
  case 'star':
-  if(x.pending)return previewBox(x.url)
+  if(x.pending)return previewBox(x.url,x.s)
   x.star=!x.star;merge(x);active=x.key;await save()
   toast(x.star?'お気に入りに登録しました':'お気に入りから解除しました');break
  case 'show':active=x.key;break
  case 'original':return box('原文のプレビュー','<p>架空の記事のため、原文例を表示します。</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.text)+'</p>')
  case 'research':case 'follow':
-  if(x.pending)return previewBox(x.url)
+  if(x.pending)return previewBox(x.url,x.s)
   if(act==='follow'&&!$('follow').value.trim())throw Error('質問を入力してください。')
   return researchBox(x,act==='follow'?$('follow').value.trim():'')
  case 'again':return researchBox(chosen)

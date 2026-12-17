@@ -4,10 +4,10 @@ import os
 import sqlite3
 import time
 from threading import Lock, Thread
-from collect import collect, stamp
+from collect import collect, fresh_articles, identify, known_keys, publication, seen_before, stamp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import search, summarize, investigate
+from discovery import OFFICIAL, article_path, search, summarize, investigate
 from reader import preview
 from notebook import destination, draft
 
@@ -35,8 +35,8 @@ def append_history(state, item, entry):
 def apply_collection(state, settings, today, result):
     if state["settings"].get("daily") != settings or (today and state.get("lastDaily") == today):
         return False
-    known = set(state["removed"]) | {x["key"] for x in state["items"]}
-    state["items"][:0] = [x for x in result["items"] if x["key"] not in known]
+    known = known_keys(state)
+    state["items"][:0] = [x for x in result["items"] if not seen_before(x["url"], known)]
     label = "定期実行" if today else "手動・定期条件"
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
     state["runs"] = [report] + state["runs"][:29]
@@ -164,15 +164,39 @@ def api(command, payload):
     if command == "version":
         return store("version", {})
     if command == "preview":
-        return preview(payload["url"])
+        state = store("load", {})["state"]
+        removed = set(state["removed"]) if state else set()
+        if seen_before(payload["url"], removed):
+            raise ValueError("この項目は削除済みです。")
+        page = preview(payload["url"])
+        if seen_before(page["url"], removed):
+            raise ValueError("この項目は削除済みです。")
+        site = payload.get("site")
+        if site in OFFICIAL and not article_path(page["url"], site):
+            raise ValueError("転送先が対象の公式記事ではありません。")
+        if site in OFFICIAL:
+            page["posted"] = publication(page, site)
+        page["key"] = identify(page["url"])
+        return page
     if command == "summarize":
         return summarize(payload["text"])
     if command == "research":
         return investigate(payload)
     if command == "search":
+        if payload["site"] in OFFICIAL:
+            state = store("load", {})["state"] or dict(items=[], removed=[])
+            return fresh_articles(payload["site"], payload["query"], state)
         return {"results": search(payload["query"], payload["site"])}
     if command in ("load", "save", "history"):
-        return store(command, payload)
+        result = store(command, payload)
+        # Keep original IDs for saved stars and topic references.
+        if result.get("state"):
+            for item in result["state"]["items"]:
+                if item.get("url"):
+                    key = identify(item["url"])
+                    if key != item["key"]:
+                        item["articleKey"] = key
+        return result
     raise ValueError("未対応の操作です。")
 
 

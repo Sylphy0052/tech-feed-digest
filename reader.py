@@ -1,5 +1,7 @@
 """Bounded public page reader. Connect to the checked address even after DNS changes."""
+import gzip
 import http.client
+import io
 import ipaddress
 import re
 import socket
@@ -8,6 +10,8 @@ import time
 import subprocess
 import json
 import sys
+import zlib
+from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, quote
 
@@ -20,28 +24,83 @@ class Article(HTMLParser):
         self.ignored = None
         self.in_title = False
         self.description = ""
+        self.published = ""
+        self.in_json = False
+        self.meta_date = ""
 
     def handle_starttag(self, tag, attrs):
         if self.ignored:
             return
         if tag in {"script", "style", "svg", "noscript", "nav", "footer", "template"}:
             self.ignored = tag
+            self.in_json = tag == "script" and dict(attrs).get("type") == "application/ld+json"
         if tag == "title":
             self.in_title = True
-        if tag == "meta":
+        if tag in ("meta", "time"):
             props = dict(attrs)
+            kind = props.get("property") or props.get("name") or props.get("itemprop")
+            if kind in ("article:published_time", "datePublished", "pubdate"):
+                if tag == "meta" and not self.meta_date:
+                    self.meta_date = props.get("content") or ""
+                elif not self.published:
+                    self.published = props.get("datetime") or ""
             if props.get("property") == "og:description" or props.get("name") == "description":
                 self.description = props.get("content") or ""
 
     def handle_endtag(self, tag):
         if tag == self.ignored:
             self.ignored = None
+            self.in_json = False
         if tag == "title":
             self.in_title = False
 
     def handle_data(self, data):
+        if self.in_json and not self.published:
+            match = re.search(r'"datePublished"\s*:\s*"(\d{4}-\d\d-\d\d)', data)
+            if match:
+                self.published = match[1]
         if not self.ignored and data.strip():
             (self.headline if self.in_title else self.body).append(data.strip())
+
+
+def published_date(article, text):
+    # A later <time> may describe a related story rather than the article.
+    for value in (article.meta_date, article.published):
+        if not value:
+            continue
+        try:
+            return datetime.strptime(value[:10], "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            pass
+    for line in text[:1500].splitlines():
+        if 10 <= len(line) <= 18 and re.search(r"\d{4}", line):
+            for fmt in ("%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y", "%Y-%m-%d"):
+                try:
+                    return datetime.strptime(line, fmt).date().isoformat()
+                except ValueError:
+                    continue
+    return ""
+
+
+MAX_BODY = 2_000_000
+
+
+def decode_body(content, encoding):
+    encoding = encoding.strip().lower()
+    if encoding in ("gzip", "x-gzip") or content.startswith(b"\x1f\x8b"):
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(content)) as stream:
+                content = stream.read(MAX_BODY + 1)
+        except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+            raise ValueError("gzipの本文を展開できませんでした。") from exc
+        if len(content) > MAX_BODY:
+            raise ValueError("展開後の本文がサイズ上限を超えました。")
+    elif encoding not in ("", "identity"):
+        raise ValueError("未対応の圧縮形式です。")
+    text = content.decode("utf-8", errors="replace")
+    if not text or "\x00" in text or text.count("\ufffd") > max(3, len(text) // 100):
+        raise ValueError("本文の文字コードを読み取れませんでした。")
+    return text
 
 
 def address(host, port):
@@ -85,20 +144,20 @@ def read_page(url):
             if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml", "text/plain"):
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
-            while len(content) < 2_000_000:
+            while len(content) < MAX_BODY:
                 if time.monotonic() > deadline:
                     raise ValueError("ページの読み込みが時間切れになりました。")
-                chunk = response.read1(16384)
+                chunk = response.read1(min(16384, MAX_BODY - len(content)))
                 if not chunk:
                     break
                 content.extend(chunk)
             article = Article()
-            article.feed(content.decode("utf-8", errors="replace"))
+            article.feed(decode_body(content, response.getheader("Content-Encoding", "")))
             text = "\n".join(article.body) or article.description
             if len(text) < 30:
                 raise ValueError("公開本文が不足しています。")
             return {"title": " ".join(article.headline)[:200] or host,
-                    "text": text[:32000], "url": url}
+                    "text": text[:32000], "url": url, "posted": published_date(article, text)}
         finally:
             conn.close()
     raise ValueError("転送回数の上限に達しました。")
