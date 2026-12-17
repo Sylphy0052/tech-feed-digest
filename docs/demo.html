@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ja" data-mode="demo">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tech Digest | フィードデモ</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#192539;--muted:#606e83;--line:#dfe5ed;--blue:#235fdb;--tint:#eaf1ff;--purple:#6951cc}
+body{margin:0;background:#f5f7fb;color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP","Yu Gothic UI",sans-serif;min-width:1080px}
+button,a{color:inherit;cursor:pointer;font:inherit;text-decoration:none}button{background:none;border:none;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:550;border-radius:8px}
+button:hover,a:hover{color:var(--blue);background:#edf3fe}button:disabled{cursor:default;opacity:.45}button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid #5291fc;outline-offset:3px}
+h1,h2,h3,p{margin:0}small{color:var(--muted);font-size:12px}svg{flex-shrink:0;vertical-align:middle}.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+header{height:74px;position:sticky;top:0;background:white;border-bottom:1px solid var(--line);z-index:3;display:flex;align-items:center;gap:12px;padding:0 32px 0 26px}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:750;display:flex;align-items:center;gap:10px}
+.demo{font:700 10px/1.6 system-ui;color:#53637e;padding:2px 7px;letter-spacing:1px;background:#f1f4f9;border:1px solid #e0e6ef;border-radius:5px}
+.fill{flex:1}.btn{padding:9px 15px;border:1px solid #d8dfea;background:white;font-size:13px;box-shadow:0 1px 2px #23385a08}.btn:hover{background:#f0f5fe}.primary,.primary:hover{background:var(--blue);color:white;border-color:var(--blue)}.primary:hover{filter:brightness(.93)}
+#status{font-size:13px;font-weight:450;color:var(--muted);padding:8px;margin-right:5px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#18a37a;margin-right:2px}
+aside{position:fixed;left:0;top:74px;bottom:0;width:224px;background:white;border-right:1px solid var(--line);padding:28px 16px 20px;display:flex;flex-direction:column;overflow:auto}
+aside button{width:100%;padding:11px 14px;justify-content:flex-start;gap:13px;color:#48576c;font-size:14px;margin:2px 0}
+aside button span:last-child{margin-left:auto;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+aside button.active{color:#1857ce;background:var(--tint);font-weight:700}
+aside .label{font-size:12px;color:#768196;font-weight:600;margin:26px 0 9px;padding:21px 14px 0;border-top:1px solid #e7ebf2}
+aside footer{margin-top:auto;padding-top:30px}footer small{display:block;padding:12px 14px 0;border-top:1px solid var(--line);line-height:1.9}
+main{margin-left:224px;padding:28px 32px 52px;display:grid;grid-template-columns:minmax(0,1fr) clamp(335px,29vw,455px);gap:25px;max-width:1660px}
+.row{display:flex;align-items:center;gap:9px}.toolbar{height:41px;margin-bottom:21px}.toolbar h1{font-size:24px;letter-spacing:-.6px}.toolbar .count{font-size:13px;color:var(--muted);margin-left:4px}
+.date{border:1px solid var(--line);border-radius:8px;display:flex;background:white;align-items:center;padding:2px}
+.date button{height:31px;min-width:30px;font-size:13px}.date .icon{width:16px}.date button:nth-child(2){padding:0 10px;gap:7px}
+article,#detail{background:white;border:1px solid var(--line);box-shadow:0 2px 4px #162a4504;border-radius:13px}
+article{margin-bottom:15px;padding:17px 21px 13px;cursor:pointer;position:relative}
+article:hover{border-color:#adc1de}article.selected{border-color:#6496ff;box-shadow:0 0 0 1px #6496ff,0 2px 6px #245fdb0b}
+.meta{font-size:12px;color:var(--muted);gap:8px;min-height:28px}.source{font-size:13px;display:inline-flex;align-items:center;gap:6px;font-weight:700;color:#273953}.sep{color:#a4afc0}
+.star,.square{width:30px;height:30px;color:#7b879b}.star .icon{height:21px;width:21px}.star.on .icon{fill:#ffbd36;stroke:#efa018}
+article h2{font-size:18px;line-height:1.5;margin:8px 0;font-weight:700;letter-spacing:-.25px}
+article p,#detail p,dialog p{font-size:14px;color:#49576b;line-height:1.85}
+.actions{margin-top:13px;gap:7px}.tag{background:#f0f3f8;color:#56667c;font-size:12px;border-radius:5px;padding:3px 8px;font-weight:500}
+.text{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#56657d;padding:5px 7px;border-radius:6px;white-space:nowrap}.text .icon{width:15px;height:15px}.invest{color:var(--purple);background:#f3f0ff}.invest:hover{color:#5237c7;background:#ede9ff}
+#detail{align-self:start;position:sticky;top:98px;overflow:hidden;max-height:calc(100vh - 122px);overflow-y:auto}
+.ribbon{padding:20px 22px;position:relative;background:linear-gradient(106deg,#f3f0ff,#eceaff 70%,#e6e9ff);overflow:hidden;color:#5037a8;border-bottom:1px solid #e5e2fa}
+.ribbon h2{font-size:17px;position:relative}.ribbon .icon{height:22px;width:22px;color:#734ee1}.wave{position:absolute;right:0;bottom:0;height:100%;width:55%}
+.body{padding:21px 23px}.body h3{font-size:17px;line-height:1.6;margin:8px 0 13px}.body h4{margin:20px 0 8px;font-size:14px}.body .meta{min-height:20px}.body .btn{width:100%;margin-top:18px}
+.body .point{display:flex;gap:9px;margin:12px 0 15px;align-items:baseline}.point b,.ref{flex:none;display:inline-grid;place-items:center;line-height:1;background:#eeeaff;color:#6341c8;border-radius:5px;font-size:12px;width:21px;height:21px}
+#detail .point p{font-size:13px}.rule{border-top:1px solid #e7eaf1;margin:17px 0}.refs a{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px;font-weight:600;color:#334664}.refs small{display:block;font-size:11px;font-weight:400}.refs .icon{color:#79869b;width:15px}
+.note{font-size:12px;line-height:1.8;color:var(--muted);margin-top:16px}.empty{background:white;padding:48px 20px;text-align:center;border-radius:10px;color:var(--muted)}.empty p{margin:12px 0}
+dialog{padding:26px;width:430px;color:var(--ink);border:0;border-radius:16px;box-shadow:0 20px 80px #0c204733}dialog::backdrop{background:#12244155}dialog h2{font-size:19px;margin-bottom:15px}dialog .row{margin-top:16px}dialog .opt{display:flex;text-align:left;width:100%;padding:12px;justify-content:flex-start}.danger{color:#bf3535}
+#toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#18273e;color:white;padding:12px 22px;border-radius:10px;z-index:6}#toast:empty{display:none}
+@media(max-width:1250px){aside{width:193px;padding-inline:10px}main{margin-left:193px;padding:24px 20px;gap:18px;grid-template-columns:minmax(0,1fr) 320px}.body{padding:17px}article{padding-inline:16px}.tag:nth-child(2){display:none}.toolbar h1{font-size:21px}}
+
+form,input,textarea,select{font:inherit}
+input,textarea,select{border:1px solid #cbd5e4;border-radius:7px;padding:8px 10px;color:var(--ink);background:white;max-width:100%}
+textarea,dialog input:not([type=checkbox]){width:100%}
+textarea{resize:vertical}
+#finder{margin-left:18px;gap:0;padding:3px;background:#f6f8fc;border:1px solid var(--line);border-radius:9px}
+#finder input,#finder select{border:none;background:transparent;font-size:13px}
+#finder input{width:clamp(140px,15vw,265px);border-left:1px solid var(--line);border-radius:0}
+#finder button{color:var(--blue);padding-inline:11px}
+label{display:block;font-weight:600;margin-top:14px}
+label input,label textarea{font-weight:400}
+#modal{width:530px}fieldset{border:0;margin:14px 0;padding:0}
+#modal .check{display:inline-flex;align-items:center;gap:2px;margin:5px 14px 6px 0}
+#modal input[type=checkbox]{accent-color:var(--blue);width:16px;height:16px}
+#modal .bottom{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+#modal .tag{margin:4px 4px 0 0}
+#modal .tag:hover{background:#ffeced;color:#9f2929}
+#context:not(:empty),.hint{padding:13px 16px;margin-bottom:15px;border:1px solid #d8e4fc;color:#315788;background:#eef4ff;border-radius:9px;font-size:13px}
+#context .row,.actions,.meta{flex-wrap:wrap}
+article,.body,#modal,#context{overflow-wrap:anywhere}
+article .meta{min-height:30px}
+article .reason{font-size:12px;color:#23635c;margin-top:8px}
+#detail small{overflow-wrap:anywhere}
+.refs a{word-break:break-word}
+.refurl{font-size:12px;color:#435781}
+.bar{height:7px;background:var(--tint);border-radius:5px;margin:12px 0}
+.bar div{background:#5489ec;height:100%;border-radius:5px}
+.delta{color:#06715e;background:#e5f6f0;padding:3px 8px;border-radius:6px;font-size:13px}
+details{margin-top:10px} summary{cursor:pointer;color:var(--blue)}
+button:disabled{pointer-events:none}
+#detail h4{margin:12px 0 5px}
+#detail .entry+.entry{border-top:1px solid var(--line);margin-top:20px;padding-top:14px}
+#detail .body textarea{font-size:13px}
+#detail .body .follow{margin-top:6px}
+#toast{max-width:75%;pointer-events:none}
+@media(max-width:1270px){header{gap:7px;padding:0 15px}.brand{font-size:18px}header .btn{padding:9px 10px}#finder{margin-left:3px}#finder input{width:137px}#status{font-size:12px}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg width="33" height="33" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#235fdb"/><path d="M7 11l10-5 10 5-10 5z" fill="white"/><path d="M7 16l10 5 10-5M7 21l10 5 10-5" stroke="white" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Tech Digest</div>
+<span class="demo" id="badge">DEMO</span>
+<form id="finder" class="row">
+<select id="scope" aria-label="検索対象"><option>取得済み</option><option>新着</option></select>
+<input id="term" type="search" maxlength="120" aria-label="検索語" placeholder="キーワード検索">
+<button type="submit" class="text">検索</button>
+</form><div class="fill"></div><button class="btn" data-act="url">URLを確認</button>
+<button id="status" data-act="status"></button>
+<button class="btn" data-act="import">保存情報を取込</button>
+<button class="btn primary" data-act="update">取得・要約</button>
+</header>
+<aside><nav aria-label="表示内容" id="nav"></nav><div class="label">取得元</div><nav aria-label="取得元" id="sources"></nav><footer><button data-act="settings">取得設定</button>
+<button data-act="reset">デモをリセット</button><small><span id="info">サンプルデータを使用<br>再読み込みでリセット</span></small></footer></aside>
+<main>
+<section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span><div id="dates"></div></div>
+<div id="context"></div><div id="list"></div></section><section id="detail" aria-label="深掘り調査"></section>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog><div id="toast" role="status"></div>
+<script>
+"use strict"
+const $=id=>document.getElementById(id)
+const paths={
+ trend:'M3 20h18M5 16l5-6 4 3 6-9m-5 0h5v5',
+ settings:'M3 6h5m5 0h8M3 17h10m5 0h3M8 3h5v6H8zM13 14h5v6h-5z',
+ feed:'M4 4h16v16H4zM4 10h16M10 10v10',
+ star:'m12 2 3.1 6.4 7 1-5 4.9 1.2 7L12 18l-6.3 3.3 1.2-7-5-4.9 7-1Z',
+ spark:'M10 3Q10 12 2 12Q10 12 10 21Q10 12 18 12Q10 12 10 3ZM19 2v6m-3-3h6m-3 11v5m-2.5-2.5h5',
+ layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+ reset:'M3 4v6h6M3.5 10A9 9 0 1 1 6 19',
+ update:'M3 4v6h6M4 10A8 8 0 0 1 19 7M21 20v-6h-6M20 14A8 8 0 0 1 5 17',
+ import:'M12 15V3M7 8l5-5 5 5M4 14v6h16v-6',
+ cal:'M4 5h16v16H4zM8 3v4M16 3v4M4 10h16',
+ left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',
+ out:'M14 4h6v6M20 4 10 14M10 5H5v14h14v-5',
+ more:'M4 12h.1M12 12h.1M20 12h.1',
+ check:'m4 12 5 5L20 6',trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7'}
+const ico=k=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'" '+(k==='more'?'style="stroke-width:4"':'')+'/></svg>'
+const logos={
+ Zenn:'<path fill="#329bff" d="M1 20 13 3h5L6 20zm10 0 8-11h4l-8 11z"/>',
+ Qiita:'<rect x="1" y="1" width="22" height="22" rx="6" fill="#55b926"/><path d="M16 16a6 6 0 1 1 .1-.1L20 19" stroke="white" stroke-width="2.4" fill="none"/>',
+ X:'<path fill="#141820" d="M2 3h6.2l5.2 7L20 3h2l-7.6 8.3L22 21h-6.3L10 13.5 3.2 21H1l8-8.8zm3 1.5L16.5 19h2.3L7.4 4.5z"/>'}
+const logo=s=>'<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">'+logos[s]+'</svg>'
+const btn=(act,label,icon='',cl='btn',attrs='')=>'<button class="'+cl+'" data-act="'+act+'" '+attrs+'>'+(icon?ico(icon):'')+label+'</button>'
+const square=(act,icon,label,cl='square',attrs='')=>btn(act,'',icon,cl,'title="'+label+'" aria-label="'+label+'" '+attrs)
+const sites=['すべて','Zenn','Qiita','X'],modes=['フィード','お気に入り','調査履歴']
+const days=['12月17日（木）','12月16日（水）','12月15日（火）']
+const data=[
+['Zenn','haru_dev','09:35','CSSのコンテナクエリで、再利用しやすいUIを作る','カードを置いた領域の幅に応じてレイアウトを切り替える方法を紹介。サイドバーでもメイン領域でも、同じコンポーネントを使い回せます。','CSS,フロントエンド','カードの親要素にcontainer-type: inline-sizeを指定します。子要素のスタイルは、親の横幅を条件に切り替えられます。','同じ画面幅でも、配置先によってカードの幅は異なります。狭い領域では縦並び、広い領域では横並びにする使い方ができます。','CSS コンテナクエリ','https://developer.mozilla.org/ja/docs/Web/CSS/CSS_containment/Container_queries','コンテナクエリの仕様','https://www.w3.org/TR/css-contain-3/',0,true,true],
+['Qiita','sato_lab','09:12','PostgreSQLの遅いクエリをEXPLAINで読み解く','検索に時間がかかる原因を、実行計画から絞り込みます。推定行数と実際の行数を比較し、インデックスを追加する前に確認したい点を整理しています。','PostgreSQL,SQL','EXPLAINはどの手順でデータを取り出す予定かを示します。実際の行数を比べるにはANALYZEを付けます。','ANALYZEを付けると文が実行されます。更新を伴う文は、データへの影響を事前に確認する必要があります。','Using EXPLAIN','https://www.postgresql.org/docs/current/using-explain.html','EXPLAINのオプション','https://www.postgresql.org/docs/current/sql-explain.html',0,false,false],
+['X','mika_codes','08:47','レビューで見落としがちな「空の状態」の設計','検索結果が0件のときと、初めてページを開いたときでは、次に必要な操作が違います。状況ごとに案内を変えるUIの例を紹介した投稿です。','UIデザイン,アクセシビリティ','検索結果がない場合は、条件を解除する操作を案内します。未登録の場合には最初の登録方法を示します。','結果が変わったことはステータスメッセージで伝えます。フォーカスを移さずに更新を知らせる方法があります。','Empty states','https://carbondesignsystem.com/patterns/empty-states-pattern/','Status Messages','https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html',0,true,false],
+['Zenn','ao_engineer','08:22','Pythonのタスクを並行して実行するには','独立した処理をまとめて実行する例から、途中で失敗したタスクがあるときの例外処理までを解説しています。','Python,asyncio','TaskGroupは複数の処理をひとまとまりにします。ブロックを抜けるまでにタスクの終了を待ちます。','失敗の扱いは並行処理の設計に影響します。個別に失敗しても続けたい処理とは分けて考えます。','タスクグループ','https://docs.python.org/ja/3/library/asyncio-task.html#task-groups','例外グループ','https://docs.python.org/ja/3/library/exceptions.html#exception-groups',0,false,false],
+['Qiita','yuki_web','07:52','画像の読み込みでレイアウトが動くのを防ぐ','読み込み前に画像の表示領域を確保し、ページのずれを抑える方法を紹介します。','HTML,CSS','画像の幅と高さを指定して、読み込み前から縦横比を確保します。','表示領域の比率を決めるときは、CSSのaspect-ratioも選択肢です。','画像要素','https://developer.mozilla.org/ja/docs/Web/HTML/Element/img','aspect-ratio','https://developer.mozilla.org/ja/docs/Web/CSS/aspect-ratio',0,false,false],
+['X','tomo_git','19:25','作業を中断せずに別ブランチを確認する','Gitのworktreeを使い、別の作業ディレクトリでレビューする例です。','Git,開発環境','追加の作業ツリーを作れば、現在の変更を残したまま別ブランチを確認できます。','作業場所を一覧で確認し、対象のブランチを取り違えないようにします。','git worktree','https://git-scm.com/docs/git-worktree','git branch','https://git-scm.com/docs/git-branch',1,true,true],
+['Zenn','nagi_ui','11:06','フォームのエラーを分かりやすく表示する','入力欄の近くで、誤りの原因と直し方を伝える実装例です。','HTML,フォーム','修正方法を具体的に伝えます。','エラーは色以外でも見分けられるようにします。','Error identification','https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html','Use of color','https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html',1,false,false],
+['Qiita','hiro_dev','14:10','SQLiteのトランザクションを理解する','複数の更新をまとめて扱う例から、取り消しと確定の違いを説明します。','SQLite,DB','一連の更新をまとめて確定できます。','失敗した場合に取り消す範囲を事前に決めておきます。','Transaction','https://www.sqlite.org/lang_transaction.html','Atomic Commit','https://www.sqlite.org/atomiccommit.html',2,false,false],
+['Zenn','sora_js','09:45','遅い通信をキャンセルできる検索欄を作る','入力が変わったら、前の検索リクエストを中止する仕組みを紹介します。','JavaScript,Web API','新しい検索が始まったら古い処理を中止します。','中止と通信失敗を分けて表示します。','AbortController','https://developer.mozilla.org/ja/docs/Web/API/AbortController','Fetch API','https://developer.mozilla.org/ja/docs/Web/API/Fetch_API',0,false,false],
+['X','ren_docs','09:46','読みやすいREADMEに必要な最初の一歩','まず起動方法と最小限の使用例を先に置くと、利用者が試しやすくなります。','ドキュメント,開発環境','想定する読者と前提環境を書きます。','見出しで情報を探しやすくします。','READMEの書き方','https://www.makeareadme.com/','見出しの構造','https://www.w3.org/WAI/tutorials/page-structure/headings/',0,false,false]
+]
+
+const demo=document.documentElement.dataset.mode==='demo'
+const sites=['Zenn','Qiita','X']
+const navNames={feed:'フィード',trend:'話題の傾向',star:'お気に入り',spark:'調査履歴'}
+const today=demo?'2026-12-17':new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+const shift=(iso,n)=>new Date(Date.parse(iso)+86400000*n).toISOString().slice(0,10)
+const dateLabel=d=>new Date(d).toLocaleDateString('ja-JP',{timeZone:'UTC',month:'long',day:'numeric',weekday:'short'})
+const now=()=>demo?'2026-12-17 10:00':new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace('T',' ')
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+function samples(){
+ const saved=['いいね','ストック','ブックマーク','','','いいね','','','','ブックマーク']
+ return data.map(([s,user,time,title,summary,tags,p1,p2,n1,u1,n2,u2,day,star,done],i)=>{
+   const date=shift(today,-day)
+   const points=[{text:p1,url:u1,name:n1},{text:p2,url:u2,name:n2}]
+   const history=done?[{question:title,points,stamp:date+' '+(day?'20:10':'09:41')}]:[]
+   const topics=tags.split(',')
+   if([0,2,4,6].includes(i))topics.push('UI')
+   return {s,user,date,time,title,summary,tags:topics,star,history,points,url:u1,
+     text:p1+p2,saved:saved[i]?[saved[i]]:[],key:'demo'+i,example:true}
+ })
+}
+const demoItems=demo?samples():[]
+let state={items:demoItems.slice(0,8),removed:[],settings:{auto:true,sites,include:[],exclude:[]},runs:[]}
+let mode='feed',source='',date=today,active=null,period=1,results=[],notice='',query='',busy='',timer
+const modal=$('modal')
+function toast(text){
+ clearTimeout(timer)
+ $('toast').textContent=text
+ timer=setTimeout(()=>$('toast').textContent='',4400)
+}
+function box(title,content,confirm='',label='決定'){
+ modal.innerHTML='<h2 id="dialogTitle">'+esc(title)+'</h2>'+content+'<div class="bottom">'+
+  btn('close','閉じる')+(confirm?btn(confirm,label,'','btn primary'):'')+'</div>'
+ if(!modal.open)modal.showModal()
+}
+function link(url,label,cls='text'){
+ return '<a class="'+cls+'" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+ico('out')+'</a>'
+}
+function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
+function meta(x){
+ return '<span class="source">'+(logos[x.s]?logo(x.s):'')+esc(x.s)+'</span>'+
+  (x.user?' · '+esc(x.user):'')+' · '+esc(x.date)+' '+esc(x.time)
+}
+function visible(x){return !source||x.s===source}
+function base(){
+ if(mode==='star')return state.items.filter(x=>x.star)
+ if(mode==='spark')return state.items.filter(x=>x.history.length)
+ if(mode==='search')return results
+ if(mode==='trend')return state.items.filter(x=>x.date<=date&&x.date>shift(date,-period))
+ return state.items.filter(x=>x.date===date)
+}
+function navigation(){
+ const entries=base()
+ $('nav').innerHTML=Object.entries(navNames).map(([id,name])=>btn('mode-'+id,name,id,mode===id?'active':'')).join('')
+ $('sources').innerHTML=['',...sites].map((s,i)=>btn('site-'+i,(s?logo(s):ico('layers'))+(s||'すべて')+
+  '<span>'+entries.filter(x=>!s||s===x.s).length+'</span>','',s===source?'active':'')).join('')
+ $('dates').innerHTML=['feed','trend'].includes(mode)?'<div class="date">'+
+  square('prev','left','前日','')+btn('days',dateLabel(date),'cal','')+square('next','right','翌日','',date===today?'disabled':'')+'</div>':''
+ $('title').textContent=mode==='feed'?(date===today?'今日のフィード':'フィード'):navNames[mode]||'検索結果'
+ $('status').textContent=busy||state.runs[0]?.stamp.slice(-5)|| (demo?'最終取得 09:42':'取得状況')
+ $('count').textContent=entries.filter(visible).length+'件'
+}
+for(const b of document.querySelectorAll('header .btn,footer button')){
+ if(paths[b.dataset.act])b.insertAdjacentHTML('afterbegin',ico(b.dataset.act))
+}
+navigation()
+
+</script>
+</body></html>
