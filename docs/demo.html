@@ -7,7 +7,7 @@
 <style>
 *{box-sizing:border-box}
 :root{--ink:#192539;--muted:#606e83;--line:#dfe5ed;--blue:#235fdb;--tint:#eaf1ff;--purple:#6951cc}
-body{margin:0;background:#f5f7fb;color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP","Yu Gothic UI",sans-serif;min-width:1080px}
+body{margin:0;background:#f5f7fb;color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP","Yu Gothic UI",sans-serif}
 button,a{color:inherit;cursor:pointer;font:inherit;text-decoration:none}button{background:none;border:none;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:550;border-radius:8px}
 button:hover,a:hover{color:var(--blue);background:#edf3fe}button:disabled{cursor:default;opacity:.45}button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid #5291fc;outline-offset:3px}
 h1,h2,h3,p{margin:0}small{color:var(--muted);font-size:12px}svg{flex-shrink:0;vertical-align:middle}.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -173,6 +173,22 @@ dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 @keyframes float{to{transform:translateY(6px)}}
 @keyframes pop{50%{transform:scale(1.32) rotate(12deg)}}
 @media(max-width:1250px){main{margin-left:176px;grid-template-columns:minmax(0,1fr) 328px;padding:20px 16px;gap:16px}aside{width:176px;padding-inline:9px}.toolbar h1{font-size:19px}article{padding-inline:15px}header{gap:6px;padding-inline:12px}.brand{font-size:17px}.tag:nth-child(2){display:none}.insight strong{font-size:16px}}
+@media(max-width:1080px){
+ header{position:relative;flex-wrap:wrap;height:auto;padding-block:10px}
+ aside{position:static;width:auto;flex-direction:row;flex-wrap:wrap;gap:6px;padding:6px 12px}
+ aside nav,aside footer{display:flex;flex-wrap:wrap;gap:4px}
+ aside button{width:auto;padding:7px 9px}
+ aside .label,footer small{display:none}
+ aside footer{margin:0;padding:0}
+ main{margin-left:0}
+ .toolbar,.trend .row{height:auto;flex-wrap:wrap}
+}
+@media(max-width:840px){
+ main{grid-template-columns:minmax(0,1fr)}
+ #detail{position:static;max-height:none}
+ #finder{max-width:100%;margin:0}
+ #finder input{min-width:0}
+}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
@@ -1071,6 +1087,9 @@ async function action(act,x,b){
  case 'search':await find();break
  }
  render()
+ if((act==='show'||act==='approve')&&matchMedia('(max-width:840px)').matches){
+  $('detail').scrollIntoView()
+ }
 }
 async function dispatch(act,x,b){
  if(failed&&act!=='close')return toast('変更を保存できません。再読み込みしてください。')
