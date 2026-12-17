@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import search, summarize, investigate
 from reader import preview
+from notebook import destination, draft
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -70,6 +71,10 @@ def schedule():
 
 
 def api(command, payload):
+    if command == "destination":
+        return {"host": destination().netloc}
+    if command == "draft":
+        return draft(payload)
     if command == "collect":
         return collect(payload, store("load", {})["state"], lambda: True)
     if command == "version":

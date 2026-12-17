@@ -584,6 +584,7 @@ function detail(x){
   html+='<label for="follow">'+(x.history.length?'追加調査を依頼':'記事について質問')+'</label>'+
     '<textarea id="follow" rows="2" maxlength="500" placeholder="例：具体的な導入手順は？"></textarea>'+
     btn('follow','質問を確認','spark','btn primary follow')+btn('research','質問なしで調査','spark')
+  html+=btn('compose','NoteDockに下書き','out')
   html+='<p class="note">'+(demo?'デモの回答と出典はサンプルです。リンク先は外部サイトです。':'出典を開いて内容を確認してください。')+'</p>'
  }
  $('detail').innerHTML=html+'</div>'
@@ -616,6 +617,9 @@ async function action(act,x,b){
  else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
  else switch(act){
  case 'status':return statusBox()
+ case 'compose':return draftBox(x)
+ case 'draft':return postDraft()
+ case 'copy-draft':await navigator.clipboard.writeText($('draft-text').value);b.textContent='コピーしました';return
  case 'close':return modal.close()
  case 'reset':return location.reload()
  case 'days':
@@ -763,6 +767,32 @@ async function refreshDaily(){
   state=data.state;version=data.version;results=[];changeView('feed');render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}
+}
+
+async function draftBox(x){
+ const parts=[x.summary||'',x.url?'原文　'+x.url:'']
+ for(const h of x.history){
+  parts.push('## '+h.question)
+  for(const p of h.points)parts.push(p.text+'\n\n出典　'+p.url)
+ }
+ let target='デモ用のプレビュー。外部には送信しません。',send='draft'
+ if(!demo){
+  try{target='送信先　'+(await api('destination')).host}
+  catch(e){target=e.message;send=''}
+ }
+ box('NoteDockの下書き','<p>'+esc(target)+'</p>'+
+  '<label>タイトル<input maxlength="500" id="draft-title" value="'+esc(x.title)+'"></label>'+
+  '<label>本文（Markdown）<textarea rows="10" id="draft-text">'+esc(parts.filter(Boolean).join('\n\n'))+'</textarea></label>'+
+  '<p>送信する情報を確認してください。公開はNoteDock側で行います。</p>'+
+  btn('copy-draft','本文をコピー','','text'),send,demo?'下書き送信を体験':'下書きとして送信')
+}
+async function postDraft(){
+ const content=$('draft-text').value.trim(),title=$('draft-title').value.trim()
+ if(!title||!content)throw Error('本文とタイトルが必要です。')
+ progress('下書きを送信中…')
+ if(!demo)await api('draft',{title,content})
+ modal.close()
+ toast(demo?'デモのため実際の送信は行っていません':'NoteDockに下書きを保存しました')
 }
 
 </script>
