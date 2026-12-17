@@ -1,10 +1,22 @@
 """Local multilingual retrieval. Only load inference dependencies when requested."""
+from collections import OrderedDict
 from functools import lru_cache
+from hashlib import sha256
 import sys
 
 from setup_hybrid import HOME, MODEL, PACKAGES
 
 SETUP = "python3 setup_hybrid.pyを実行し、アプリを再起動してください。"
+BATCH_SIZE = 8
+MAX_BATCHES = 512
+_passage_cache = OrderedDict()
+
+
+def clear_passage_cache():
+    # ANSWER_LOCK serializes searches. A concurrent deletion must also detach
+    # any search still computing vectors from the previous saved state.
+    global _passage_cache
+    _passage_cache = OrderedDict()
 
 
 @lru_cache(maxsize=1)
@@ -55,14 +67,23 @@ def vectors(texts):
 
 
 def similarities(question, rows, check):
+    cache = _passage_cache
     query = vectors(["query: " + question])[0]
     scores = []
-    for start in range(0, len(rows), 8):
+    for start in range(0, len(rows), BATCH_SIZE):
         if check is not None:
             check()
         texts = ["passage: " + row["info"] + "\n" + (row["text"] or row.get("body", "")[:700])
-                 for row in rows[start:start + 8]]
-        scores.extend((vectors(texts) @ query).tolist())
+                 for row in rows[start:start + BATCH_SIZE]]
+        # Quantized inference can depend on the other inputs in the batch.
+        key = tuple(sha256(text.encode()).digest() for text in texts)
+        if key in cache:
+            cache.move_to_end(key)
+        else:
+            cache[key] = vectors(texts)
+            if len(cache) > MAX_BATCHES:
+                cache.popitem(last=False)
+        scores.extend((cache[key] @ query).tolist())
     return scores
 
 
