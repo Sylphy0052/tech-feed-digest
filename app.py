@@ -4,7 +4,7 @@ import os
 import sqlite3
 import time
 from threading import Lock, Thread
-from collect import collect, fresh_articles, identify, known_keys, publication, seen_before, stamp
+from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before, stamp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import OFFICIAL, article_path, search, summarize, investigate
@@ -32,17 +32,44 @@ def append_history(state, item, entry):
     target["history"].append(entry)
 
 
-def apply_collection(state, settings, today, result):
-    if state["settings"].get("daily") != settings or (today and state.get("lastDaily") == today):
-        return False
+def apply_collection(state, settings, today, result, immediate=False):
+    saved = state["settings"] if immediate else state["settings"].get("daily")
+    if saved != settings or (today and state.get("lastDaily") == today):
+        return None
+    items = {x["key"]: x for x in state["items"]}
+    updated = 0
+    for change in result.get("changes", []):
+        item = items.get(change["key"])
+        if not item or item["key"] in state["removed"]:
+            continue
+        if change["sources"]:
+            item["sources"] = list(dict.fromkeys(item.get("sources", []) + change["sources"]))
+        if revision(item) != change.get("before"):
+            continue
+        if "text" in change:
+            item["text"] = change["text"]
+            updated += 1
+            continue
+        page = change["page"]
+        for field in ("text", "fullText", "excerpt", "summary", "summaryFailed", "title"):
+            item[field] = page[field]
+        if page.get("posted"):
+            item["posted"] = page["posted"]
+        item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
+        updated += 1
     known = known_keys(state)
-    state["items"][:0] = [x for x in result["items"] if not seen_before(x["url"], known)]
-    label = "定期実行" if today else "手動・定期条件"
+    additions = []
+    for item in result["items"]:
+        if not seen_before(item["url"], known):
+            additions.append(item)
+            known.add(item["key"])
+    state["items"][:0] = additions
+    label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
     state["runs"] = [report] + state["runs"][:29]
     if today:
         state["lastDaily"] = today
-    return True
+    return updated
 
 
 def merge_changes(existing, state, discard):
@@ -71,7 +98,8 @@ def store(command, payload):
         elif command in ("daily", "manual"):
             state = json.loads(body)
             before = len(state["items"])
-            if not apply_collection(state, **payload):
+            updated = apply_collection(state, **payload)
+            if updated is None:
                 if command == "manual":
                     raise ValueError("設定が変更されたため調査結果を保存しませんでした。")
                 return
@@ -86,18 +114,23 @@ def store(command, payload):
                 merge_changes(existing, state, set(payload["discard"]))
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
         if command == "manual":
-            return {"added": len(state["items"]) - before}
+            return {"added": len(state["items"]) - before, "updated": updated}
         if command == "history":
             return dict(version=version + 1, state=state)
         return dict(version=version + 1)
 
 
-def collect_saved(state, settings):
+def collect_saved(state, settings, terms=None):
+    removed = set(state["removed"])
+
     def current():
         latest = store("load", {})["state"]
-        return latest["settings"].get("daily") == settings
+        removed.update(latest["removed"])
+        saved = latest["settings"] if terms is not None else latest["settings"].get("daily")
+        return saved == settings
 
-    return collect(settings, state, current)
+    query = settings if terms is None else dict(settings, terms=terms)
+    return collect(query, state, current, lambda url: seen_before(url, removed))
 
 
 def due_settings():
@@ -150,15 +183,17 @@ def api(command, payload):
             raise ValueError("取得中です。完了後にもう一度実行してください。")
         try:
             state = store("load", {})["state"]
-            if "daily" not in payload:
+            immediate = "current" in payload
+            if not immediate and "daily" not in payload:
                 return collect(payload, state, lambda: True)
-            settings = state and state["settings"].get("daily")
-            if not settings or settings != payload["daily"]:
-                raise ValueError("定期実行の設定が変わりました。再読み込みしてください。")
-            result = collect_saved(state, settings)
+            prefs = state and state["settings"]
+            settings = prefs if immediate else prefs and prefs.get("daily")
+            if not settings or settings != payload["current" if immediate else "daily"]:
+                raise ValueError("取得設定が変わりました。再読み込みしてください。")
+            result = collect_saved(state, settings, payload["terms"] if immediate else None)
             if result is None:
                 raise ValueError("設定が変更されたため調査を停止しました。")
-            return store("manual", dict(settings=settings, today=None, result=result))
+            return store("manual", dict(settings=settings, today=None, result=result, immediate=immediate))
         finally:
             COLLECTION_LOCK.release()
     if command == "version":

@@ -1,11 +1,12 @@
-"""Collect at most two new articles per source for a user-approved query."""
+"""Collect subscribed feeds or public search results, then summarize changed articles."""
 import hashlib
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from discovery import OFFICIAL, QUERY_LIMIT, SITES, article_path, search, summarize
+from discovery import OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, article_path, search, summarize
+from feeds import feed_pages, subscriptions
 from reader import preview
 
 JST = timezone(timedelta(hours=9))
@@ -96,6 +97,7 @@ def candidates(site, query, seen, failures, current):
         return
     pending = {}
     visited = set()
+    resolved = set()
     for item in hits:
         if failures.total() >= 3:
             break
@@ -122,13 +124,14 @@ def candidates(site, query, seen, failures, current):
             failures["本文取得", "転送先が対象の公式記事ではありません。"] += 1
             continue
         key = identify(target)
-        if seen_before(target, seen) or key in pending:
+        if seen_before(target, seen) or key in resolved:
             continue
+        resolved.add(key)
+        visited.add(key)
         page["key"] = key
         if site not in OFFICIAL:
             yield page
             continue
-        visited.add(key)
         page["posted"] = publication(page, site)
         pending[key] = page
     yield from sorted(pending.values(), key=lambda p: p["posted"], reverse=True)
@@ -145,40 +148,93 @@ def fresh_articles(site, query, state):
     return {"results": results, "failure": failure_report(failures)}
 
 
-def collect(settings, state, current):
-    # Older daily settings can exceed the search limit. Keep whole approved terms.
+def revision(item):
+    return (item.get("text"), item.get("fullText"), item.get("summary"))
+
+
+def update_kind(old, page):
+    # Before explicit excerpt tracking, URL imports marked even full articles
+    # as fullText=False. Never replace ambiguous legacy text with an excerpt.
+    if not page["fullText"] and not old.get("excerpt"):
+        return "same"
+    if page["fullText"] and old.get("fullText") is False and (old.get("excerpt") or old.get("saved")):
+        return "summarize"
+    if page["text"][:SUMMARY_LIMIT] != old.get("text", "")[:SUMMARY_LIMIT]:
+        return "summarize"
+    if page["text"] != old.get("text"):
+        return "text"
+    return "same"
+
+
+def collect(settings, state, current, deleted=None):
     terms = settings["terms"][:8]
     while terms and len(" OR ".join(terms)) > QUERY_LIMIT:
         terms.pop()
-    if not terms:
-        raise ValueError("取得語が必要です。")
-    seen = known_keys(state)
-    added, messages = [], []
+    removed = set(state["removed"])
+    existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
+    processed = set()
+    added, changes, messages = [], [], []
     if len(terms) < len(settings["terms"]):
         messages.append(f"検索文字数の上限により先頭{len(terms)}語を使用しました。")
     for site in settings["sites"]:
-        count = 0
+        count = updated = duplicates = 0
         failures = Counter()
         if not current():
             return None
-        for page in candidates(site, " OR ".join(terms), seen, failures, current):
+        try:
+            targets = subscriptions(settings, site)
+        except ValueError as exc:
+            messages.append(f"{site} 設定失敗1件（{exc}）")
+            continue
+        if targets:
+            pages = feed_pages(site, targets, identify, removed, failures, current)
+        elif terms:
+            pages = candidates(site, " OR ".join(terms), removed, failures, current)
+        else:
+            messages.append(f"{site} 検索語なしのため検索しませんでした。")
+            continue
+        for page in pages:
+            key = page["key"]
+            if key in processed:
+                continue
+            old = existing.get(key)
+            if not old and not targets and count >= 2:
+                continue
             body = (page["title"] + " " + page["text"]).lower()
             if any(t in body for t in settings["exclude"]):
                 continue
             if not current():
                 return None
-            page.update(s=site, date=stamp()[:10], time=stamp()[-5:], history=[], saved=[],
-                        user="", star=False, tags=[], summary="")
+            if deleted and deleted(page["url"]):
+                continue
+            processed.add(key)
+            if old:
+                sources = page.get("sources", [])
+                kind = update_kind(old, page)
+                if kind == "text":
+                    changes.append(dict(key=old["key"], before=revision(old), text=page["text"], sources=sources))
+                    updated += 1
+                    continue
+                if kind == "same":
+                    duplicates += 1
+                    if sources:
+                        changes.append(dict(key=old["key"], sources=sources))
+                    continue
+            page.update(s=site, summary="", tags=[], summaryFailed=False, excerpt=not page["fullText"])
             try:
                 page.update(summarize(page["text"]))
             except ValueError as exc:
                 failures["要約", str(exc)] += 1
                 page["summaryFailed"] = True
-            seen.add(page["key"])
-            added.append(page)
-            count += 1
-            if count == 2:
-                break
+            if old:
+                changes.append(dict(key=old["key"], before=revision(old), page=page, sources=sources))
+                updated += 1
+            else:
+                date, clock = stamp().split()
+                page.update(date=date, time=clock, history=[], saved=[], star=False)
+                page.setdefault("user", "")
+                added.append(page)
+                count += 1
         status = failure_report(failures) or "失敗0件"
-        messages.append(f"{site} 新規{count}件・{status}")
-    return {"items": added, "message": " / ".join(messages), "stamp": stamp()}
+        messages.append(f"{site} 新規{count}件・更新{updated}件・重複{duplicates}件・{status}")
+    return {"items": added, "changes": changes, "message": " / ".join(messages), "stamp": stamp()}
