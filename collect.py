@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from discovery import search, summarize
+from discovery import QUERY_LIMIT, search, summarize
 from reader import preview
 
 JST = timezone(timedelta(hours=9))
@@ -43,11 +43,16 @@ def candidates(site, terms):
 
 
 def collect(settings, state, current):
-    terms = settings["terms"]
+    # Older daily settings can exceed the search limit. Keep whole approved terms.
+    terms = settings["terms"][:8]
+    while terms and len(" OR ".join(terms)) > QUERY_LIMIT:
+        terms.pop()
     if not terms:
         raise ValueError("取得語が必要です。")
     seen = set(state["removed"]) | {x["key"] for x in state["items"]}
     added, messages = [], []
+    if len(terms) < len(settings["terms"]):
+        messages.append(f"検索文字数の上限により先頭{len(terms)}語を使用しました。")
     for site in settings["sites"]:
         count = errors = 0
         if not current():

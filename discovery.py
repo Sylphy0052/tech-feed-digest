@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 SITES = {"Zenn": "zenn.dev", "Qiita": "qiita.com", "X": "x.com"}
 SLOTS = BoundedSemaphore(3)
+QUERY_LIMIT = 350
 
 
 def ask(prompt, search=False):
@@ -94,8 +95,8 @@ def search_links(events):
 
 def search(query, site=None):
     query = query.strip()
-    if not query or len(query) > 350:
-        raise ValueError("検索語を1〜350文字で指定してください。")
+    if not query or len(query) > QUERY_LIMIT:
+        raise ValueError(f"検索語を1〜{QUERY_LIMIT}文字で指定してください。")
     domain = SITES[site] if site else None
     term = f"site:{domain} {query}" if domain else query
     events = ask("Use WebSearch exactly once with the following literal query. "

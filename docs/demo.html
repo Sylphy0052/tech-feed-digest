@@ -719,7 +719,15 @@ function interests(){
 function preference(settings=state.settings){
  const inferred=settings.auto?interests().map(([term])=>term):[]
  const terms=[...new Set([...settings.include,...inferred])]
- return terms.filter(t=>!settings.exclude.some(v=>t.includes(v))).slice(0,8)
+ const selected=[]
+ for(const term of terms){
+  if(settings.exclude.some(v=>term.includes(v)))continue
+  const query=[...selected,term].join(' OR ')
+  if(Array.from(query).length>350)break
+  selected.push(term)
+  if(selected.length===8)break
+ }
+ return selected
 }
 function matches(x,terms){return terms.filter(t=>searchable(x).includes(t))}
 function priority(x,terms){
@@ -737,7 +745,7 @@ function readSettings(){
 }
 function previewSettings(){
  const prefs=readSettings()
- $('preview').textContent='次回の取得語（最大8件）　'+(preference(prefs).join('、')||'なし。追加語を入力してください。')
+ $('preview').textContent='次回の取得語（最大8件、区切りを含めて350文字まで）　'+(preference(prefs).join('、')||'なし。追加語を入力してください。')
 }
 function settingsBox(){
  const prefs=state.settings
