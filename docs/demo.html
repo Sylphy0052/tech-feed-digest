@@ -932,8 +932,10 @@ async function research(x){
  if(!keywords||!question)throw Error('質問と検索語を入力してください。')
  modal.close()
  if(!present(x))return
- const context=[x.title,x.summary,x.text.slice(0,2500),...x.history.slice(-2).map(h=>
-   h.question+' '+h.points.map(p=>p.text).join(' '))].join('\n')
+ // The server keeps the first 6000 characters. Reserve space for the last exchange.
+ const exchanges=x.history.slice(-2).reverse().map((h,i)=>
+   (i?'前々回':'前回')+'の質問：'+h.question+'\n回答：'+h.points.map(p=>p.text).join(' '))
+ const context=[x.title,exchanges[0],x.summary,x.text.slice(0,2500),exchanges[1]].filter(Boolean).join('\n')
  progress('調査中…')
  toast('公開資料から根拠を調べています')
  let points
