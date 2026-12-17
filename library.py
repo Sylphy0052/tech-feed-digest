@@ -4,6 +4,8 @@ from collections import Counter
 
 from discovery import generate, public_sources
 
+EXCERPT_LIMIT = 700
+
 
 def terms(question):
     words = re.findall(r"[a-z0-9][a-z0-9.+#_-]*|[一-龯ぁ-んァ-ヶー]+", question.lower())
@@ -17,18 +19,36 @@ def terms(question):
     return tokens
 
 
+def excerpt(body, hits):
+    if len(body) <= EXCERPT_LIMIT or not hits:
+        return body[:EXCERPT_LIMIT]
+    last = len(body) - EXCERPT_LIMIT
+    # Keep the first match and its context on ties. Include the end even when
+    # the final window doesn't line up with the 100-character stride.
+    first = min(last, max(0, min(hits.values()) - 200))
+    best, coverage = first, 0
+    # Two terms can fit together only between strides. Also try their offsets.
+    offsets = sorted({pos for pos in hits.values() if 0 < pos < last and pos % 100})
+    for start in (first, *range(0, last, 100), last, *offsets):
+        window = body[start:start + EXCERPT_LIMIT].lower()
+        count = sum(token in window for token in hits)
+        if count > coverage:
+            best, coverage = start, count
+            if coverage == len(hits):
+                break
+    return body[best:best + EXCERPT_LIMIT]
+
+
 def material(item, tokens, period):
     title = item["title"]
     summary = item.get("summary", "")
     body = item.get("text", "")
     header = " ".join([title, summary, *item["tags"]]).lower()
     folded = body.lower()
-    positions = [folded.find(t) for t in tokens]
-    hits = [i for i in positions if i >= 0]
-    start = max(0, min(hits, default=0) - 200)
+    hits = {t: pos for t in tokens if (pos := folded.find(t)) >= 0}
     score = sum(3 for t in tokens if t in header) + len(hits)
     source = dict(name=title, url=item["url"], kind="収集", date=item["date"], period=period)
-    return dict(text=summary[:900] + "\n" + body[start:start+700],
+    return dict(text=summary[:900], body=body, hits=hits,
                 info=f'{item["s"]} {item["date"]} {title}', ref=source,
                 score=score, keys=[item["key"]])
 
@@ -60,6 +80,9 @@ def records(items, groups, tokens, scan):
         if not scan:
             rows.sort(key=lambda row: -row["score"])
             rows = [row for row in rows if row["score"]][:10]
+        for row in rows:
+            if "body" in row:
+                row["text"] += "\n" + excerpt(row.pop("body"), row.pop("hits"))
         selected.extend(rows)
         counts = "、".join(f"{s} {n}件" for s, n in sites.items())
         report.append(f'{period}　記事・投稿{sum(sites.values())}件' +
