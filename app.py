@@ -38,7 +38,7 @@ def store(command, payload):
         # A browser sends just changed records. Never send the full library back
         # to remove one item, even if the library exceeds the POST limit.
         if "discard" in payload:
-            existing = json.loads(body)["items"] if body else []
+            existing = json.loads(body)["items"] if row else []
             changes = {x["key"]: x for x in state["items"]}
             discard = set(payload["discard"]) | changes.keys()
             state["items"].extend(x for x in existing if x["key"] not in discard)
