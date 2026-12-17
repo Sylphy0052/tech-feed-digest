@@ -4,12 +4,12 @@ import os
 import sqlite3
 import time
 from threading import Lock, Thread
-from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before, stamp
+from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import (OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
                        investigate, search, summarize)
-from reader import preview
+from reader import prefer_posted, preview, stamp
 from notebook import destination, draft
 from library import answer
 
@@ -69,6 +69,8 @@ def apply_collection(state, settings, today, result, immediate=False):
             continue
         if change["sources"]:
             item["sources"] = list(dict.fromkeys(item.get("sources", []) + change["sources"]))
+        if change.get("posted"):
+            item["posted"] = prefer_posted(item.get("posted"), change["posted"])
         if revision(item) != change.get("before"):
             continue
         if "text" in change:
@@ -78,8 +80,6 @@ def apply_collection(state, settings, today, result, immediate=False):
         page = change["page"]
         for field in ("text", "fullText", "excerpt", "summary", "summaryFailed", "title"):
             item[field] = page[field]
-        if page.get("posted"):
-            item["posted"] = page["posted"]
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
         updated += 1
     known = known_keys(state)

@@ -27,6 +27,8 @@ SLOTS = BoundedSemaphore(3)
 QUERY_LIMIT = 350
 SUMMARY_LIMIT = 18000
 WEB_RESEARCH_TIMEOUT_SECONDS = 3 * 60
+CANDIDATE_LIMIT = 5
+PAGE_LIMIT = 3
 
 
 class UsageLimitError(ValueError):
@@ -57,13 +59,28 @@ class WebResearch:
         self.deadline = time.monotonic() + WEB_RESEARCH_TIMEOUT_SECONDS
         self.sources = []
         self.limited_hosts = set()
+        self.failed = 0
+        self.attempted = 0
+        self.unverified = []
+        self.rejected = 0
 
     @property
     def notice(self):
-        if not self.limited_hosts:
-            return ""
-        hosts = "、".join(sorted(self.limited_hosts))
-        return f"アクセス制限（HTTP 429）のため、{hosts}からの取得を停止しました。"
+        notes = []
+        if self.failed:
+            notes.append(f"本文を取得できなかった候補が{self.failed}件あります。")
+        if self.limited_hosts:
+            hosts = "、".join(sorted(self.limited_hosts))
+            notes.append(f"アクセス制限（HTTP 429）のため、{hosts}からの取得を停止しました。")
+        if len(self.sources) == PAGE_LIMIT:
+            notes.append(f"公開ページの上限（{PAGE_LIMIT}件）で取得を終了しました。")
+        elif self.attempted == CANDIDATE_LIMIT:
+            notes.append(f"検索候補の上限（{CANDIDATE_LIMIT}件）で取得を終了しました。")
+        if self.unverified:
+            notes.append("確認できず　" + "、".join(f"「{part}」" for part in self.unverified) + "。")
+        if self.rejected:
+            notes.append(f"出典を確認できず、回答から{self.rejected}件を除きました。")
+        return "".join(notes)
 
     def remaining(self):
         seconds = self.deadline - time.monotonic()
@@ -235,6 +252,8 @@ def generate(instruction, data, *, before_send=None, research=None):
 
 
 def summarize(text, *, before_send=None):
+    if not text.strip():
+        raise ValueError("入力不足です。本文または抜粋が必要です。")
     result = generate('目的・方法・結果が本文なしで分かるように約3行で要約し、話題を抽出。'
                       '{"summary":"...","tags":["技術名"]}', text[:SUMMARY_LIMIT], before_send=before_send)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str) or not result["summary"].strip():
@@ -272,18 +291,21 @@ def public_sources(query, research, before_send=None):
     if not candidates:
         raise ValueError("検索結果が0件です。検索語を変更してください。")
     sources = research.sources
-    for candidate in candidates[:5]:
+    for candidate in candidates[:CANDIDATE_LIMIT]:
+        remaining = research.remaining()
+        research.attempted += 1
         try:
             page = preview(candidate["url"], limited_hosts=research.limited_hosts,
-                           timeout=research.remaining())
+                           timeout=remaining)
         except RateLimited as exc:
             research.limited_hosts.add(exc.host)
             continue
         except ValueError:
+            research.failed += 1
             continue
         if not any(p["url"] == page["url"] for p in sources):
             sources.append(page)
-        if len(sources) == 3:
+        if len(sources) == PAGE_LIMIT:
             break
     research.remaining()
     if not sources and not research.limited_hosts:
@@ -293,36 +315,48 @@ def public_sources(query, research, before_send=None):
 
 def investigate(payload):
     research = WebResearch()
-    sources, notice = public_sources(payload["query"], research)
-    if not sources:
-        raise ValueError("公開本文を取得できませんでした。" + notice)
     try:
+        sources, _ = public_sources(payload["query"], research)
+        if not sources:
+            raise ValueError("公開本文を取得できませんでした。")
         points = research_points(payload, research)
     except ValueError as exc:
-        if notice:
-            raise ValueError(f"{exc} {notice}") from exc
-        raise
+        research.remaining()
+        return {"failure": str(exc), "notice": research.notice,
+                "pages": [{"title": p["title"], "url": p["url"]} for p in research.sources]}
     research.remaining()
-    return {"points": points, "notice": notice}
+    return {"points": points, "notice": f"公開ページ{len(sources)}件の本文を確認しました。" + research.notice}
 
 
 def research_points(payload, research):
     sources = research.sources
     evidence = [p["text"][:6500] for p in sources]
+    question = payload["question"][:500]
     answers = generate(
-        '質問に対して追加で判明した点を最大3件。資料の連番(0始まり)と、根拠となる原文の'
-        '連続した短い引用を付ける。裏付けがない場合は空配列。'
-        '[{"source":0,"text":"回答","quote":"原文の一部"}]',
-        {"質問": payload["question"][:500], "元の内容": payload["context"][:6000], "資料": evidence},
+        '質問の各項目について、資料で裏付けられた点を最大3件。資料の連番(0始まり)と、'
+        '根拠となる原文の連続した8文字以上の引用を付ける。裏付けがない項目も省略せず、'
+        '該当箇所を質問文からそのまま抜き出してunverifiedに入れる。配列の形式例は'
+        '[{"source":0,"text":"回答","quote":"原文からの引用部分"},{"unverified":"質問の一部"}]',
+        {"質問": question, "元の内容": payload["context"][:6000], "資料": evidence},
         research=research)
+    if not isinstance(answers, list):
+        raise ValueError("AIの回答形式を確認できません。再試行してください。")
     points = []
-    for answer in answers if isinstance(answers, list) else []:
+    for answer in answers:
         if not isinstance(answer, dict):
+            research.rejected += 1
+            continue
+        part = answer.get("unverified")
+        if isinstance(part, str) and part.strip() and part in question:
+            if part not in research.unverified and len(research.unverified) < 5:
+                research.unverified.append(part)
             continue
         i, text, excerpt = (answer.get(key) for key in ("source", "text", "quote"))
         if (type(i) is int and 0 <= i < len(sources) and isinstance(text, str) and text.strip()
                 and isinstance(excerpt, str) and len(excerpt.strip()) >= 8 and excerpt in evidence[i]):
             points.append(dict(text=text[:1200], url=sources[i]["url"], name=sources[i]["title"]))
+        else:
+            research.rejected += 1
     if not points:
-        raise ValueError("根拠を確認できません。以前の回答はそのまま残ります。")
+        raise ValueError("根拠を確認できず、回答を作成できませんでした。")
     return points[:3]

@@ -645,11 +645,29 @@ function link(url,label,cls='text'){
  return '<a class="'+cls+'" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+ico('out')+'</a>'
 }
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
+function postedLabel(value){
+ const match=value?.trim().match(/^(\d{4}-\d\d-\d\d)(?:[T ]([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?(?:\.\d+)?(Z|[+-]\d\d:?\d\d)?)?$/)
+ if(!match)return ''
+ const [,day,hour,minute,seconds,zone]=match
+ const dateOnly=new Date(day)
+ if(isNaN(dateOnly)||dateOnly.toISOString().slice(0,10)!==day)return ''
+ if(!hour)return day
+ const time=hour+':'+minute+(seconds||'')
+ if(!zone)return day+' '+time+'（時差不明）'
+ const instant=Date.parse(day+'T'+time+zone)
+ return isNaN(instant)?'':new Date(instant+9*3600000).toISOString().slice(0,seconds?19:16).replace('T',' ')+'（日本時間）'
+}
+function preferPosted(previous,candidate){
+ const precision=label=>!label?0:label.length===10?1:
+  (label.endsWith('（時差不明）')?2:4)+Number(label[16]===':')
+ return precision(postedLabel(candidate))>=precision(postedLabel(previous))?candidate:previous
+}
 function meta(x){
+ const posted=postedLabel(x.posted)
  return '<span class="source">'+(sites.includes(x.s)?logo(x.s):'')+esc(x.s)+'</span>'+
-  (x.user?' · '+esc(x.user):'')+' · '+esc(x.date)+' '+esc(x.time)+
+  (x.user?' · '+esc(x.user):'')+' · '+(x.members?'調査':x.pending?'検索':'初回取得')+' '+esc(x.date)+' '+esc(x.time)+
   (x.excerpt?' · 抜粋':'')+
-  (x.posted?' · 公開 '+esc(x.posted):!demo&&Object.values(official).includes(x.s)?' · 公開日不明':'')
+  (x.members?'':posted?' · 投稿 '+esc(posted):' · 投稿日時不明')
 }
 function visible(x){return !source||x.s===source}
 function base(){
@@ -761,8 +779,9 @@ async function normalize(row,importURL=null){
  const text=Array.from(body).slice(0,32000).join('')
  if(!text.trim())throw Error('本文を確認できません。')
  const title=Array.from(String(row.title||'').trim()||text).slice(0,200).join('')
+ const acquired=now()
  return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
-   date:now().slice(0,10),time:now().slice(-5),posted:String(row.posted||'').slice(0,35),
+   date:acquired.slice(0,10),time:acquired.slice(-5),posted:String(row.posted||'').slice(0,35),
    tags:Array.isArray(row.tags)?row.tags.slice(0,15).filter(t=>typeof t==='string').map(t=>t.slice(0,42)):[],
    fullText:row.fullText===true,excerpt:row.fullText!==true,saved:importURL?[row.saved]:[],star:false,history:[],summary:''}
 }
@@ -786,6 +805,7 @@ function mergeImports(entries){
   const prior=unique.get(x.key)
   if(!prior){unique.set(x.key,x);continue}
   const item=prior.fullText&&!x.fullText?prior:x
+  item.posted=preferPosted(prior.posted,x.posted)
   item.saved=[...new Set([...prior.saved,...x.saved])]
   item.tags=[...new Set([...prior.tags,...x.tags])]
   unique.set(x.key,item)
@@ -795,7 +815,8 @@ function mergeImports(entries){
   const count=state.items.length
   const item=merge(x)
   if(state.items.length>count){added++;targets.push(item);continue}
-  if(x.example||(!x.fullText&&!item.excerpt))continue
+  item.posted=preferPosted(item.posted,x.posted)
+  if(x.example||(!x.fullText&&item.text&&!item.excerpt))continue
   if((x.fullText&&!item.fullText)||summaryInput(x.text)!==summaryInput(item.text)){
    item.summary=''
    item.summaryFailed=false
@@ -1035,6 +1056,11 @@ function showCollection(scheduled=false){
  '<p class="note">'+(demo?'デモはサンプルのみで、実際のフィードには接続しません。':(searchSites(prefs).length&&terms.length?'公開検索は各サイト新規2件までです。':'')+'公開記事の本文や抜粋をClaudeに送信し、新着と本文が変わった記事を要約します。非公開の情報は入力しないでください。')+'</p>',
  scheduled?'collect-daily':'collect',scheduled?'今すぐ調査する':'確認して取得・要約')
 }
+function summaryLabel(x){
+ if(!x.text&&!x.pending&&!x.members)return '入力不足（本文・抜粋なし）'
+ const failure=x.summaryFailed?(x.summary?'再要約失敗・前回の要約　':'要約失敗・'):''
+ return failure+(x.summary||'抜粋　'+x.text.slice(0,145))
+}
 function card(x){
  const marked=x.star?'お気に入りを解除':'お気に入りに登録'
  const badge=x.saved.length?'<small>'+esc(x.saved.join('・'))+'</small>':''
@@ -1043,7 +1069,7 @@ function card(x){
  return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
   '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
   (x.members?'':square('star','star',marked,'star'+(x.star?' on':''),'aria-pressed="'+Boolean(x.star)+'"'))+'</div>'+
-  '<h2>'+esc(x.title)+'</h2><p>'+esc((x.summaryFailed?(x.summary?'再要約失敗・前回の要約　':'要約失敗・'):'')+(x.summary||'抜粋　'+x.text.slice(0,145)))+'</p>'+
+  '<h2>'+esc(x.title)+'</h2><p>'+esc(summaryLabel(x))+'</p>'+
   (reason.length?'<p class="reason">おすすめの理由　'+esc(reason.join('・'))+'</p>':'')+
   '<div class="row actions">'+x.tags.slice(0,2).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
   '<span class="fill"></span>'+(x.members?'':x.example?btn('original','原文例','out','text'):link(x.url,'原文'))+
@@ -1051,22 +1077,33 @@ function card(x){
 }
 
 let trends=[],trendRoot=null
+function periodEvidence(label,items){
+ const sources=new Map()
+ for(const x of items)sources.set(x.s,(sources.get(x.s)||0)+1)
+ const counts=Array.from(sources,([site,n])=>esc(site)+' '+n+'件').join(' · ')
+ return '<h3>'+label+' '+items.length+'件</h3><small>'+counts+'</small>'+
+  items.map(x=>'<div><small>'+esc(x.s)+'</small> '+link(x.url,x.title)+'</div>').join('')
+}
 function trendView(list){
  const previous=state.items.filter(x=>!x.members&&visible(x)&&x.date>shift(date,-2*period)&&x.date<=shift(date,-period))
- const counts=new Map(grouped(previous))
- const current=grouped(list)
- const max=current[0]?.[1].length||1
- trends=current.map(([term,items])=>({term,items}))
- return trends.map(({term,items},i)=>{
-   const old=counts.get(term)?.length||0
-   const delta=items.length-old
+ const byTopic=items=>new Map(grouped(new Map(items.map(x=>[x.key,x])).values()))
+ const prior=byTopic(previous),current=byTopic(list)
+ const max=current.values().next().value?.length||1
+ const terms=new Set(current.keys())
+ if(list.length)for(const term of prior.keys())terms.add(term)
+ trends=Array.from(terms,term=>({term,items:current.get(term)||[],before:prior.get(term)||[]}))
+ return trends.map(({term,items,before},i)=>{
+   const delta=items.length-before.length
    const change=!previous.length?'比較不可':(delta>0?'＋':'')+delta+'件'
-   const sources=Array.from(new Set(items.map(x=>x.s))).map(s=>esc(s)+' '+items.filter(x=>x.s===s).length+'件')
+   const investigate=items.length?btn('topic-'+i,'今期の話題を調査','spark','text invest'):''
+   const from=previous.length?'前期 '+before.length+'件 → ':''
    return '<article class="trend"><div class="row"><h2>'+esc(term)+'</h2><span class="fill"></span>'+
-    '<b>'+items.length+'件</b><span class="delta">'+change+'</span></div><div class="bar"><div style="width:'+100*items.length/max+'%"></div></div>'+
-    '<div class="row"><small>'+sources.join(' · ')+'</small><span class="fill"></span>'+btn('topic-'+i,'話題を調査','spark','text invest')+'</div>'+
-    '<details '+(i===0?'open':'')+'><summary>根拠の原文 '+items.length+'件</summary>'+
-    items.map(x=>'<div>'+link(x.url,x.title)+'</div>').join('')+'</details></article>'
+    '<b>'+from+'今期 '+items.length+'件</b><span class="delta">'+change+'</span></div>'+
+    '<div class="bar"><div style="width:'+100*items.length/max+'%"></div></div>'+
+    '<div class="row"><span class="fill"></span>'+investigate+'</div>'+
+    '<details '+(i===0?'open':'')+'><summary>取得元別の内訳と原文</summary>'+
+    (previous.length?periodEvidence('前期',before):'<p>前期のデータがありません。</p>')+
+    periodEvidence('今期',items)+'</details></article>'
  }).join('')
 }
 function topicSummary(items){
@@ -1156,7 +1193,7 @@ function digestView(){
  const summary=digest?.day===date?digest.summary:''
  return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small><span class="fill"></span>'+
   btn('digest',summary?'作り直す':'作成する','','btn',ready.length?'':'disabled')+'</div>'+
-  (!ready.length?'<small>記事の「…」から個別に要約すると作成できます。</small>':'')+
+  (!ready.length?'<small>本文や抜粋がある記事の「…」から個別に要約すると作成できます。</small>':'')+
   (summary?'<p>'+esc(summary)+'</p>':'')
 }
 function digestBox(){
@@ -1272,10 +1309,11 @@ function sampleAnswer(request){
  }
  return {points,keys:rows.map(x=>x.key),report:['デモ用の回答例です。実際の検索や集計は行いません。']}
 }
-function showResearchTimeout(result){
+function showResearchStop(result){
  toast('')
  const pages=result.pages.map(page=>'<p>'+link(page.url,page.title)+'</p>').join('')
- box('Web調査を3分で打ち切りました',
+ box(result.timedOut?'Web調査を3分で打ち切りました':'調査を終了しました',
+  (result.failure?'<p>'+esc(result.failure)+'</p>':'')+
   '<p>本文を読めた公開ページは'+result.pages.length+'件です。</p>'+pages+
   (result.notice?'<p>'+esc(result.notice)+'</p>':'')+
   '<p class="note">回答は保存していません。以前の履歴はそのままです。</p>')
@@ -1293,7 +1331,7 @@ async function sendAsk(){
  await writing
  if(failed||version!==before||(!result.timedOut&&result.keys.some(key=>state.removed.includes(key))))
   throw Error('保存内容が変わったため、回答を破棄しました。')
- if(result.timedOut)return showResearchTimeout(result)
+ if(result.timedOut)return showResearchStop(result)
  const turn={question:request.question,scope:request.scope,query:request.query,stamp:now(),points:result.points,report:result.report}
  const previous=state.chats||[]
  const next={...chat,keys:[...new Set([...chat.keys,...result.keys])],turns:[...chat.turns,turn]}
@@ -1325,7 +1363,7 @@ function render(){
  const range=shift(date,1-period)+' 〜 '+date
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
-  '<small>'+range+'　直前の同期間比</small></div>':
+  '<small>前期 '+shift(date,1-2*period)+' 〜 '+shift(date,-period)+'　今期 '+range+'</small></div>':
   mode==='search'?esc(notice):mode==='feed'&&terms.length?'おすすめ順　'+esc(terms.join(' ・ ')):''
  $('context').classList.toggle('signal',mode==='feed')
  if(mode==='feed')insight(list,terms)
@@ -1392,22 +1430,22 @@ async function research(x){
  const context=[x.title,exchanges[0],x.summary,x.text.slice(0,2500),exchanges[1]].filter(Boolean).join('\n')
  progress('調査中…')
  toast('公開資料から根拠を調べています')
- let points,limitNotice
+ let points,notice
  if(demo){
   await pause(850)
   points=x.points||demoItems[0].points
   if(x.history.length)points=[{...points.at(-1),text:'回答例　'+points.at(-1).text}]
  }else{
   const result=await api('research',{query:keywords,question,context})
-  if(result.timedOut){
-   if(present(x))showResearchTimeout(result)
+  if(result.timedOut||result.failure){
+   if(present(x))showResearchStop(result)
    return
   }
   points=result.points
-  limitNotice=result.notice
+  notice=result.notice
  }
  if(!present(x))return
- const entry={question,keywords,points,notice:limitNotice,stamp:now()}
+ const entry={question,keywords,points,notice,stamp:now()}
  if(demo){
   merge(x).history.push(entry)
  }else{
@@ -1457,7 +1495,7 @@ function detail(x){
 function options(x){
  chosen=x
  box('項目の操作','<p>'+esc(x.title)+'</p><div class="rule"></div>'+
-  (!x.members&&!x.pending?btn('summary',x.summaryFailed?'本文をClaudeに送って要約を再試行':'本文をClaudeに送って再要約','update','opt'):'')+
+  (!x.members&&!x.pending&&x.text?btn('summary',x.summaryFailed?'本文をClaudeに送って要約を再試行':'本文をClaudeに送って再要約','update','opt'):'')+
   (x.history.length?btn('again','新しい質問で調査','spark','opt'):'')+
   btn('confirm','この項目を削除','trash','opt danger'))
 }
