@@ -911,7 +911,7 @@ function settingsBox(){
  const prefs=state.settings
  const evidence=interests().map(([term,items])=>'<details><summary>'+esc(term)+' · '+items.length+'件</summary>'+
   items.map(x=>'<div class="note">'+esc([x.s,...x.saved,x.star?'星':''].filter(Boolean).join(' / '))+'<br>'+esc(x.title)+'</div>').join('')+'</details>').join('')
- box('取得設定','<p>保存と星に共通する話題を次回の取得とおすすめ順に反映します。除外語、追加語、推測の順に優先します。</p>'+
+ box('取得設定','<p>興味の推測を使うと、星を付けた公開記事2件以上に共通する語が公開検索の候補になります。取り込んだ投稿からは検索語を推測しません。除外語、追加語、推測の順に優先します。</p>'+
  '<div class="row"><b>LLM公式サイト</b>'+btn('official-only','公式だけを選択','','text')+'</div>'+
  sourceChoices(prefs,official)+'<label>技術記事・投稿</label>'+sourceChoices(prefs,community)+
  '<p class="note">ここで選んだ取得元を新着検索、手動取得、定期実行に使います。</p>'+
@@ -924,7 +924,7 @@ function settingsBox(){
  '<div class="hint" id="preview"></div>'+dailyOptions()+
  (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
  '<p class="note">資料のベクトルをこのPCに保存します。チェックを外して保存するか、記事を削除すると、保存したベクトルをすべて消去します。</p>')+
- '<b>おすすめの根拠</b><p class="note">取り込んだ投稿はPC内のおすすめにだけ使います。外部検索に使う語は追加語に入力してください。</p>'+
+ '<b>おすすめの根拠</b><p class="note">PC内のおすすめには、取り込んだいいねやブックマーク、ストックも反映します。公開検索に使いたい語は「追加語」に入力してください。</p>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()
@@ -1279,7 +1279,10 @@ function researchBox(x,question=''){
   '<label>質問・依頼<textarea rows="3" maxlength="500" id="question">'+esc(question||'概要と背景を、具体例を交えて教えてください。')+'</textarea></label>'+
   '<label>外部に送る検索語<input id="keywords" maxlength="200" placeholder="公開してよい検索語を入力" value="'+esc(terms)+'"></label>'+
   '<p class="note">検索語には非公開の本文や個人情報を含めないでください。'+
-  (demo?'デモでは質問に応じた回答例を表示します。':'検索後、記事や以前の回答、質問と公開資料をClaudeに送ります。')+'</p>',
+  (demo?'デモでは質問に応じた回答例を表示します。':
+   '検索後、質問、直近2回までのやり取り、公開資料をClaudeに送ります。'+
+   (x.members?'話題名と各記事のタイトルも送ります。':'投稿や記事のタイトル、要約、本文（先頭から最大2,500文字）も送ります。')+
+   '送信できない情報が含まれる場合は「閉じる」を押してください。')+'</p>',
   'approve','確認して調査')
 }
 function present(x){
