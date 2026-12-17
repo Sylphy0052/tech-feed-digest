@@ -803,12 +803,15 @@ function trendView(list){
     items.map(x=>'<div>'+link(x.url,x.title)+'</div>').join('')+'</details></article>'
  }).join('')
 }
+function topicSummary(items){
+ return items.length+'件の記事タイトルを手がかりにWebで調査'
+}
 function topic(i){
  const {term,items}=trends[i]
  const members=items.map(x=>x.key).sort()
  const found=state.items.find(x=>x.members&&x.title===term&&x.members.join()===members.join())
  return found||{s:'話題',title:term,key:crypto.randomUUID(),members,user:'',date:today,time:now().slice(-5),
-  tags:[term],text:items.map(x=>x.title).join('\n'),summary:items.length+'件の原文をもとに調査',saved:[],history:[],points:items[0].points}
+  tags:[term],text:items.map(x=>x.title).join('\n'),summary:topicSummary(items),saved:[],history:[],points:items[0].points}
 }
 function isNew(x){
  return !state.removed.includes(x.key)&&!state.items.some(y=>y.key===x.key)
@@ -1090,16 +1093,21 @@ document.addEventListener('keydown',e=>{
  }
 })
 $('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
+function loadState(data){
+ version=data.version
+ if(data.state)state=data.state
+ for(const item of state.items)if(item.members)item.summary=topicSummary(item.members)
+ persisted=signatures(state.items)
+ results=[]
+ trendRoot=null
+}
 async function init(){
  if(!demo){
   $('badge').textContent='LOCAL'
   document.title='Tech Digest'
   $('info').textContent='本人用・PCに保存'
   document.querySelector('[data-act=reset]').remove()
-  const data=await api('load')
-  version=data.version
-  if(data.state)state=data.state
-  persisted=signatures(state.items)
+  loadState(await api('load'))
   setInterval(refreshDaily,60000)
  }
  render()
@@ -1153,7 +1161,7 @@ async function refreshDaily(){
   if(remote.version===before||busy||modal.open)return
   const data=await api('load')
   if(version!==before||busy||modal.open||$('follow')?.value)return
-  state=data.state;persisted=signatures(state.items);version=data.version;results=[];changeView('feed');render()
+  loadState(data);changeView('feed');render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}
 }
