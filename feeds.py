@@ -1,0 +1,114 @@
+"""Explicit Qiita Atom and Zenn RSS subscriptions. Never accept arbitrary feed URLs."""
+import re
+from email.utils import parsedate_to_datetime
+from itertools import islice
+from urllib.parse import quote, urlsplit
+from xml.etree import ElementTree
+
+from reader import preview
+
+SOURCES = {
+    "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
+    "Zenn": (("zennTopics", "トピック", "topics/"), ("zennUsers", "ユーザー", "")),
+}
+HOSTS = {"Qiita": "qiita.com", "Zenn": "zenn.dev"}
+
+
+def subscriptions(settings, site):
+    feeds = settings.get("feeds", [])
+    targets = {}
+    for key, label, prefix in SOURCES.get(site, ()):
+        for feed in feeds:
+            if feed["kind"] != key:
+                continue
+            value, limit = feed["name"], feed["limit"]
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise ValueError("対象件数は1〜100件の整数で指定してください。")
+            if not re.fullmatch(r"[\w+#.-]{1,80}", value) or value in (".", ".."):
+                raise ValueError(f"{site}の{label}を確認してください。")
+            url = f"https://{HOSTS[site]}/{prefix}{quote(value, safe='')}/feed"
+            targets[url] = (f"{site} {label}「{value}」", limit)
+    return targets
+
+
+def article_url(site, url):
+    target = urlsplit(url)
+    section = "items" if site == "Qiita" else "articles"
+    if (target.scheme != "https" or target.netloc != HOSTS[site]
+            or not re.fullmatch(rf"/[\w-]+/{section}/[\w-]+/?", target.path)):
+        return ""
+    return f"https://{target.netloc}{target.path.rstrip('/')}"
+
+
+def parse_feed(site, xml):
+    # Reject DTDs before the XML parser can expand entities.
+    if re.search(r"<!DOCTYPE|<!ENTITY", xml, re.I):
+        raise ValueError("外部定義のあるフィードは扱えません。")
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        raise ValueError("フィードのXMLを読めませんでした。") from exc
+    if root.tag.split("}")[-1] == "feed":
+        entries = root.findall("{*}entry")
+    elif root.tag == "rss" and root.find("channel") is not None:
+        entries = root.findall("channel/item")
+    else:
+        raise ValueError("RSSまたはAtomの形式を確認してください。")
+    for entry in entries:
+        link = next((e for e in entry.findall("{*}link") if e.get("rel", "alternate") == "alternate"), None)
+        if link is None:
+            continue
+        try:
+            url = article_url(site, (link.get("href") or link.text or "").strip())
+        except ValueError:
+            continue
+        if not url:
+            continue
+        posted = entry.findtext("{*}published") or entry.findtext("{*}pubDate") or ""
+        if posted and not re.match(r"^\d{4}-\d{2}-\d{2}", posted):
+            try:
+                posted = parsedate_to_datetime(posted).isoformat()
+            except (ValueError, TypeError, OverflowError):
+                posted = ""
+        excerpt = (entry.findtext("{*}description") or entry.findtext("{*}summary")
+                   or entry.findtext("{*}content") or "").strip()
+        yield dict(url=url, title=(entry.findtext("{*}title") or "").strip()[:200],
+                   posted=posted[:10], text=excerpt[:32000], fullText=False,
+                   user=urlsplit(url).path.split("/")[1])
+
+
+def feed_pages(site, targets, identify, removed, failures, current):
+    articles = {}
+    for url, (label, limit) in targets.items():
+        if not current():
+            return
+        try:
+            xml = preview(url, feed=True)["xml"]
+            for entry in islice(parse_feed(site, xml), limit):
+                key = identify(entry["url"])
+                if key in removed:
+                    continue
+                page = articles.setdefault(key, dict(entry, key=key, sources=[]))
+                if label not in page["sources"]:
+                    page["sources"].append(label)
+        except ValueError as exc:
+            failures[label, str(exc)] += 1
+            if "429" in str(exc):
+                return
+    for page in articles.values():
+        if not current():
+            return
+        try:
+            body = preview(page["url"])
+            if not article_url(site, body["url"]) or identify(body["url"]) != page["key"]:
+                raise ValueError("記事の転送先を確認できませんでした。")
+            page.update(text=body["text"], fullText=body["fullText"],
+                        title=page["title"] or body["title"])
+        except ValueError as exc:
+            failures["本文取得", str(exc)] += 1
+            if "429" in str(exc):
+                break
+        if page["text"]:
+            yield page
+        else:
+            failures["要約", "本文も抜粋もありません。"] += 1

@@ -114,8 +114,67 @@ def address(host, port):
     return str(ips[0])
 
 
-def read_page(url):
+class ArticleBody(HTMLParser):
+    """Extract the stable article container without navigation, votes or comments."""
+    BLOCKS = {"p", "div", "li", "br", "tr", "td", "th", "blockquote", "hr",
+              "h1", "h2", "h3", "h4", "h5", "h6", "pre"}
+
+    def __init__(self, marker):
+        super().__init__()
+        self.marker = marker
+        self.depth = 0
+        self.done = False
+        self.pre = False
+        self.ignored = None
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if self.done or self.ignored:
+            return
+        if tag == "div":
+            classes = (dict(attrs).get("class") or "").split()
+            if self.depth or self.marker in classes:
+                self.depth += 1
+        if not self.depth:
+            return
+        if tag in ("script", "style", "button", "svg", "noscript"):
+            self.ignored = tag
+        if tag in self.BLOCKS:
+            self.parts.append("\n")
+        if tag == "pre":
+            self.pre = True
+
+    def handle_endtag(self, tag):
+        if self.ignored:
+            if tag == self.ignored:
+                self.ignored = None
+            return
+        if not self.depth:
+            return
+        if tag in self.BLOCKS:
+            self.parts.append("\n")
+        if tag == "pre":
+            self.pre = False
+        if tag == "div":
+            self.depth -= 1
+            self.done = not self.depth
+
+    def handle_data(self, data):
+        if self.depth and not self.ignored:
+            self.parts.append(data if self.pre else re.sub(r"\s+", " ", data))
+
+    def text(self):
+        if not self.done:
+            return ""
+        return re.sub(r"\n(?:[ \t]*\n)+", "\n", "".join(self.parts)).strip("\n")
+
+
+FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
+
+
+def read_page(url, feed=False):
     deadline = time.monotonic() + 15
+    origin = urlsplit(url).hostname
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
@@ -125,6 +184,8 @@ def read_page(url):
         if target.port not in (None, port):
             raise ValueError("標準ポートのURLを指定してください。")
         host = target.hostname
+        if feed and (target.scheme != "https" or host != origin or host not in ("qiita.com", "zenn.dev")):
+            raise ValueError("配信元のURLを確認してください。")
         ip = address(host, port)
         conn = http.client.HTTPConnection(host, port, timeout=6)
         try:
@@ -134,14 +195,17 @@ def read_page(url):
             path = quote(target.path or "/", safe="/%:@+;=")
             if target.query:
                 path += "?" + quote(target.query, safe="=&%+/:,")
-            conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": "text/html"})
+            accept = ", ".join(FEED_TYPES) if feed else "text/html"
+            conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": accept})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 url = urljoin(url, response.getheader("Location"))
                 continue
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
-            if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml", "text/plain"):
+            if feed and response.headers.get_content_type() not in FEED_TYPES:
+                raise ValueError("RSSまたはAtomを取得できませんでした。")
+            if not feed and response.headers.get_content_type() not in ("text/html", "application/xhtml+xml", "text/plain"):
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
             while len(content) < MAX_BODY:
@@ -151,22 +215,36 @@ def read_page(url):
                 if not chunk:
                     break
                 content.extend(chunk)
+            html = decode_body(content, response.getheader("Content-Encoding", ""))
+            if feed:
+                return {"xml": html}
             article = Article()
-            article.feed(decode_body(content, response.getheader("Content-Encoding", "")))
+            article.feed(html)
             text = "\n".join(article.body) or article.description
-            if len(text) < 30:
+            full = bool(article.body)
+            marker = {"qiita.com": "mdContent-inner", "zenn.dev": "znc"}.get(host)
+            if marker and re.fullmatch(r"/[^/]+/(items|articles)/[^/]+/?", target.path):
+                body = ArticleBody(marker)
+                body.feed(html)
+                text = body.text()
+                full = bool(text.strip())
+                if not full:
+                    text = article.description
+            if len(text.strip()) < 30:
                 raise ValueError("公開本文が不足しています。")
             return {"title": " ".join(article.headline)[:200] or host,
-                    "text": text[:32000], "url": url, "posted": published_date(article, text)}
+                    "text": text[:32000], "url": url, "fullText": full,
+                    "posted": published_date(article, text)}
         finally:
             conn.close()
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url):
+def preview(url, *, feed=False):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     try:
-        job = subprocess.run([sys.executable, "-I", __file__], input=url, text=True,
+        args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
+        job = subprocess.run(args, input=url, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("ページ取得の制限時間に達しました。") from exc
@@ -180,7 +258,7 @@ def preview(url):
 
 if __name__ == "__main__":
     try:
-        result = read_page(sys.stdin.read())
+        result = read_page(sys.stdin.read(), feed="--feed" in sys.argv)
     except (OSError, http.client.HTTPException):
         result = {"error": "公開ページへの接続に失敗しました。"}
     except ValueError as error:
