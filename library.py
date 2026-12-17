@@ -7,16 +7,16 @@ from discovery import generate, public_sources
 EXCERPT_LIMIT = 700
 
 
+def japanese_terms(text, size):
+    return {word[i:i+size]
+            for word in re.findall(r"[一-龯ぁ-んァ-ヶー]+", text)
+            for i in range(len(word) - size + 1)
+            if not re.fullmatch("[ぁ-ん]+", word[i:i+size])}
+
+
 def terms(question):
-    words = re.findall(r"[a-z0-9][a-z0-9.+#_-]*|[一-龯ぁ-んァ-ヶー]+", question.lower())
-    tokens = set()
-    for word in words:
-        if word.isascii():
-            tokens.add(word)
-        else:
-            tokens.update(word[i:i+2] for i in range(len(word) - 1)
-                          if not re.fullmatch("[ぁ-ん]+", word[i:i+2]))
-    return tokens
+    words = re.findall(r"[a-z0-9][a-z0-9.+#_-]*", question.lower())
+    return set(words) | japanese_terms(question, 2)
 
 
 def excerpt(body, hits):
@@ -39,7 +39,11 @@ def excerpt(body, hits):
     return body[best:best + EXCERPT_LIMIT]
 
 
-def material(item, tokens, period):
+def phrase_bonus(text, phrases):
+    return sum(3 for phrase in phrases if phrase in text)
+
+
+def material(item, tokens, period, phrases=()):
     title = item["title"]
     summary = item.get("summary", "")
     body = item.get("text", "")
@@ -47,6 +51,7 @@ def material(item, tokens, period):
     folded = body.lower()
     hits = {t: pos for t in tokens if (pos := folded.find(t)) >= 0}
     score = sum(3 for t in tokens if t in header) + len(hits)
+    score += phrase_bonus(header, phrases) + phrase_bonus(folded, phrases)
     source = dict(name=title, url=item["url"], kind="収集", date=item["date"], period=period)
     return dict(text=summary[:900], body=body, hits=hits,
                 info=f'{item["s"]} {item["date"]} {title}', ref=source,
@@ -56,6 +61,8 @@ def material(item, tokens, period):
 def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
     selected = []
     report = []
+    # Reward contiguous matches without changing keyword-only results or excerpt selection.
+    phrases = japanese_terms(hybrid_query, 4) if hybrid_query else ()
     used_batches = set()
     for group in groups:
         keys = set(group["keys"])
@@ -68,13 +75,14 @@ def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
                     continue
             elif item["key"] in keys:
                 sites[item["s"]] += 1
-                rows.append(material(item, tokens, period))
+                rows.append(material(item, tokens, period, phrases))
             else:
                 continue
             for entry in item["history"]:
                 for point in entry["points"]:
                     folded = (entry["question"] + "\n" + point["text"]).lower()
                     score = sum(2 for t in tokens if t in folded)
+                    score += phrase_bonus(folded, phrases)
                     ref = dict(name=point["name"], url=point["url"], kind="調査", period=period)
                     rows.append(dict(text=point["text"], info=entry["question"], score=score, ref=ref,
                                      keys=[item["key"], *item.get("members", [])]))
