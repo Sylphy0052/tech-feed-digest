@@ -146,17 +146,22 @@ def fresh_articles(site, query, state):
     return {"results": results, "failure": failure_report(failures)}
 
 
-
 def revision(item):
     return (item.get("text"), item.get("fullText"), item.get("summary"))
 
 
-def changed(old, page):
-    # Older collected items have no fullText flag. Never downgrade them to an excerpt.
-    if not page["fullText"] and old.get("fullText") is not False:
-        return False
-    return (page["fullText"] and old.get("fullText") is False
-            or page["text"][:SUMMARY_LIMIT] != old.get("text", "")[:SUMMARY_LIMIT])
+def update_kind(old, page):
+    # Before explicit excerpt tracking, URL imports marked even full articles
+    # as fullText=False. Never replace ambiguous legacy text with an excerpt.
+    if not page["fullText"] and not old.get("excerpt"):
+        return "same"
+    if page["fullText"] and old.get("fullText") is False:
+        return "summarize"
+    if page["text"][:SUMMARY_LIMIT] != old.get("text", "")[:SUMMARY_LIMIT]:
+        return "summarize"
+    if page["text"] != old.get("text"):
+        return "text"
+    return "same"
 
 
 def collect(settings, state, current, deleted=None):
@@ -199,12 +204,17 @@ def collect(settings, state, current, deleted=None):
                 continue
             if old:
                 sources = page.get("sources", [])
-                if not changed(old, page):
+                kind = update_kind(old, page)
+                if kind == "text":
+                    changes.append(dict(key=old["key"], before=revision(old), text=page["text"], sources=sources))
+                    updated += 1
+                    continue
+                if kind == "same":
                     duplicates += 1
                     if sources:
                         changes.append(dict(key=old["key"], sources=sources))
                     continue
-            page.update(s=site, summary="", tags=[], summaryFailed=False)
+            page.update(s=site, summary="", tags=[], summaryFailed=False, excerpt=not page["fullText"])
             try:
                 page.update(summarize(page["text"]))
             except ValueError as exc:

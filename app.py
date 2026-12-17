@@ -44,10 +44,14 @@ def apply_collection(state, settings, today, result, immediate=False):
             continue
         if change["sources"]:
             item["sources"] = list(dict.fromkeys(item.get("sources", []) + change["sources"]))
-        if "page" not in change or revision(item) != change["before"]:
+        if revision(item) != change.get("before"):
+            continue
+        if "text" in change:
+            item["text"] = change["text"]
+            updated += 1
             continue
         page = change["page"]
-        for field in ("text", "fullText", "summary", "summaryFailed", "title"):
+        for field in ("text", "fullText", "excerpt", "summary", "summaryFailed", "title"):
             item[field] = page[field]
         if page.get("posted"):
             item["posted"] = page["posted"]

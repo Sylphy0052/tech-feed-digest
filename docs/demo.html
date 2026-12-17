@@ -195,9 +195,11 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 #modal:has(#subscriptions){width:590px}
-.subscription{display:grid;grid-template-columns:1.4fr 1.2fr 75px auto;gap:8px;align-items:center;margin-top:8px}
+.subscription{display:grid;grid-template-columns:1.4fr 1.2fr 94px auto;gap:8px;align-items:center;margin-top:8px}
 .subscription>*{min-width:0;font-size:13px}
 .subscription input,.subscription select{height:39px}
+.feed-limit{display:flex;align-items:center;gap:5px}
+.feed-limit input{min-width:0}
 #modal .subscription button{padding:5px}
 </style>
 </head>
@@ -600,7 +602,7 @@ function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filt
 function meta(x){
  return '<span class="source">'+(sites.includes(x.s)?logo(x.s):'')+esc(x.s)+'</span>'+
   (x.user?' · '+esc(x.user):'')+' · '+esc(x.date)+' '+esc(x.time)+
-  (x.fullText===false?' · 抜粋':'')+
+  (x.excerpt?' · 抜粋':'')+
   (x.posted?' · 公開 '+esc(x.posted):!demo&&Object.values(official).includes(x.s)?' · 公開日不明':'')
 }
 function visible(x){return !source||x.s===source}
@@ -699,7 +701,7 @@ async function normalize(row,imported=false){
  return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
    date:now().slice(0,10),time:now().slice(-5),posted:String(row.posted||'').slice(0,35),
    tags:Array.isArray(row.tags)?row.tags.slice(0,15).filter(t=>typeof t==='string').map(t=>t.slice(0,42)):[],
-   fullText:imported&&row.fullText===true, saved:imported?[saved]:[],star:false,history:[],summary:''}
+   fullText:row.fullText===true,excerpt:row.fullText!==true,saved:imported?[saved]:[],star:false,history:[],summary:''}
 }
 function merge(x){
  if(state.removed.includes(x.key))return null
@@ -709,6 +711,7 @@ function merge(x){
  existing.tags=[...new Set([...existing.tags,...x.tags])]
  if(x.saved.length&&x.fullText&&!x.example){
   existing.fullText=true
+  existing.excerpt=false
   if(x.text!==existing.text){
    existing.text=x.text
    existing.title=x.title
@@ -817,7 +820,7 @@ function feedRow({kind='qiitaTags',name='',limit=2}={}){
   '<option value="'+id+'" '+(id===kind?'selected':'')+'>'+labels.join('・')+'</option>').join('')
  return '<div class="subscription"><select aria-label="フィードの種類">'+options+'</select>'+
   '<input type="text" maxlength="80" aria-label="タグ、トピック、ユーザー名" placeholder="例：python" value="'+esc(name)+'">'+
-  '<input type="number" min="1" max="100" step="1" aria-label="対象件数" value="'+esc(limit)+'">'+
+  '<span class="feed-limit"><input type="number" min="1" max="100" step="1" aria-label="対象件数" value="'+esc(limit)+'">件</span>'+
   btn('remove-feed','外す','','text')+'</div>'
 }
 function readFeeds(){
@@ -874,6 +877,7 @@ function settingsBox(){
  '<div class="hint" id="preview"></div>'+dailyOptions()+'<b>推測の根拠</b>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
+  modal.querySelector('[role=alert]')?.remove()
   const kind=e.target.closest('.subscription').querySelector('select').value
   $('check'+sites.indexOf(feedKinds[kind][0])).checked=true
   previewSettings()
