@@ -40,8 +40,11 @@ def store(command, payload):
         if "discard" in payload:
             existing = json.loads(body)["items"] if row else []
             changes = {x["key"]: x for x in state["items"]}
-            discard = set(payload["discard"]) | changes.keys()
-            state["items"].extend(x for x in existing if x["key"] not in discard)
+            discard = set(payload["discard"])
+            known = {x["key"] for x in existing}
+            added = [x for x in changes.values() if x["key"] not in known]
+            retained = [changes.get(x["key"], x) for x in existing if x["key"] not in discard]
+            state["items"] = added + retained
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
         return dict(version=version + 1)
 
