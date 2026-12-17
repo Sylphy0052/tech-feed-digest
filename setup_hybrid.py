@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import sysconfig
 from urllib.request import urlopen
 
 HOME = Path.home() / ".local/share/tech-feed-digest/hybrid"
@@ -31,6 +32,9 @@ def download(name, expected):
 
 
 if __name__ == "__main__":
+    if (sys.implementation.name != "cpython" or not (3, 10) <= sys.version_info[:2] <= (3, 13)
+            or sysconfig.get_config_var("Py_GIL_DISABLED")):
+        sys.exit("ハイブリッド検索には通常版のCPython 3.10〜3.13を使ってください。")
     os.umask(0o077)
     HOME.mkdir(parents=True, exist_ok=True)
     if not shutil.which("uv"):

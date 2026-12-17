@@ -45,21 +45,25 @@ def encoder():
     return encode
 
 
-def similarities(question, rows, check):
+def vectors(texts):
     try:
-        encode = encoder()
-        query = encode(["query: " + question])[0]
-        scores = []
-        for start in range(0, len(rows), 8):
-            check()
-            texts = ["passage: " + row["info"] + "\n" + (row["text"] or row.get("body", "")[:700])
-                     for row in rows[start:start + 8]]
-            scores.extend((encode(texts) @ query).tolist())
-        return scores
+        return encoder()(texts)
     except ValueError:
         raise
     except Exception as exc:
         raise ValueError("ローカルで意味検索を実行できません。" + SETUP) from exc
+
+
+def similarities(question, rows, check):
+    query = vectors(["query: " + question])[0]
+    scores = []
+    for start in range(0, len(rows), 8):
+        if check is not None:
+            check()
+        texts = ["passage: " + row["info"] + "\n" + (row["text"] or row.get("body", "")[:700])
+                 for row in rows[start:start + 8]]
+        scores.extend((vectors(texts) @ query).tolist())
+    return scores
 
 
 def rank(rows, question, check):
