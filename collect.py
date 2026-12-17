@@ -34,14 +34,18 @@ def legacy_key(url):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def identify(url):
+def official_url(url):
     host = (urlsplit(url).hostname or "").removeprefix("www.")
     for site in OFFICIAL:
         if SITES[site] == host:
             path = article_path(url, site)
             if path:
-                return legacy_key("https://" + host + path)
-    return legacy_key(url)
+                return "https://" + host + path
+    return ""
+
+
+def identify(url):
+    return legacy_key(official_url(url) or url)
 
 
 def known_keys(state):
@@ -54,8 +58,19 @@ def known_keys(state):
 
 
 def seen_before(url, seen):
-    # Old records may have only a hash of the original URL, including its query.
-    return identify(url) in seen or legacy_key(url) in seen
+    if legacy_key(url) in seen:
+        return True
+    canonical = official_url(url)
+    if not canonical:
+        return False
+    # Old deletions kept only the hash. Check recoverable spellings without
+    # rewriting stored IDs or guessing arbitrary query parameters.
+    target = urlsplit(canonical)
+    for path in {target.path, urlsplit(url).path}:
+        for prefix in ("https://", "https://www.", "http://", "http://www."):
+            if legacy_key(prefix + target.hostname + path) in seen:
+                return True
+    return False
 
 
 ARTICLE_PATHS = {"Qiita": "/items/", "Zenn": "/articles/", "X": "/status/"}

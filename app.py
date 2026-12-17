@@ -164,7 +164,13 @@ def api(command, payload):
     if command == "version":
         return store("version", {})
     if command == "preview":
+        state = store("load", {})["state"]
+        removed = set(state["removed"]) if state else set()
+        if seen_before(payload["url"], removed):
+            raise ValueError("この項目は削除済みです。")
         page = preview(payload["url"])
+        if seen_before(page["url"], removed):
+            raise ValueError("この項目は削除済みです。")
         site = payload.get("site")
         if site in OFFICIAL and not article_path(page["url"], site):
             raise ValueError("転送先が対象の公式記事ではありません。")
