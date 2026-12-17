@@ -191,8 +191,8 @@ function base(){
  if(mode==='star')return state.items.filter(x=>x.star)
  if(mode==='spark')return state.items.filter(x=>x.history.length)
  if(mode==='search')return results
- if(mode==='trend')return state.items.filter(x=>x.date<=date&&x.date>shift(date,-period))
- return state.items.filter(x=>x.date===date)
+ if(mode==='trend')return state.items.filter(x=>!x.members&&x.date<=date&&x.date>shift(date,-period))
+ return state.items.filter(x=>!x.members&&x.date===date)
 }
 function navigation(){
  const entries=base()
@@ -397,6 +397,103 @@ function card(x){
   '<div class="row actions">'+x.tags.slice(0,2).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
   '<span class="fill"></span>'+(x.members?'':x.example?btn('original','原文例','out','text'):link(x.url,'原文'))+
   action+square('options','more','その他の操作')+'</div></article>'
+}
+
+let trends=[],trendRoot=null
+function trendView(list){
+ const previous=state.items.filter(x=>!x.members&&visible(x)&&x.date>shift(date,-2*period)&&x.date<=shift(date,-period))
+ const counts=new Map(grouped(previous))
+ const current=grouped(list)
+ const max=current[0]?.[1].length||1
+ trends=current.map(([term,items])=>({term,items}))
+ return trends.map(({term,items},i)=>{
+   const old=counts.get(term)?.length||0
+   const delta=items.length-old
+   const change=!previous.length?'比較不可':(delta>0?'＋':'')+delta+'件'
+   const sources=Array.from(new Set(items.map(x=>x.s))).map(s=>esc(s)+' '+items.filter(x=>x.s===s).length+'件')
+   return '<article class="trend"><div class="row"><h2>'+esc(term)+'</h2><span class="fill"></span>'+
+    '<b>'+items.length+'件</b><span class="delta">'+change+'</span></div><div class="bar"><div style="width:'+100*items.length/max+'%"></div></div>'+
+    '<div class="row"><small>'+sources.join(' · ')+'</small><span class="fill"></span>'+btn('topic-'+i,'話題を調査','spark','text invest')+'</div>'+
+    '<details '+(i===0?'open':'')+'><summary>根拠の原文 '+items.length+'件</summary>'+
+    items.map(x=>'<div>'+link(x.url,x.title)+'</div>').join('')+'</details></article>'
+ }).join('')
+}
+function topic(i){
+ const {term,items}=trends[i]
+ const members=items.map(x=>x.key).sort()
+ const found=state.items.find(x=>x.members&&x.title===term&&x.members.join()===members.join())
+ return found||{s:'話題',title:term,key:crypto.randomUUID(),members,user:'',date:today,time:now().slice(-5),
+  tags:[term],text:items.map(x=>x.title).join('\n'),summary:items.length+'件の原文をもとに調査',saved:[],history:[],points:items[0].points}
+}
+function isNew(x){
+ return !state.removed.includes(x.key)&&!state.items.some(y=>y.key===x.key)
+}
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+function progress(text){
+ busy=text
+ $('status').textContent=text
+ document.body.classList.toggle('working',Boolean(text))
+}
+async function discover(terms,targets){
+ const failures=[],hits=[]
+ for(const site of targets){
+  progress(site+'を検索中…')
+  try{
+   if(demo){
+    await pause(230)
+    hits.push(...demoItems.slice(8).filter(x=>x.s===site&&matches(x,terms).length))
+    for(const x of demoItems.slice(0,8)){
+     if(x.s===site&&matches(x,terms).length)
+      hits.push({...x,key:x.key+'new',title:'実践編｜'+x.title,star:false,saved:[],history:[],date:today,time:'09:58'})
+    }
+   }else{
+    const data=await api('search',{site,query:terms.join(' OR ')})
+    for(const result of data.results){
+      const u=publicURL(result.url)
+      if(provider(u)!==site)continue
+      hits.push({s:site,key:await keyFor(u),url:u.href,title:result.title,text:'',summary:'原文を開くか、内容を確認して追加してください。',
+       pending:true,tags:[],saved:[],history:[],date:today,time:now().slice(-5)})
+    }
+   }
+  }catch(e){failures.push(site+'：'+e.message)}
+ }
+ const fresh=Array.from(new Map(hits.filter(isNew).map(x=>[x.key,x])).values())
+ const status=targets.map(site=>failures.find(f=>f.startsWith(site+'：'))||site+' '+fresh.filter(x=>x.s===site).length+'件')
+ return {fresh,status:status.join(' / ')}
+}
+async function find(){
+ const term=$('term').value.trim().toLowerCase()
+ if(!term)return
+ const remote=$('scope').selectedIndex===1
+ let found,info=''
+ if(remote){
+  const {fresh,status}=await discover([term],sites)
+  found=fresh;info=status
+ }else found=state.items.filter(x=>!x.members&&searchable(x).includes(term))
+ results=found.filter(isNewOrStored)
+ query=term
+ notice=(remote?'新着　':'取得済み　')+term+'　'+info
+ mode='search';source='';active=null
+ window.scrollTo(0,0)
+}
+function isNewOrStored(x){return !state.removed.includes(x.key)}
+function render(){
+ navigation()
+ const terms=preference()
+ const entries=base().filter(visible)
+ const list=mode==='feed'?ranked(entries,terms):[...entries]
+ if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
+ if(!list.some(x=>x.key===active))active=list[0]?.key
+ const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
+ const range=shift(date,1-period)+' 〜 '+date
+ $('context').innerHTML=mode==='trend'?'<div class="row">'+
+  [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
+  '<small>'+range+'　直前の同期間比</small></div>':
+  mode==='search'?esc(notice):mode==='feed'&&terms.length?'おすすめ順　'+esc(terms.join(' ・ ')):''
+ $('list').innerHTML=(mode==='trend'?trendView(list):list.map(card).join(''))||
+  '<div class="empty"><b>表示できる項目がありません</b><p>取得元・日付・検索条件を変えてください。</p>'+
+  btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import')+'</div>'
+ detail(selected)
 }
 
 </script>

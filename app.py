@@ -4,6 +4,7 @@ import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from discovery import search
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -31,6 +32,8 @@ def store(command, payload):
 
 
 def api(command, payload):
+    if command == "search":
+        return {"results": search(payload["query"], payload["site"])}
     if command in ("load", "save"):
         return store(command, payload)
     raise ValueError("未対応の操作です。")
