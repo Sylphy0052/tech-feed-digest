@@ -725,21 +725,34 @@ async function keyFor(u){
  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(name))
  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
 }
-async function normalize(row,imported=false){
- const u=publicURL(row.url),s=provider(u)
- const key=(!imported&&row.key)||await keyFor(u)
- const title=String(row.title||row.text||'').trim().slice(0,200)
- const text=String(row.text||'').trim().slice(0,32000)
- const saved=String(row.saved||'')
- if(!title||!text)throw Error('本文を確認できません。')
- if(imported){
-   const kinds={Zenn:['いいね','ブックマーク'],Qiita:['ストック'],X:['ブックマーク','いいね','ホーム','リスト']}
-   if(!kinds[s]?.includes(saved))throw Error('保存種別を確認してください。')
+const savedKinds={Zenn:['いいね','ブックマーク'],Qiita:['ストック'],X:['ブックマーク','いいね','ホーム','リスト']}
+function importEntry(row){
+ if(!row||typeof row!=='object'||Array.isArray(row))return {reason:'投稿をJSONオブジェクトで指定してください。'}
+ if(typeof row.url!=='string'||!row.url.trim())return {reason:'urlに原文のURLを入力してください。'}
+ let u
+ try{u=publicURL(row.url)}catch(error){
+  if(error instanceof TypeError)return {reason:'urlにHTTPまたはHTTPSの原文URLを指定してください。'}
+  return {reason:'urlはHTTPまたはHTTPSで、ユーザー名・パスワード・標準以外のポートを含めずに指定してください。'}
  }
+ const kinds=savedKinds[provider(u)]
+ if(!kinds)return {reason:'urlはZenn・Qiita・Xのいずれかにしてください。'}
+ if(typeof row.text!=='string'||!row.text.trim())return {reason:'textに本文または抜粋を入力してください。'}
+ if(!kinds.includes(row.saved))return {reason:'savedは「'+kinds.join('」「')+'」から選んでください。'}
+ for(const field of ['title','user','posted']){
+  if(row[field]!=null&&typeof row[field]!=='string')return {reason:field+'は文字列で指定してください。'}
+ }
+ return {u}
+}
+async function normalize(row,importURL=null){
+ const u=importURL||publicURL(row.url),s=provider(u)
+ const key=(!importURL&&row.key)||await keyFor(u)
+ const text=String(row.text||'').trim().slice(0,32000)
+ const title=String(row.title||'').trim().slice(0,200)||text.slice(0,200)
+ if(!text)throw Error('本文を確認できません。')
  return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
    date:now().slice(0,10),time:now().slice(-5),posted:String(row.posted||'').slice(0,35),
    tags:Array.isArray(row.tags)?row.tags.slice(0,15).filter(t=>typeof t==='string').map(t=>t.slice(0,42)):[],
-   fullText:row.fullText===true,excerpt:row.fullText!==true,saved:imported?[saved]:[],star:false,history:[],summary:''}
+   fullText:row.fullText===true,excerpt:row.fullText!==true,saved:importURL?[row.saved]:[],star:false,history:[],summary:''}
 }
 function merge(x){
  if(state.removed.includes(x.key))return null
@@ -779,25 +792,40 @@ function importDialog(){
 }
 async function importFile(){
  let entries=[demoItems[9]]
+ const issues=[]
  if(!demo){
    const file=$('file').files[0]
    if(!file||file.size>2000000)throw Error('2MB以内のJSONを選択してください。')
    let rows
-   try{rows=JSON.parse(await file.text())}catch{throw Error('JSON形式を確認してください。')}
+   try{
+    const bytes=await file.arrayBuffer()
+    rows=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+   }catch{throw Error('UTF-8のJSONファイルを読み込めませんでした。形式を確認してください。')}
    if(!Array.isArray(rows))throw Error('配列が必要です。')
-   entries=await Promise.all(rows.map(x=>normalize(x,true).catch(()=>null)))
+   const valid=[]
+   for(const [index,row] of rows.entries()){
+    const {u,reason}=importEntry(row)
+    if(reason)issues.push((index+1)+'件目　'+reason)
+    else valid.push(normalize(row,u))
+   }
+   entries=await Promise.all(valid)
  }
- let added=0,skipped=0,removed=0
+ let added=0,removed=0
  for(const x of entries){
-  if(!x){skipped++;continue}
   const n=state.items.length
   if(!merge(x))removed++
   added+=state.items.length-n
  }
  modal.close()
  mode='feed';source='';date=today;active=null
- await save()
- toast('新規'+added+'件、既存'+(entries.length-added-skipped-removed)+'件、形式不備'+skipped+'件、削除済み'+removed+'件')
+ if(entries.length>removed)await save()
+ const summary='新規'+added+'件、既存'+(entries.length-added-removed)+'件、形式不備'+issues.length+'件、削除済み'+removed+'件'
+ if(!issues.length)return toast(summary)
+ box('保存情報の取り込み結果','<p>'+summary+'</p>'+
+  '<label>形式不備で除外した項目（配列の先頭が1件目）'+
+  '<textarea id="import-issues" readonly rows="6"></textarea></label>'+
+  '<p class="note">該当する項目を修正して、もう一度ファイルを取り込んでください。</p>')
+ $('import-issues').value=issues.join('\n')
 }
 
 const words=s=>[...new Set(s.toLowerCase().split(/[,、\n]/).map(t=>t.trim()).filter(Boolean))]
