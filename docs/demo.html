@@ -549,7 +549,7 @@ async function research(x){
  if(demo){
   await pause(850)
   points=x.points||demoItems[0].points
-  if(x.history.length)points=[points.at(-1)]
+  if(x.history.length)points=[{...points.at(-1),text:'回答例　'+points.at(-1).text}]
  }else{
   points=(await api('research',{query:keywords,question,context})).points
  }
@@ -580,12 +580,131 @@ function detail(x){
     '</small><h4>'+esc(h.question)+'</h4>'+(h.keywords?'<small>検索語　'+esc(h.keywords)+'</small>':'')+
     h.points.map(reference).join('')+'</div>').join('')
   }else html+='<p>この記事についてWeb全体を調べて、根拠のある回答と出典を残します。</p>'
-  html+=btn('research','調査する','spark','btn primary')
+  html+='<label for="follow">'+(x.history.length?'追加調査を依頼':'記事について質問')+'</label>'+
+    '<textarea id="follow" rows="2" maxlength="500" placeholder="例：具体的な導入手順は？"></textarea>'+
+    btn('follow','質問を確認','spark','btn primary follow')+btn('research','質問なしで調査','spark')
   html+='<p class="note">'+(demo?'デモの回答と出典はサンプルです。リンク先は外部サイトです。':'出典を開いて内容を確認してください。')+'</p>'
  }
  $('detail').innerHTML=html+'</div>'
  $('detail').scrollTop=0
 }
+
+function options(x){
+ chosen=x
+ box('項目の操作','<p>'+esc(x.title)+'</p><div class="rule"></div>'+
+  (!x.members&&!x.pending?btn('summary','本文をClaudeに送って再要約','update','opt'):'')+
+  (x.history.length?btn('again','新しい質問で調査','spark','opt'):'')+
+  btn('confirm','この項目を削除','trash','opt danger'))
+}
+function changeView(next){
+ mode=next;source='';active=null;trendRoot=null;date=today
+ window.scrollTo(0,0)
+}
+function focusedItem(){
+ if(mode==='trend')return trendRoot
+ return [...state.items,...results].find(x=>x.key===active)
+}
+function statusBox(){
+ box('取得状況',state.runs.map(run=>'<p>'+esc(run.stamp)+'<br>'+esc(run.message)+'</p>').join('<hr>')||
+  '<p>まだ取得していません。</p>')
+}
+async function action(act,x,b){
+ if(act.startsWith('mode-'))changeView(act.slice(5))
+ else if(act.startsWith('site-')){source=['',...sites][+act.slice(5)];active=null;trendRoot=null}
+ else if(act.startsWith('period-')){period=+act.slice(7);trendRoot=null}
+ else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
+ else switch(act){
+ case 'status':return statusBox()
+ case 'close':return modal.close()
+ case 'reset':return location.reload()
+ case 'days':
+  return box('初回取得日','<input type="date" id="day" min="2000-01-01" max="'+today+'" value="'+date+'">','jump','表示')
+ case 'jump':if(!$('day').value||!$('day').checkValidity())throw Error('日付を選択してください。')
+  date=$('day').value;trendRoot=null;modal.close();break
+ case 'prev':case 'next':date=shift(date,act==='prev'?-1:1);trendRoot=null;break
+ case 'url':return urlBox()
+ case 'preview':return previewBox($('url').value)
+ case 'fromURL':return researchBox(previewItem)
+ case 'add':
+  if(!present(previewItem))throw Error('削除済みです。')
+  merge(previewItem);changeView('feed');date=previewItem.date;active=previewItem.key
+  modal.close();await save();break
+ case 'star':
+  if(x.pending)return previewBox(x.url)
+  x.star=!x.star;merge(x);active=x.key;await save()
+  toast(x.star?'お気に入りに登録しました':'お気に入りから解除しました');break
+ case 'show':active=x.key;break
+ case 'original':return box('原文のプレビュー','<p>架空の記事のため、原文例を表示します。</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.text)+'</p>')
+ case 'research':case 'follow':
+  if(x.pending)return previewBox(x.url)
+  if(act==='follow'&&!$('follow').value.trim())throw Error('質問を入力してください。')
+  return researchBox(x,act==='follow'?$('follow').value.trim():'')
+ case 'again':return researchBox(chosen)
+ case 'approve':await research(chosen);break
+ case 'copy':await navigator.clipboard.writeText(b.dataset.url);return toast('URLをコピーしました')
+ case 'options':return options(x)
+ case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴を削除し、再登録を防ぐ識別情報だけを残します。','delete','削除する')
+ case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
+ case 'import':return importDialog()
+ case 'load':await importFile();break
+ case 'settings':return settingsBox()
+ case 'prefs':{
+  const prefs=readSettings()
+  if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
+  state.settings=prefs;modal.close();await save();toast('設定を保存しました');break
+ }
+ case 'update':return showCollection()
+ case 'collect':modal.close();await collect();break
+ case 'summary':modal.close();await updateSummary(chosen);break
+ case 'search':await find();break
+ }
+ render()
+}
+async function dispatch(act,x,b){
+ if(failed&&act!=='close')return toast('変更を保存できません。再読み込みしてください。')
+ if(busy&&!['close','status','options','confirm','delete','show','copy'].includes(act))
+  return toast('処理中です。完了までお待ちください。')
+ const owner=!busy
+ try{
+  await action(act,x,b)
+ }catch(e){
+  if(modal.open){
+   modal.querySelector('[role=alert]')?.remove()
+   const alert=document.createElement('p')
+   alert.setAttribute('role','alert');alert.className='danger';alert.textContent=e.message
+   modal.append(alert)
+  }else toast(e.message)
+ }finally{
+  if(owner){progress('');navigation()}
+ }
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-act]')
+ const card=e.target.closest('article[data-key]')
+ if(!button&&(!card||e.target.closest('a')))return
+ const item=card?[...state.items,...results].find(x=>x.key===card.dataset.key):focusedItem()
+ dispatch(button?.dataset.act||'show',item,button)
+})
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('article[data-key]')&&['Enter',' '].includes(e.key)){
+  e.preventDefault();e.target.click()
+  document.querySelector('.selected')?.focus({preventScroll:true})
+ }
+})
+$('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
+async function init(){
+ if(!demo){
+  $('badge').textContent='LOCAL'
+  document.title='Tech Digest'
+  $('info').textContent='本人用・PCに保存'
+  document.querySelector('[data-act=reset]').remove()
+  const data=await api('load')
+  version=data.version
+  if(data.state)state=data.state
+ }
+ render()
+}
+init().catch(e=>{failed=true;toast(e.message)})
 
 </script>
 </body></html>
