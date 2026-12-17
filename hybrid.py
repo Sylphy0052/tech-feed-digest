@@ -1,0 +1,77 @@
+"""Local multilingual retrieval. Only load inference dependencies when requested."""
+from functools import lru_cache
+import sys
+
+from setup_hybrid import HOME, MODEL, PACKAGES
+
+SETUP = "python3 setup_hybrid.pyを実行し、アプリを再起動してください。"
+
+
+@lru_cache(maxsize=1)
+def encoder():
+    if not PACKAGES.is_dir() or not all((HOME / file).is_file() for file in (MODEL, "tokenizer.json")):
+        raise ValueError("ハイブリッド検索が未設定です。" + SETUP)
+    # Keep optional dependencies isolated from the normal startup path.
+    sys.path.insert(0, str(PACKAGES))
+    try:
+        import numpy as np
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+    except (ImportError, OSError) as exc:
+        raise ValueError("推論用パッケージを読み込めません。" + SETUP) from exc
+    finally:
+        sys.path.remove(str(PACKAGES))
+
+    tokenizer = Tokenizer.from_file(str(HOME / "tokenizer.json"))
+    tokenizer.enable_truncation(max_length=512)
+    tokenizer.enable_padding(pad_id=tokenizer.token_to_id("<pad>"), pad_token="<pad>")
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    model = ort.InferenceSession(str(HOME / MODEL), options, providers=["CPUExecutionProvider"])
+
+    def encode(texts):
+        batch = tokenizer.encode_batch(texts)
+        ids = np.asarray([x.ids for x in batch], dtype=np.int64)
+        mask = np.asarray([x.attention_mask for x in batch], dtype=np.int64)
+        hidden, = model.run(["last_hidden_state"], {
+            "input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)})
+        # E5 mean pooling followed by L2 normalization cancels the token count.
+        pooled = (hidden * mask[:, :, None].astype(np.float32)).sum(axis=1)
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms == 0).any():
+            raise ValueError("資料のベクトルを計算できません。")
+        return pooled / norms
+
+    return encode
+
+
+def similarities(question, rows, check):
+    try:
+        encode = encoder()
+        query = encode(["query: " + question])[0]
+        scores = []
+        for start in range(0, len(rows), 8):
+            check()
+            texts = ["passage: " + row["info"] + "\n" + (row["text"] or row.get("body", "")[:700])
+                     for row in rows[start:start + 8]]
+            scores.extend((encode(texts) @ query).tolist())
+        return scores
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("ローカルで意味検索を実行できません。" + SETUP) from exc
+
+
+def rank(rows, question, check):
+    if not rows:
+        return []
+    scores = similarities(question, rows, check)
+    lexical = sorted((i for i, row in enumerate(rows) if row["score"]), key=lambda i: -rows[i]["score"])
+    semantic = sorted(range(len(rows)), key=lambda i: -scores[i])
+    # A small RRF constant keeps a top semantic hit competitive even when
+    # incidental character overlaps give unrelated rows two rankings.
+    combined = [0.0] * len(rows)
+    for ranking in (lexical, semantic):
+        for position, i in enumerate(ranking, 1):
+            combined[i] += 1 / (1 + position)
+    return [rows[i] for i in sorted(semantic, key=lambda i: -combined[i])[:10]]

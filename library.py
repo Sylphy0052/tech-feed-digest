@@ -53,7 +53,7 @@ def material(item, tokens, period):
                 score=score, keys=[item["key"]])
 
 
-def records(items, groups, tokens, scan):
+def records(items, groups, tokens, scan, *, hybrid_query=None, check=None):
     selected = []
     report = []
     for group in groups:
@@ -77,7 +77,10 @@ def records(items, groups, tokens, scan):
                     ref = dict(name=point["name"], url=point["url"], kind="調査", period=period)
                     rows.append(dict(text=point["text"], info=entry["question"], score=score, ref=ref,
                                      keys=[item["key"], *item.get("members", [])]))
-        if not scan:
+        if hybrid_query:
+            from hybrid import rank
+            rows = rank(rows, hybrid_query, check)
+        elif not scan:
             rows.sort(key=lambda row: -row["score"])
             rows = [row for row in rows if row["score"]][:10]
         for row in rows:
@@ -125,7 +128,11 @@ def answer(state, request, check):
     tokens = terms(question)
     if context:
         tokens.update(terms(context.splitlines()[0]))
-    rows, report = records(state["items"], request["groups"], tokens, request["scan"])
+    hybrid_query = None
+    if request.get("hybrid") and not request["scan"]:
+        hybrid_query = question + ("\n" + context.splitlines()[0] if context else "")
+    rows, report = records(state["items"], request["groups"], tokens, request["scan"],
+                           hybrid_query=hybrid_query, check=check)
     keys = sorted({key for row in rows for key in row["keys"]})
     if request.get("query"):
         pages = public_sources(request["query"], before_send=check)
