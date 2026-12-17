@@ -210,5 +210,116 @@ for(const b of document.querySelectorAll('header .btn,footer button')){
 }
 navigation()
 
+async function api(command,body={}){
+ const response=await fetch('/'+command,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ if(!response.ok)throw Error('サーバーへの接続を確認してください。')
+ const data=await response.json()
+ if(data.error)throw Error(data.error)
+ return data
+}
+let version=0,writing=Promise.resolve(),failed=false
+async function save(){
+ if(demo)return
+ const snapshot=structuredClone(state)
+ writing=writing.then(async()=>{
+   if(failed)return
+   try{
+    version=(await api('save',{state:snapshot,version})).version
+   }catch(error){
+    failed=true
+    box('変更を保存できませんでした',esc(error.message)+' 画面を再読み込みしてください。')
+   }
+ })
+ await writing
+ if(failed)throw Error('保存されていません。再読み込みが必要です。')
+}
+function publicURL(value){
+ const u=new URL(value)
+ if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.port||!u.hostname.includes('.'))
+  throw Error('公開記事のHTTPまたはHTTPSのURLを入力してください。')
+ u.hash=''
+ for(const k of [...u.searchParams.keys()]){
+   if(k.startsWith('utm_')||['s','t','ref'].includes(k))u.searchParams.delete(k)
+ }
+ return u
+}
+function provider(u){
+ return ({'zenn.dev':'Zenn','qiita.com':'Qiita','x.com':'X','twitter.com':'X'})[u.hostname.replace(/^www\./,'')]||u.hostname
+}
+async function keyFor(u){
+ const status=provider(u)==='X'&&u.pathname.match(/\/status\/(\d+)/)
+ const article=provider(u)==='Qiita'&&u.pathname.match(/\/items\/([\da-f]+)/i)
+ const name=status?'X/'+status[1]:article?'Qiita/'+article[1]:u.href.replace(/\/$/,'')
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(name))
+ return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+}
+async function normalize(row,imported=false){
+ const u=publicURL(row.url),s=provider(u)
+ const key=await keyFor(u)
+ const title=String(row.title||row.text||'').trim().slice(0,200)
+ const text=String(row.text||'').trim().slice(0,32000)
+ const saved=String(row.saved||'')
+ if(!title||!text)throw Error('本文を確認できません。')
+ if(imported){
+   const kinds={Zenn:['いいね','ブックマーク'],Qiita:['ストック'],X:['ブックマーク','いいね','ホーム','リスト']}
+   if(!kinds[s]?.includes(saved))throw Error('保存種別を確認してください。')
+ }
+ return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
+   date:now().slice(0,10),time:now().slice(-5),posted:String(row.posted||'').slice(0,35),
+   tags:Array.isArray(row.tags)?row.tags.slice(0,15).filter(t=>typeof t==='string').map(t=>t.slice(0,42)):[],
+   saved:imported?[saved]:[],star:false,history:[],summary:''}
+}
+function merge(x){
+ if(state.removed.includes(x.key))return null
+ const existing=state.items.find(y=>y.key===x.key)
+ if(!existing){state.items.unshift(x);return x}
+ existing.saved=[...new Set([...existing.saved,...x.saved])]
+ existing.tags=[...new Set([...existing.tags,...x.tags])]
+ if(x.text!==existing.text&&!x.example&&x.saved.length){
+  existing.text=x.text
+  existing.title=x.title
+  existing.summary=''
+ }
+ return existing
+}
+function removeItem(x){
+ state.removed.push(x.key)
+ state.items=state.items.filter(y=>y.key!==x.key)
+ results=results.filter(y=>y.key!==x.key)
+ // Discard research based on a group that included this item.
+ for(const y of state.items){
+   if(y.members?.includes(x.key))y.history=[]
+ }
+ state.items=state.items.filter(y=>!y.members?.includes(x.key))
+}
+function importDialog(){
+ const content=demo?'<p>Xのブックマーク「読みやすいREADMEに必要な最初の一歩」を取り込みます。</p>':
+ '<p>3サイトの保存情報をJSON配列で読み込みます。上限は2MBです。</p>'+
+ '<input type="file" id="file" accept=".json,application/json"><p class="note">本文はPCに保存します。要約を指示すると本文をClaudeに送信します。</p>'
+ box('保存情報の取り込み',content,'load',demo?'サンプルを取り込む':'取り込む')
+}
+async function importFile(){
+ let entries=[demoItems[9]]
+ if(!demo){
+   const file=$('file').files[0]
+   if(!file||file.size>2000000)throw Error('2MB以内のJSONを選択してください。')
+   let rows
+   try{rows=JSON.parse(await file.text())}catch{throw Error('JSON形式を確認してください。')}
+   if(!Array.isArray(rows))throw Error('配列が必要です。')
+   entries=await Promise.all(rows.map(x=>normalize(x,true).catch(()=>null)))
+ }
+ let added=0,skipped=0,removed=0
+ for(const x of entries){
+  if(!x){skipped++;continue}
+  const n=state.items.length
+  if(!merge(x))removed++
+  added+=state.items.length-n
+ }
+ modal.close()
+ mode='feed';source='';date=today;active=null
+ await save()
+ toast('新規'+added+'件、既存'+(entries.length-added-skipped-removed)+'件、形式不備'+skipped+'件、削除済み'+removed+'件')
+}
+
 </script>
 </body></html>
