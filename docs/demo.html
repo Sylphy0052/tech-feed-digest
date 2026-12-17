@@ -814,12 +814,19 @@ function grouped(items){
  }
  return [...groups.entries()].sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0],'ja'))
 }
-function interests(){
- return grouped(state.items.filter(x=>!x.members&&(x.star||x.saved.some(s=>['ブックマーク','ストック','いいね'].includes(s)))))
+function interests(items=state.items){
+ return grouped(items.filter(x=>!x.members&&(x.star||x.saved.some(s=>['ブックマーク','ストック','いいね'].includes(s)))))
   .filter(([,evidence])=>evidence.length>=2)
 }
-function preference(settings=state.settings){
- const inferred=settings.auto?interests().map(([term])=>term):[]
+// Imported posts can contribute to local recommendations, never to automatic Web queries.
+function publicArticle(x){
+ return x&&!x.members&&x.saved.length===0
+}
+function searchTerms(settings=state.settings){
+ return preference(settings,state.items.filter(publicArticle))
+}
+function preference(settings=state.settings,items=state.items){
+ const inferred=settings.auto?interests(items).map(([term])=>term):[]
  const terms=[...new Set([...settings.include,...inferred])]
  const selected=[]
  for(const term of terms){
@@ -895,7 +902,7 @@ function readSettings(){
 }
 function previewSettings(){
  const prefs=readSettings()
- const terms=preference(prefs)
+ const terms=searchTerms(prefs)
  $('preview').textContent=searchSites(prefs).length?
   '公開検索の語（最大8件、区切りを含めて350文字まで）　'+(terms.join('、')||'なし。公開検索を行うには追加語を入力してください。'):
   'フィードの直接取得に検索語は不要です。'
@@ -936,7 +943,7 @@ function showCollection(scheduled=false){
  }
  const prefs=scheduled?daily:state.settings
  const {exclude}=prefs
- const terms=scheduled?daily.terms:preference()
+ const terms=scheduled?daily.terms:searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  box(scheduled?'調査実行':'取得・要約',
  (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
@@ -1263,10 +1270,11 @@ async function previewBox(value,site){
 }
 function researchBox(x,question=''){
  chosen=x
- const terms=x.tags.slice(0,3).join(' ')||(!x.saved.length?x.title.slice(0,80):'')
+ const canSuggest=x.members?x.members.every(key=>publicArticle(state.items.find(item=>item.key===key))):publicArticle(x)
+ const terms=canSuggest?(x.tags.slice(0,3).join(' ')||x.title.slice(0,80)):''
  box(question?'追加調査の確認':'深掘り調査','<p>'+esc(x.title)+'</p>'+
   '<label>質問・依頼<textarea rows="3" maxlength="500" id="question">'+esc(question||'概要と背景を、具体例を交えて教えてください。')+'</textarea></label>'+
-  '<label>外部に送る検索語<input id="keywords" maxlength="200" value="'+esc(terms)+'"></label>'+
+  '<label>外部に送る検索語<input id="keywords" maxlength="200" placeholder="公開してよい検索語を入力" value="'+esc(terms)+'"></label>'+
   '<p class="note">検索語には非公開の本文や個人情報を含めないでください。'+
   (demo?'デモでは質問に応じた回答例を表示します。':'検索後、記事や以前の回答、質問と公開資料をClaudeに送ります。')+'</p>',
   'approve','確認して調査')
@@ -1432,7 +1440,7 @@ async function action(act,x,b){
   validateFeeds(prefs.feeds)
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
   if($('daily').checked){
-   const terms=preference(prefs)
+   const terms=searchTerms(prefs)
    if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
    prefs.daily={sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
   }
@@ -1512,7 +1520,7 @@ async function collect(scheduled=false){
  const daily=state.settings.daily
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
- const terms=scheduled?daily.terms:preference()
+ const terms=scheduled?daily.terms:searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  let added=0,updated=0,report
  if(demo){
