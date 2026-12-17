@@ -640,7 +640,7 @@ async function normalize(row,imported=false){
  return {key,s,url:u.href,title,text,user:String(row.user||'').slice(0,70),
    date:now().slice(0,10),time:now().slice(-5),posted:String(row.posted||'').slice(0,35),
    tags:Array.isArray(row.tags)?row.tags.slice(0,15).filter(t=>typeof t==='string').map(t=>t.slice(0,42)):[],
-   saved:imported?[saved]:[],star:false,history:[],summary:''}
+   fullText:imported&&row.fullText===true, saved:imported?[saved]:[],star:false,history:[],summary:''}
 }
 function merge(x){
  if(state.removed.includes(x.key))return null
@@ -648,10 +648,14 @@ function merge(x){
  if(!existing){state.items.unshift(x);return x}
  existing.saved=[...new Set([...existing.saved,...x.saved])]
  existing.tags=[...new Set([...existing.tags,...x.tags])]
- if(x.text!==existing.text&&!x.example&&x.saved.length){
-  existing.text=x.text
-  existing.title=x.title
-  existing.summary=''
+ if(x.saved.length&&x.fullText&&!x.example){
+  existing.fullText=true
+  if(x.text!==existing.text){
+   existing.text=x.text
+   existing.title=x.title
+   existing.summary=''
+   existing.summaryFailed=false
+  }
  }
  return existing
 }
