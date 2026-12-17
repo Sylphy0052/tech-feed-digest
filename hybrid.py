@@ -8,7 +8,7 @@ from setup_hybrid import HOME, MODEL, PACKAGES
 
 SETUP = "python3 setup_hybrid.pyを実行し、アプリを再起動してください。"
 BATCH_SIZE = 8
-MAX_BATCHES = 512
+MAX_BATCHES = 1280
 _passage_cache = OrderedDict()
 
 
@@ -66,38 +66,55 @@ def vectors(texts):
         raise ValueError("ローカルで意味検索を実行できません。" + SETUP) from exc
 
 
-def similarities(question, rows, check, used_batches=None):
-    if used_batches is None:
-        used_batches = set()
-    cache = _passage_cache
+class SearchCache:
+    """One question, including both periods of a comparison."""
+
+    def __init__(self):
+        self.cache = _passage_cache
+        self.used = set()
+        self.displaced = {}
+
+    def passages(self, texts):
+        # Quantized inference can depend on the other inputs in the batch.
+        key = tuple(sha256(text.encode()).digest() for text in texts)
+        batch = self.cache.get(key)
+        if batch is None:
+            batch = self.displaced.get(key)
+        if batch is None:
+            batch = vectors(texts)
+        # Pin the first distinct batches across both periods.
+        if len(self.used) < MAX_BATCHES:
+            self.used.add(key)
+            self.cache[key] = batch
+            self.cache.move_to_end(key)
+            if len(self.cache) > MAX_BATCHES:
+                # A new prefix may evict the very next hit in a full cache.
+                old_key, old_batch = self.cache.popitem(last=False)
+                self.displaced[old_key] = old_batch
+        return batch
+
+
+def similarities(question, rows, check, cache=None):
+    if cache is None:
+        cache = SearchCache()
     query = vectors(["query: " + question])[0]
     scores = []
-    for start in range(0, len(rows), BATCH_SIZE):
+    # New items are prepended. Keep full batches aligned with the oldest end.
+    first_size = len(rows) % BATCH_SIZE or BATCH_SIZE
+    for end in range(first_size, len(rows) + 1, BATCH_SIZE):
         if check is not None:
             check()
         texts = ["passage: " + row["info"] + "\n" + (row["text"] or row.get("body", "")[:700])
-                 for row in rows[start:start + BATCH_SIZE]]
-        # Quantized inference can depend on the other inputs in the batch.
-        key = tuple(sha256(text.encode()).digest() for text in texts)
-        batch = cache.get(key)
-        if batch is None:
-            batch = vectors(texts)
-        # Pin the first distinct batches across both periods. Otherwise a
-        # repeated scan one batch over capacity evicts every upcoming hit.
-        if len(used_batches) < MAX_BATCHES:
-            used_batches.add(key)
-            cache[key] = batch
-            cache.move_to_end(key)
-            if len(cache) > MAX_BATCHES:
-                cache.popitem(last=False)
+                 for row in rows[max(0, end - BATCH_SIZE):end]]
+        batch = cache.passages(texts)
         scores.extend((batch @ query).tolist())
     return scores
 
 
-def rank(rows, question, check, used_batches=None):
+def rank(rows, question, check, cache=None):
     if not rows:
         return []
-    scores = similarities(question, rows, check, used_batches)
+    scores = similarities(question, rows, check, cache)
     lexical = sorted((i for i, row in enumerate(rows) if row["score"]), key=lambda i: -rows[i]["score"])
     semantic = sorted(range(len(rows)), key=lambda i: -scores[i])
     # A small RRF constant keeps a top semantic hit competitive even when
