@@ -145,6 +145,14 @@ def store(command, payload):
         return dict(version=version + 1)
 
 
+def daily_terms(prefs):
+    daily = prefs["daily"]
+    if daily.get("publicTermsOnly") is True:
+        return daily["terms"]
+    # Old snapshots do not distinguish imported and public evidence.
+    return [term for term in daily["terms"] if term in prefs.get("include", [])]
+
+
 def collect_saved(state, settings, terms=None):
     removed = set(state["removed"])
 
@@ -154,7 +162,7 @@ def collect_saved(state, settings, terms=None):
         saved = latest["settings"] if terms is not None else latest["settings"].get("daily")
         return saved == settings
 
-    query = settings if terms is None else dict(settings, terms=terms)
+    query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
     return collect(query, state, current, lambda url: seen_before(url, removed))
 
 
@@ -165,6 +173,8 @@ def due_settings():
     if not settings or clock < settings["time"] or state.get("lastDaily") == today:
         return None
 
+    if not daily_terms(state["settings"]) and not settings.get("feeds"):
+        return None
     return settings, today
 
 

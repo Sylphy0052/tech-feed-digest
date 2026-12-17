@@ -924,7 +924,7 @@ function settingsBox(){
  '<div class="hint" id="preview"></div>'+dailyOptions()+
  (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
  '<p class="note">資料のベクトルをこのPCに保存します。チェックを外して保存するか、記事を削除すると、保存したベクトルをすべて消去します。</p>')+
- '<b>推測の根拠</b>'+
+ '<b>おすすめの根拠</b><p class="note">取り込んだ投稿はPC内のおすすめにだけ使います。外部検索に使う語は追加語に入力してください。</p>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()
@@ -935,6 +935,9 @@ function settingsBox(){
  for(const id of ['auto','include','exclude',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
  previewSettings()
 }
+function dailyTerms(daily){
+ return daily.publicTermsOnly===true?daily.terms:daily.terms.filter(term=>state.settings.include.includes(term))
+}
 function showCollection(scheduled=false){
  const daily=state.settings.daily
  if(scheduled&&!daily){
@@ -943,7 +946,7 @@ function showCollection(scheduled=false){
  }
  const prefs=scheduled?daily:state.settings
  const {exclude}=prefs
- const terms=scheduled?daily.terms:searchTerms()
+ const terms=scheduled?dailyTerms(daily):searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  box(scheduled?'調査実行':'取得・要約',
  (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
@@ -1442,7 +1445,7 @@ async function action(act,x,b){
   if($('daily').checked){
    const terms=searchTerms(prefs)
    if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
-   prefs.daily={sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
+   prefs.daily={publicTermsOnly:true,sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
   }
   state.settings=prefs;modal.close();await save();toast('設定を保存しました');break
  }
@@ -1520,7 +1523,7 @@ async function collect(scheduled=false){
  const daily=state.settings.daily
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
- const terms=scheduled?daily.terms:searchTerms()
+ const terms=scheduled?dailyTerms(daily):searchTerms()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  let added=0,updated=0,report
  if(demo){
@@ -1568,10 +1571,12 @@ async function updateSummary(x){
 }
 function dailyOptions(){
  const daily=state.settings.daily
+ const terms=daily?dailyTerms(daily):[]
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
-  (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+(daily.terms.length?' ／ '+esc(daily.terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
+  (daily&&terms.length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+(terms.length?' ／ '+esc(terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){
