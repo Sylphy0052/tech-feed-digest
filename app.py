@@ -18,10 +18,42 @@ HOME = Path.home() / ".local/share/tech-feed-digest"
 LIMIT = 32 * 1024 * 1024
 
 
+def append_history(state, item, entry):
+    # Re-read the target under the write lock. Other tabs may have deleted it.
+    removed = set(state["removed"])
+    if item["key"] in removed or removed.intersection(item.get("members", [])):
+        raise ValueError("削除済みの項目には調査結果を追加できません。")
+    target = next((x for x in state["items"] if x["key"] == item["key"]), None)
+    if target is None:
+        item["history"] = []
+        state["items"].insert(0, item)
+        target = item
+    target["history"].append(entry)
+
+
+def apply_daily(state, settings, today, result):
+    if state["settings"].get("daily") != settings or state.get("lastDaily") == today:
+        return False
+    known = set(state["removed"]) | {x["key"] for x in state["items"]}
+    state["items"][:0] = [x for x in result["items"] if x["key"] not in known]
+    report = {"stamp": result["stamp"], "message": result["message"]}
+    state["runs"] = [report] + state["runs"][:29]
+    state["lastDaily"] = today
+    return True
+
+
+def merge_changes(existing, state, discard):
+    changes = {x["key"]: x for x in state["items"]}
+    known = {x["key"] for x in existing}
+    added = [x for x in changes.values() if x["key"] not in known]
+    retained = [changes.get(x["key"], x) for x in existing if x["key"] not in discard]
+    state["items"] = added + retained
+
+
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
-        if command == "save":
+        if command in ("save", "history", "daily"):
             db.execute("BEGIN IMMEDIATE")
         if command == "version":
             row = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
@@ -30,54 +62,56 @@ def store(command, payload):
         version, body = row or (0, "null")
         if command == "load":
             return dict(version=version, state=json.loads(body))
-        if payload.get("version") != version:
-            raise ValueError("別の画面で変更されています。再読み込みしてください。")
-        state = payload.get("state")
-        if not isinstance(state, dict) or not isinstance(state.get("items"), list):
-            raise ValueError("保存形式が不正です。")
-        # A browser sends just changed records. Never send the full library back
-        # to remove one item, even if the library exceeds the POST limit.
-        if "discard" in payload:
-            existing = json.loads(body)["items"] if row else []
-            changes = {x["key"]: x for x in state["items"]}
-            discard = set(payload["discard"])
-            known = {x["key"] for x in existing}
-            added = [x for x in changes.values() if x["key"] not in known]
-            retained = [changes.get(x["key"], x) for x in existing if x["key"] not in discard]
-            state["items"] = added + retained
+        if command == "history":
+            state = json.loads(body) if row else dict(items=[], removed=[], runs=[], settings=payload["settings"])
+            append_history(state, payload["item"], payload["entry"])
+        elif command == "daily":
+            state = json.loads(body)
+            if not apply_daily(state, **payload):
+                return
+        else:
+            if payload.get("version") != version:
+                raise ValueError("別の画面で変更されています。再読み込みしてください。")
+            state = payload.get("state")
+            if not isinstance(state, dict) or not isinstance(state.get("items"), list):
+                raise ValueError("保存形式が不正です。")
+            if "discard" in payload:
+                existing = json.loads(body)["items"] if row else []
+                merge_changes(existing, state, set(payload["discard"]))
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
+        if command == "history":
+            return dict(version=version + 1, state=state)
         return dict(version=version + 1)
+
+
+def collect_due():
+    state = store("load", {})["state"]
+    settings = state and state["settings"].get("daily")
+    today, clock = stamp().split()
+    if not settings or clock < settings["time"] or state.get("lastDaily") == today:
+        return None
+
+    def current():
+        latest = store("load", {})["state"]
+        return latest["settings"].get("daily") == settings
+
+    result = collect(settings, state, current)
+    if result:
+        return dict(settings=settings, today=today, result=result)
+    return None
 
 
 def schedule():
     """Run once per JST day while this process is running, even without a browser."""
+    pending = None
     while True:
         try:
-            data = store("load", {})
-            state = data["state"]
-            settings = state and state["settings"].get("daily")
-            today, clock = stamp().split()
-            if settings and clock >= settings["time"] and state.get("lastDaily") != today:
-                def current():
-                    latest = store("load", {})["state"]
-                    return latest["settings"].get("daily") == settings
-
-                result = collect(settings, state, current)
-                if result and current():
-                    for _ in range(3):
-                        data = store("load", {})
-                        fresh = data["state"]
-                        if fresh["settings"].get("daily") != settings:
-                            break
-                        known = set(fresh["removed"]) | {x["key"] for x in fresh["items"]}
-                        fresh["items"][:0] = [x for x in result["items"] if x["key"] not in known]
-                        fresh["runs"] = [{"stamp": result["stamp"], "message": result["message"]}] + fresh["runs"][:29]
-                        fresh["lastDaily"] = today
-                        try:
-                            store("save", data)
-                            break
-                        except ValueError:
-                            continue
+            if pending is None:
+                pending = collect_due()
+            if pending:
+                # Keep the completed run if SQLite is busy. Retry only the write.
+                store("daily", pending)
+                pending = None
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
             print("日次取得を完了できませんでした。", type(error).__name__, flush=True)
         time.sleep(60)
@@ -100,7 +134,7 @@ def api(command, payload):
         return investigate(payload)
     if command == "search":
         return {"results": search(payload["query"], payload["site"])}
-    if command in ("load", "save"):
+    if command in ("load", "save", "history"):
         return store(command, payload)
     raise ValueError("未対応の操作です。")
 

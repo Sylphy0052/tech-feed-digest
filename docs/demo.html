@@ -926,6 +926,7 @@ function researchBox(x,question=''){
 function present(x){
  return !state.removed.includes(x.key)&&!x.members?.some(k=>state.removed.includes(k))
 }
+let savingHistory=false
 async function research(x){
  const question=$('question').value.trim(),keywords=$('keywords').value.trim()
  if(!keywords||!question)throw Error('質問と検索語を入力してください。')
@@ -944,10 +945,18 @@ async function research(x){
   points=(await api('research',{query:keywords,question,context})).points
  }
  if(!present(x))return
- const item=merge(x)
- item.history.push({question,keywords,points,stamp:now()})
- await save()
- mode='spark';source='';active=item.key
+ const entry={question,keywords,points,stamp:now()}
+ if(demo){
+  merge(x).history.push(entry)
+ }else{
+  savingHistory=true
+  try{
+   await writing
+   if(failed)throw Error('変更を保存できません。再読み込みしてください。')
+   loadState(await api('history',{item:{...x,history:[]},entry,settings:state.settings}))
+  }finally{savingHistory=false}
+ }
+ mode='spark';source='';active=x.key
  window.scrollTo(0,0)
  toast('履歴に追加しました')
 }
@@ -1063,6 +1072,7 @@ async function action(act,x,b){
 }
 async function dispatch(act,x,b){
  if(failed&&act!=='close')return toast('変更を保存できません。再読み込みしてください。')
+ if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
  if(busy&&!['close','status','options','confirm','delete','show','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
  const owner=!busy
