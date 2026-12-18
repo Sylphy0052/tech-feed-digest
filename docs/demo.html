@@ -160,6 +160,11 @@ article .reason{color:#70d8c6;font-size:12px}
 .insight button:hover{background:transparent;color:white}
 #digest:not(:empty){margin-bottom:15px;border:1px solid var(--line);border-radius:10px;padding:13px 16px;background:#111e31}
 #digest .row{flex-wrap:wrap}
+#digest .excluded{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+dialog:has(#digest-exclusions){width:560px;max-height:84vh}
+#digest-exclusions{max-height:48vh;overflow:auto;margin-top:14px;list-style:none;padding:0}
+#digest-exclusions li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+#digest-exclusions small{display:block;color:var(--muted);margin-bottom:3px}
 #digest p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;line-height:1.85}
 .picks{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
 .picks b{font-size:13px;color:#91aaca}
@@ -1559,9 +1564,25 @@ function isNewOrStored(x){return !state.removed.includes(x.key)}
 let digest=null
 function digestInput(day){
  const items=state.items.filter(x=>!x.members&&x.date===day)
- const ready=items.filter(hasSummary)
- const label='全取得元の'+items.length+'件中'+ready.length+'件が対象・未要約'+(items.length-ready.length)+'件'
- return {ready,label,total:items.length,signature:JSON.stringify(items.map(x=>[x.key,x.summary,x.summaryFailed]))}
+ const ready=[],excluded=[]
+ for(const item of items){
+  const status=summaryStatus(item)
+  if(status==='ready')ready.push(item)
+  else excluded.push({item,status})
+ }
+ const label='全取得元の'+items.length+'件中'+ready.length+'件が対象'
+ return {ready,excluded,label,total:items.length,signature:JSON.stringify(items.map(x=>[x.key,x.summary,x.summaryFailed]))}
+}
+function digestExclusions(){
+ const {excluded}=digestInput(date)
+ const reasons={failed:'要約失敗',unsummarized:'未要約',missing:'入力不足'}
+ const counts=Object.entries(reasons).map(([status,name])=>
+  name+excluded.filter(x=>x.status===status).length+'件').join('・')
+ const rows=excluded.map(({item,status})=>
+  '<li><small>'+esc(item.s)+'・'+reasons[status]+'</small>'+esc(item.title?.trim()||item.url||item.key)+'</li>')
+ box('ダイジェスト対象外の'+excluded.length+'件',
+  '<p>'+esc(date)+'（初回取得日）・全取得元</p><p>'+counts+'</p>'+
+  '<ul id="digest-exclusions">'+rows.join('')+'</ul>')
 }
 const practicalPurposes=new Set(['精度改善','比較検証','活用事例','実装の工夫'])
 function pickReason(x,terms){
@@ -1608,17 +1629,20 @@ function picksView(picks){
 function digestView(picks){
  if(digest&&digest.signature!==digestInput(digest.day).signature)digest=null
  if(mode!=='feed')return ''
- const {ready,label,total}=digestInput(date)
+ const {ready,excluded,label,total}=digestInput(date)
  if(!total)return ''
  const summary=digest?.day===date?digest.summary:''
- return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small><span class="fill"></span>'+
+ const count='対象外'+excluded.length+'件'
+ return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small>'+
+  (excluded.length?btn('digest-exclusions',count,'','text excluded','aria-haspopup="dialog"'):'<small>'+count+'</small>')+
+  '<span class="fill"></span>'+
   btn('digest',summary?'作り直す':'作成する','','btn',ready.length?'':'disabled')+'</div>'+
   (!ready.length?'<small>本文や抜粋がある記事の「…」から個別に要約すると作成できます。</small>':'')+
   (summary?'<p>'+esc(summary)+'</p>':'')+picksView(picks)
 }
 function digestBox(){
- const {label}=digestInput(date)
- box('日別ダイジェストを作成','<p>'+esc(date)+'（初回取得日）</p><p>'+label+'</p>'+
+ const {label,excluded}=digestInput(date)
+ box('日別ダイジェストを作成','<p>'+esc(date)+'（初回取得日）</p><p>'+label+'・対象外'+excluded.length+'件</p>'+
   '<p class="note">'+(demo?'デモでは外部に送信せず、個別要約の冒頭を並べます。':
    '絞り込みに関係なく、その日の個別要約をClaudeに送ります。本文や調査履歴は送りません。件数によっては複数回に分けて要約します。')+
   '結果はこの画面だけに表示し、再読み込みで消えます。</p>','make-digest',demo?'作成する':'Claudeに送って作成')
@@ -2021,6 +2045,7 @@ async function action(act,x,b){
  case 'erase-chat':
   state.chats=state.chats.filter(c=>c.id!==chatId)
   modal.close();chatId='';await save();break
+ case 'digest-exclusions':return digestExclusions()
  case 'digest':return digestBox()
  case 'make-digest':await makeDigest();break
  case 'compose':return draftBox(x)

@@ -11,6 +11,8 @@ function feed(items){
  const elements=Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g),([,id])=>[id,{
   value:'',checked:false,previousElementSibling:{},classList:{toggle(){}},setAttribute(){}
  }]))
+ elements.modal.showModal=()=>{elements.modal.open=true}
+ elements.modal.close=()=>{elements.modal.open=false}
  elements.context.querySelector=()=>({getContext(){},isConnected:false})
  const document={
   documentElement:{dataset:{mode:'demo'}},getElementById:id=>elements[id],
@@ -161,5 +163,71 @@ test('旧データと空白だけの入力を区別し、0件から解除して�
  await ui.action('mode-feed')
  assert.equal(ui.filter.value,'')
  assert.deepEqual(ui.cards(),['today'])
+ assert.deepEqual(ui.calls,[])
+})
+
+test('日別ダイジェストの対象外一覧は日付だけを共有し、開閉してもフィードを変えない',async()=>{
+ const ui=feed([
+  {key:'other-day',summary:''},
+  {key:'full',daysAgo:1},
+  {key:'excerpt',daysAgo:1,s:'Qiita',excerpt:true},
+  {key:'failed',daysAgo:1,summary:'',summaryFailed:true},
+  {key:'retry',daysAgo:1,s:'Qiita',summary:'前回の要約',summaryFailed:true},
+  {key:'waiting',daysAgo:1,summary:' '},
+  {key:'empty',daysAgo:1,s:'Qiita',text:' ',summary:'',summaryFailed:true}
+ ])
+ await ui.action('prev')
+ await ui.site('Zenn')
+ ui.select('failed')
+ const {digest,modal}=ui.elements
+ const before=JSON.stringify(ui.state)
+ assert.deepEqual(ui.cards(),['failed'])
+ assert.match(digest.innerHTML,/全取得元の6件中2件が対象/)
+ assert.match(digest.innerHTML,/対象外4件/)
+ const day=ui.shift(ui.today,-1)
+ assert.deepEqual(Array.from(ui.digestInput(day).ready,x=>x.key),['full','excerpt'])
+ await ui.action('digest-exclusions')
+ assert.equal(modal.open,true)
+ assert.ok(modal.innerHTML.includes(day))
+ assert.match(modal.innerHTML,/要約失敗2件・未要約1件・入力不足1件/)
+ assert.deepEqual(Array.from(modal.innerHTML.matchAll(/<li><small>(.*?)<\/small>(.*?)<\/li>/g),m=>m.slice(1)),[
+  ['Zenn・要約失敗','AI failed'],['Qiita・要約失敗','AI retry'],
+  ['Zenn・未要約','AI waiting'],['Qiita・入力不足','AI empty']
+ ])
+ await ui.action('close')
+ assert.equal(modal.open,false)
+ ui.render()
+ assert.equal(ui.filter.value,'failed')
+ assert.deepEqual(ui.cards(),['failed'])
+ ui.select('')
+ assert.deepEqual(ui.cards().sort(),['failed','full','waiting'])
+ assert.equal(JSON.stringify(ui.state),before)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('全件対象外でも開けて、要約後に開き直すと最新の内訳に変わる',async()=>{
+ const ui=feed([
+  {key:'a',summary:'',title:'<記事>'},
+  {key:'b',summary:'',text:'',title:' ',url:'https://example.invalid/b'}
+ ])
+ const {digest,modal}=ui.elements
+ assert.match(digest.innerHTML,/data-act="digest" disabled/)
+ assert.match(digest.innerHTML,/data-act="digest-exclusions"/)
+ await ui.action('digest-exclusions')
+ assert.match(modal.innerHTML,/要約失敗0件・未要約1件・入力不足1件/)
+ assert.match(modal.innerHTML,/&lt;記事&gt;/)
+ assert.ok(modal.innerHTML.includes('https://example.invalid/b'))
+ await ui.action('close')
+ ui.state.items[0].summary='要約済み'
+ ui.render()
+ await ui.action('digest-exclusions')
+ assert.match(modal.innerHTML,/要約失敗0件・未要約0件・入力不足1件/)
+ assert.doesNotMatch(modal.innerHTML,/&lt;記事&gt;/)
+ await ui.action('close')
+ ui.state.items[1].summary='要約済み'
+ ui.render()
+ assert.match(digest.innerHTML,/全取得元の2件中2件が対象/)
+ assert.match(digest.innerHTML,/対象外0件/)
+ assert.doesNotMatch(digest.innerHTML,/data-act="digest-exclusions"/)
  assert.deepEqual(ui.calls,[])
 })
