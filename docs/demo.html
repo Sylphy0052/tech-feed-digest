@@ -898,13 +898,29 @@ function copiedLinks(html,plain,site){
  }
  return links
 }
+// The extension writes one URL, kind and single-line title per row.
+function digestLinks(plain){
+ const [header,...lines]=plain.trimEnd().split(/\r?\n/)
+ if(header!=='Tech Digest リンク一覧')return null
+ if(!lines.length||lines.length>100)throw Error('拡張のリストは1〜100件にしてください。')
+ return lines.map((line,i)=>{
+  const [url,saved,title,...extra]=line.split('\t')
+  let u
+  try{u=publicURL(url)}catch{u=null}
+  const site=u&&provider(u)
+  if(!savedKinds[site]?.includes(saved)||u.protocol!=='https:'||url!==savedURL(url,site)?.href||
+     !title?.trim()||title.length>500||extra.length)
+   throw Error('リストの'+(i+1)+'件目を読み取れません。拡張でコピーし直してください。')
+  return {site,saved,url,text:title.trim()}
+ })
+}
 function pasteDialog(bookmarks=false,incoming=null){
  const options=Object.entries(savedKinds).flatMap(([site,kinds])=>
   kinds.filter(kind=>kind!=='ホーム'&&kind!=='リスト').map(kind=>'<option>'+site+'・'+kind+'</option>')).join('')
  box('保存一覧から取り込む',
   (incoming?'<p>Chrome拡張から受け取った候補です。不要なリンクは外してください。保存種別が違う場合は閉じて拡張機能から選び直してください。</p>':
-   '<p>ログインしたサイトで記事名や投稿日時のリンクを含めて選択し、コピーしてください。</p>')+
-  '<label>次に貼り付ける項目の保存種別　<select id="paste-kind">'+options+'</select></label>'+
+   '<p>Chrome拡張のリストはそのまま貼り付けてください。サイトと保存種別を自動で読み取ります。</p>')+
+  '<label>サイトから直接コピーしたときの保存種別　<select id="paste-kind">'+options+'</select></label>'+
   '<label>ここに貼り付け（Ctrl+V）<textarea id="paste-input" rows="2" spellcheck="false" placeholder="候補は合計100件まで。貼り付けると下に表示されます"></textarea></label>'+
   '<p id="paste-info" role="status">保存種別を切り替えて続けて追加できます。</p>'+
   '<div id="paste-list"></div>'+
@@ -930,34 +946,42 @@ function pasteDialog(bookmarks=false,incoming=null){
    info.textContent='コピー範囲が大きすぎます。分けて貼り付けてください。'
    return
   }
+  let rows
+  try{rows=digestLinks(plain)}catch(error){info.textContent=error.message;return}
+  if(rows)return addCandidates(rows,'拡張のリスト')
   const [site,saved]=$('paste-kind').value.split('・')
-  addCandidates(site,saved,copiedLinks(html,plain,site))
+  addLinks(site,saved,copiedLinks(html,plain,site))
  }
- function addCandidates(site,saved,links){
+ function addLinks(site,saved,links){
   if(!links.size){
    info.textContent=site+'の原文リンクがありません。コピー元を確認するか、記事や投稿のURLを貼り付けてください。'
    return
   }
+  addCandidates(Array.from(links,([url,text])=>({url,text,site,saved})),site+'・'+saved)
+ }
+ function addCandidates(rows,label){
   const before=list.childElementCount
   const known=new Map(Array.from(list.children,row=>[row.dataset.identity,row.querySelector('textarea')]))
   const pending=new Map()
-  let filled=0
-  for(const [url,text] of links){
+  const fills=new Map()
+  for(const {site,saved,url,text} of rows){
    const old=site==='X'&&stored.get(xStatus(url))
    if(old&&old.saved.includes(saved))continue
-   const identity=(site==='X'?'X/'+xStatus(url):url)+' '+saved
+   const id=site==='X'?'X/'+xStatus(url):site==='Qiita'?'Qiita/'+url.split('/').at(-1):url
+   const identity=id+' '+saved
    const field=known.get(identity)
    if(field){
-    if(text&&!field.value.trim()&&!field.dataset.edited){field.value=text;filled++}
+    if(text&&!field.value.trim()&&!field.dataset.edited&&!fills.has(field))fills.set(field,text)
     continue
    }
-   if(!pending.get(identity)?.text)pending.set(identity,{url,text:text||old?.title||''})
+   if(!pending.get(identity)?.text)pending.set(identity,{site,saved,url,text:text||old?.title||''})
   }
   if(before+pending.size>100){
    info.textContent='候補は一度に100件までです。コピー範囲を狭めるか、現在の候補を先に保存してください。'
    return
   }
-  for(const [identity,{url,text}] of pending){
+  for(const [field,text] of fills)field.value=text
+  for(const [identity,{site,saved,url,text}] of pending){
    const row=document.createElement('div')
    row.dataset.identity=identity
    row.dataset.url=url
@@ -970,13 +994,13 @@ function pasteDialog(bookmarks=false,incoming=null){
    row.querySelector('button').onclick=()=>{row.remove();count();info.textContent='候補から外しました。'}
    list.append(row)
   }
-  info.textContent=site+'・'+saved+'を'+pending.size+'件追加。空欄を補完'+filled+'件、重複・登録済み'+(links.size-pending.size-filled)+'件。'
+  info.textContent=label+'から'+pending.size+'件追加。空欄を補完'+fills.size+'件、重複・登録済み'+(rows.length-pending.size-fills.size)+'件。'
   count()
   if(pending.size)list.scrollTop=list.children[before].offsetTop-list.firstElementChild.offsetTop
  }
  if(incoming){
   $('paste-kind').value=incoming.site+'・'+incoming.kind
-  addCandidates(incoming.site,incoming.kind,incoming.links)
+  addLinks(incoming.site,incoming.kind,incoming.links)
  }
  input.focus()
 }
@@ -1139,7 +1163,7 @@ function importDialog(){
  const content=demo?'<p>Xのブックマーク「読みやすいREADMEに必要な最初の一歩」を取り込みます。</p>':
  '<h3>Xから取り込む</h3><div class="row">'+btn('likes','いいねのアーカイブ','','btn primary')+
  btn('bookmarks','ブックマークを貼り付ける')+'</div><div class="rule"></div>'+
- btn('paste','Zenn・Qiita・Xの保存一覧から貼り付ける')+
+ btn('paste','Chrome拡張や保存一覧から貼り付ける')+
  '<div class="rule"></div><h3>JSONファイルから取り込む</h3>'+
  '<p>保存情報のJSON配列を読み込みます。上限は2MBです。</p>'+
  '<input type="file" id="file" accept=".json,application/json">'+
