@@ -4,6 +4,7 @@ import os
 import sqlite3
 import time
 from threading import Lock, Thread
+from backfill import collect_past
 from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -106,6 +107,8 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     state["runs"] = [report] + state["runs"][:29]
     if today:
         state["lastDaily"] = today
+        if "qiitaHistory" in result:
+            state["qiitaHistory"] = result["qiitaHistory"]
     return updated
 
 
@@ -188,7 +191,7 @@ def daily_terms(prefs):
     return [term for term in daily["terms"] if term in prefs.get("include", [])]
 
 
-def collect_saved(state, settings, terms=None, *, hourly=False):
+def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False):
     removed = set(state["removed"])
 
     def current():
@@ -200,9 +203,15 @@ def collect_saved(state, settings, terms=None, *, hourly=False):
     query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
     if hourly:
         query.update(sites=feed_sites(settings), terms=[], expanded=False)
+
+    def deleted(url):
+        return seen_before(url, removed)
+
     try:
-        return collect(query, state, current, lambda url: seen_before(url, removed), publish_progress,
-                       new_only=hourly)
+        result = collect(query, state, current, deleted, publish_progress, new_only=hourly)
+        if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
+            collect_past(state, settings, result, current, deleted, publish_progress)
+        return result
     finally:
         publish_progress(None)
 
@@ -239,7 +248,7 @@ def collect_due(settings, today):
     if state["settings"].get("daily") != settings or (today and state.get("lastDaily") == today):
         return None
     hourly = today is None
-    result = collect_saved(state, settings, hourly=hourly)
+    result = collect_saved(state, settings, hourly=hourly, scheduled=True)
     if result:
         return dict(settings=settings, today=today, result=result, hourly=hourly)
     return None

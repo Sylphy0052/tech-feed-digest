@@ -77,6 +77,13 @@ def parse_feed(site, xml):
                    user=urlsplit(url).path.split("/")[1])
 
 
+def qiita_items_page(encoded_tag, page, limit):
+    if type(page) is not int or not 1 <= page <= 100:
+        raise ValueError("Qiitaのページ番号は1〜100で指定してください。")
+    api = f"https://qiita.com/api/v2/tags/{encoded_tag}/items?page={page}&per_page={limit}"
+    return preview(api, qiita=True)["items"]
+
+
 def feed_entries(site, url, limit, expanded, current):
     xml = preview(url, feed=True)["xml"]
     seen = set()
@@ -91,8 +98,7 @@ def feed_entries(site, url, limit, expanded, current):
     if not expanded or not url.startswith(prefix) or not current():
         return
     tag = url[len(prefix):-len("/feed")]
-    api = f"https://qiita.com/api/v2/tags/{tag}/items?page=1&per_page={limit}"
-    for item in preview(api, qiita=True)["items"]:
+    for item in qiita_items_page(tag, 1, limit):
         link = article_url(site, item["url"])
         if not link or link in seen:
             continue
@@ -103,9 +109,10 @@ def feed_entries(site, url, limit, expanded, current):
             return
 
 
-def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False):
+def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False, limited_sites=None):
     articles = {}
-    limited = False
+    if limited_sites is None:
+        limited_sites = set()
     for url, (label, limit) in targets.items():
         if not current():
             return
@@ -125,13 +132,13 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
         except ValueError as exc:
             failures[label, str(exc)] += 1
             if isinstance(exc, RateLimited):
-                limited = True
+                limited_sites.add(site)
                 break
     for page in articles.values():
         if not current():
             return
         stage = "、".join(page["sources"]) + " 本文取得"
-        if limited:
+        if site in limited_sites:
             failures[stage, "HTTP 429のため本文取得を見送りました。"] += 1
         else:
             try:
@@ -145,6 +152,7 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
                             posted=prefer_posted(body.get("posted", ""), page["posted"]))
             except ValueError as exc:
                 failures[stage, str(exc)] += 1
-                limited = isinstance(exc, RateLimited)
+                if isinstance(exc, RateLimited):
+                    limited_sites.add(site)
         page["title"] = page["title"] or page["url"]
         yield page

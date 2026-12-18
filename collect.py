@@ -180,6 +180,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     total_summary_time = 0
     summary_count = 0
     page_count = 0
+    limited_sites = set()
     expanded = settings.get("expanded") is True
     search_limit = 10 if expanded else 2
     terms = settings["terms"][:8]
@@ -214,7 +215,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             pages = ()
         else:
             if targets:
-                pages = feed_pages(site, targets, identify, removed, failures, current, expanded=expanded)
+                pages = feed_pages(site, targets, identify, removed, failures, current,
+                                   expanded=expanded, limited_sites=limited_sites)
             elif terms:
                 try:
                     pages = candidates(site, " OR ".join(terms), removed, failures, current)
@@ -299,4 +301,5 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     totals = (f"取得{page_count}件・要約{summary_count}件・計{elapsed:.1f}秒"
               f"（取得等{elapsed - total_summary_time:.1f}秒・要約{total_summary_time:.1f}秒）")
     return {"items": added, "changes": changes, "message": " / ".join([totals, *messages]),
-            "stamp": stamp(), "stopReason": stop_reason, "sites": reports}
+            "stamp": stamp(), "stopReason": stop_reason, "sites": reports,
+            "limitedSites": sorted(limited_sites)}
