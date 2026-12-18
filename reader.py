@@ -3,6 +3,7 @@ import gzip
 import http.client
 import io
 import ipaddress
+import os
 import re
 import socket
 import ssl
@@ -11,6 +12,7 @@ import subprocess
 import json
 import sys
 import zlib
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, quote
@@ -209,7 +211,11 @@ class RateLimited(ValueError):
         self.host = host
 
 
-def read_page(url, feed=False, limited_hosts=()):
+class DuplicatePage(ValueError):
+    """The same HTTP request was already made during this research run."""
+
+
+def read_page(url, feed=False, limited_hosts=(), visited=None, visit_fd=None):
     deadline = time.monotonic() + 15
     origin = urlsplit(url).hostname
     for _ in range(5):
@@ -227,15 +233,23 @@ def read_page(url, feed=False, limited_hosts=()):
         hostname = (host or "").rstrip(".")
         if hostname in limited_hosts:
             raise RateLimited(hostname)
+        path = quote(target.path or "/", safe="/%:@+;=")
+        if target.query:
+            path += "?" + quote(target.query, safe="=&%+/:,")
+        # Fragments and explicit default ports do not change the HTTP request.
+        request_url = f"{target.scheme}://{hostname}{path}"
+        if visited is not None:
+            if request_url in visited:
+                raise DuplicatePage()
+            visited.append(request_url)
+            if visit_fd is not None:
+                os.write(visit_fd, (request_url + "\n").encode())
         ip = address(host, port)
         conn = http.client.HTTPConnection(host, port, timeout=6)
         try:
             conn.sock = socket.create_connection((ip, port), timeout=6)
             if target.scheme == "https":
                 conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
-            path = quote(target.path or "/", safe="/%:@+;=")
-            if target.query:
-                path += "?" + quote(target.query, safe="=&%+/:,")
             accept = ", ".join(FEED_TYPES) if feed else "text/html"
             conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": accept})
             response = conn.getresponse()
@@ -283,18 +297,31 @@ def read_page(url, feed=False, limited_hosts=()):
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False, limited_hosts=(), timeout=15):
+def preview(url, *, feed=False, limited_hosts=(), timeout=15, visited=None):
     # Include DNS, TLS and redirects in the same wall-clock limit.
-    try:
-        args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
-        request = json.dumps({"url": url, "limited_hosts": list(limited_hosts)})
-        job = subprocess.run(args, input=request, text=True,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=min(15, timeout))
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("ページ取得の制限時間に達しました。") from exc
+    args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
+    request = {"url": url, "limited_hosts": list(limited_hosts)}
+    with ExitStack() as stack:
+        fds = ()
+        if visited is not None:
+            # Retain each hop even when a slow response forces us to kill the worker.
+            visits = stack.enter_context(os.fdopen(os.memfd_create("page-visits"), "r"))
+            fds = (visits.fileno(),)
+            request.update(visited=visited, visit_fd=visits.fileno())
+        try:
+            job = subprocess.run(args, input=json.dumps(request), text=True, pass_fds=fds,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=min(15, timeout))
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("ページ取得の制限時間に達しました。") from exc
+        finally:
+            if visited is not None:
+                visits.seek(0)
+                visited.extend(visits.read().splitlines())
     if job.returncode:
         raise ValueError("公開ページを読み取れませんでした。")
     result = json.loads(job.stdout)
+    if result.get("duplicate"):
+        raise DuplicatePage()
     if "limited_host" in result:
         raise RateLimited(result["limited_host"])
     if "error" in result:
@@ -305,6 +332,8 @@ def preview(url, *, feed=False, limited_hosts=(), timeout=15):
 if __name__ == "__main__":
     try:
         result = read_page(**json.load(sys.stdin), feed="--feed" in sys.argv)
+    except DuplicatePage:
+        result = {"duplicate": True}
     except RateLimited as error:
         result = {"limited_host": error.host}
     except (OSError, http.client.HTTPException):
