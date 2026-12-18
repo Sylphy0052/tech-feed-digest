@@ -116,6 +116,8 @@ def published_date(article, text):
 
 
 MAX_BODY = 2_000_000
+# A tag response includes both Markdown and rendered HTML for up to 100 posts.
+QIITA_API_MAX_BODY = 16_000_000
 
 
 def decode_body(content, encoding, limit=MAX_BODY):
@@ -289,8 +291,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     "text/html", "application/xhtml+xml", "text/plain"):
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
-            # A tag response includes both Markdown and rendered HTML for up to 100 posts.
-            limit = 16_000_000 if qiita else MAX_BODY
+            limit = QIITA_API_MAX_BODY if qiita else MAX_BODY
             while len(content) < limit:
                 if time.monotonic() > deadline:
                     raise ValueError("ページの読み込みが時間切れになりました。")
