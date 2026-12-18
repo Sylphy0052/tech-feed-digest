@@ -194,7 +194,7 @@ dialog[open]{animation:rise .24s ease-out}
 #paste-list textarea{margin-top:6px;font-size:14px}
 #paste-info{color:var(--blue);font-size:13px}
 dialog:has(#run-log){width:760px;max-height:84vh}
-#run-active:not(:empty){background:var(--tint);color:var(--blue);padding:12px;border-radius:8px}
+#run-next,#run-active:not(:empty){background:var(--tint);color:var(--blue);padding:12px;border-radius:8px}
 #run-log h3{font-size:15px;margin:20px 0 10px}
 #run-log section{padding:12px 0;border-top:1px solid var(--line)}
 #run-log p{margin:4px 0;overflow-wrap:anywhere}
@@ -1939,9 +1939,18 @@ function runLog(sites,runs){
  return (latest?'<h3>取得元ごとの最新結果（日本時間）</h3>'+latest:'')+
   (history?'<h3>実行履歴（直近30回）</h3>'+history:'<p>まだ取得結果はありません。</p>')
 }
+function scheduleText(plan){
+ if(plan.state==='disabled')return '定期取得はオフです。'
+ if(plan.state==='paused')return '取得対象がないため、定期取得を休止しています。'
+ if(plan.state==='running')return '取得を実行中です。'
+ const kind=plan.kind==='daily'?'日次取得':'フィード新着確認'
+ return '次の定期取得の目安（日本時間）　'+(plan.at||'次の確認時')+'　'+kind+
+  (plan.state==='waiting'?'（待機中）':'')
+}
 let logVersion,watchTimer,watchId=0
 function statusBox(){
- box('取得状況','<div id="run-active" role="status"></div><div id="run-log">'+
+ box('取得状況',(demo?'':'<p id="run-next" role="status">次の定期取得を確認中です。</p>')+
+  '<div id="run-active" role="status"></div><div id="run-log">'+
   runLog(state.siteStatus||{},state.runs)+'</div>')
  logVersion=version
  updateStatus()
@@ -1955,16 +1964,20 @@ async function watchCollection(){
   const status=await api('collection-status',runLogElement?{version:logVersion}:{})
   if(id!==watchId)return
   collection=status.active
-  if(runLogElement?.isConnected&&status.runs){
-   logVersion=status.version
-   runLogElement.innerHTML=runLog(status.sites,status.runs)
+  if(runLogElement?.isConnected){
+   const next=$('run-next'),text=scheduleText(status.schedule)
+   if(next.textContent!==text)next.textContent=text
+   if(status.runs){
+    logVersion=status.version
+    runLogElement.innerHTML=runLog(status.sites,status.runs)
+   }
   }
   updateStatus()
  }catch{
   if(id!==watchId)return
   collection=null
   updateStatus()
-  if(runLogElement?.isConnected)$('run-active').textContent='進捗を確認できません。再接続中です。'
+  if(runLogElement?.isConnected)$('run-next').textContent='予定と進捗を確認できません。再接続中です。'
  }finally{
   if(id===watchId)watchTimer=setTimeout(watchCollection,collecting||collection||runLogElement?1500:10000)
  }

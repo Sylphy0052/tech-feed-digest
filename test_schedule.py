@@ -1,0 +1,79 @@
+"""Next collection shown in the status dialog and used by the scheduler."""
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import app
+
+
+def epoch(when):
+    return datetime.fromisoformat(when + "+09:00").timestamp()
+
+
+class Schedule(unittest.TestCase):
+    def setUp(self):
+        self.daily = dict(sites=["Qiita"], time="08:00", terms=[], expanded=True,
+                          feeds=[dict(kind="qiitaTags", name="python", limit=3)])
+        self.state = dict(settings=dict(daily=self.daily), items=[], runs=[])
+
+    def check(self, now, expected, due=None):
+        with patch.object(app, "store", return_value={"state": self.state}), \
+                patch.object(app.time, "time", return_value=epoch(now)):
+            self.assertEqual(app.next_collection(self.state, epoch(now)), expected)
+            self.assertEqual(app.due_settings(), due)
+
+    def test_earliest_time_and_daily_priority(self):
+        for last, kind, at in [("06:45", "feed", "07:45"), ("07:00", "daily", "08:00"),
+                               ("07:30", "daily", "08:00")]:
+            with self.subTest(last=last):
+                self.state["lastFeedCheck"] = epoch("2026-01-01 " + last)
+                self.check("2026-01-01 07:31", dict(state="scheduled", kind=kind, at="2026-01-01 " + at))
+        self.state["lastFeedCheck"] = epoch("2026-01-01 06:45")
+        self.check("2026-01-01 07:44:59", dict(state="scheduled", kind="feed", at="2026-01-01 07:45"))
+        self.check("2026-01-01 07:45", dict(state="waiting", kind="feed", at="2026-01-01 07:45"),
+                   (self.daily, None))
+        self.check("2026-01-01 08:00", dict(state="waiting", kind="daily", at="2026-01-01 08:00"),
+                   (self.daily, "2026-01-01"))
+
+    def test_first_check_then_next_day_in_japan(self):
+        self.check("2026-12-31 07:31", dict(state="waiting", kind="feed", at=None), (self.daily, None))
+        self.state["lastDaily"] = "2026-12-31"
+        self.state["lastFeedCheck"] = epoch("2026-12-31 23:30")
+        self.check("2026-12-31 23:59", dict(state="scheduled", kind="feed", at="2027-01-01 00:30"))
+        self.daily["expanded"] = False
+        self.check("2026-12-31 23:59", dict(state="scheduled", kind="daily", at="2027-01-01 08:00"))
+        self.check("2027-01-01 08:01", dict(state="waiting", kind="daily", at="2027-01-01 08:00"),
+                   (self.daily, "2027-01-01"))
+
+    def test_disabled_and_no_eligible_source(self):
+        self.daily["sites"] = ["Zenn"]
+        self.check("2026-01-01 08:01", dict(state="paused"))
+        self.daily["terms"] = ["private", "public"]
+        self.check("2026-01-01 08:01", dict(state="paused"))
+        self.state["settings"]["include"] = ["public"]
+        self.check("2026-01-01 08:01", dict(state="waiting", kind="daily", at="2026-01-01 08:00"),
+                   (self.daily, "2026-01-01"))
+        self.state["settings"].clear()
+        self.check("2026-01-01 08:01", dict(state="disabled"))
+
+    def test_poll_tracks_clock_lock_and_completed_run_without_writing(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(app, "HOME", Path(home)), \
+                patch.object(app.time, "time") as clock:
+            self.daily["expanded"] = False
+            saved = app.store("save", dict(version=0, state=self.state))
+            clock.return_value = epoch("2026-01-01 07:59")
+            self.assertEqual(app.collection_status({}), dict(active=None))
+            self.assertEqual(app.collection_status(saved)["schedule"]["state"], "scheduled")
+            clock.return_value = epoch("2026-01-01 08:00")
+            with app.COLLECTION_LOCK:
+                self.assertEqual(app.collection_status(saved)["schedule"], dict(state="running"))
+            self.assertEqual(app.collection_status(saved)["schedule"]["state"], "waiting")
+            self.assertEqual(app.store("load", {}), dict(saved, state=self.state))
+            self.state.update(lastDaily="2026-01-01", runs=[{"stamp": "2026-01-01 08:00"}])
+            latest = app.store("save", dict(saved, state=self.state))
+            status = app.collection_status(saved)
+            self.assertEqual(status["version"], latest["version"])
+            self.assertEqual(status["runs"], self.state["runs"])
+            self.assertEqual(status["schedule"], dict(state="scheduled", kind="daily", at="2026-01-02 08:00"))
