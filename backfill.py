@@ -9,6 +9,7 @@ from reader import RateLimited, preview, stamp
 
 
 DAILY_LIMIT = 5
+PAGE_SIZE = 100
 
 
 def candidates(tag, cursor, first, known):
@@ -17,9 +18,9 @@ def candidates(tag, cursor, first, known):
     next_page = cursor.get("page", first)
     if not urls:
         page = next_page
-        rows = qiita_items_page(quote(tag, safe=""), page, 100)
+        rows = qiita_items_page(quote(tag, safe=""), page, PAGE_SIZE)
         urls = [row["url"] for row in rows]
-        next_page = page + 1 if len(rows) == 100 and page < 100 else first
+        next_page = page + 1 if len(rows) == PAGE_SIZE and page < 100 else first
     pending = {}
     for url in urls:
         link = article_url("Qiita", url)
@@ -59,9 +60,11 @@ def collect_past(state, settings, result, current, deleted, progress):
         progress(dict(site=label, index=1, total=1, stage=stage, started=started,
                       fetched=fetched, summaries=count))
 
+    # Only a full-size regular subscription covers the entire first API page.
+    first_history_page = 2 if tags[tag] == PAGE_SIZE else 1
     notify("取得中")
     try:
-        pending = candidates(tag, cursor, 2 if tags[tag] == 100 else 1, known)
+        pending = candidates(tag, cursor, first_history_page, known)
     except ValueError as exc:
         errors.append(f"一覧取得失敗（{exc}）")
         pending = []
