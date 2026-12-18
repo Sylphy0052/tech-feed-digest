@@ -5,13 +5,32 @@
 <title>Tech Digest 保存一覧</title>
 <style>
 *{box-sizing:border-box}
-body{width:370px;margin:0;padding:20px;background:#111b2e;color:#e1ebff;font:14px/1.6 system-ui,sans-serif;color-scheme:dark}
+body{width:400px;margin:0;padding:16px 18px;background:#111b2e;color:#e1ebff;font:14px/1.5 system-ui,sans-serif;color-scheme:dark}
 small{color:#63e2d0;font-weight:700;letter-spacing:.1em}
-h1{font-size:19px;margin:6px 0 12px}
+h1,h2{font-size:17px;margin:0}
 p{margin:10px 0;color:#bccae1;font-size:13px}
 button,input,select{width:100%;padding:9px;border-radius:8px;font:inherit;border:1px solid #405471;background:#0b1324;color:inherit}
 button{background:#66e3cc;color:#0b1825;font-weight:700;border:0;margin-top:12px;cursor:pointer}
-button:disabled{opacity:.5}
+button:hover:enabled{filter:brightness(1.12)}
+button:disabled{opacity:.5;cursor:default}
+button.secondary{background:#253853;color:#e1ebff}
+.row{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.row select{width:auto;font-size:13px;padding:5px 8px}
+.plain{background:none;color:#a9c5ef;font-size:12px;padding:4px;width:auto;margin:0;flex:none}
+.links{max-height:150px;overflow:auto;scrollbar-width:thin}
+.links .row{padding:7px 0;margin:0;border-bottom:1px solid #2b3b57}
+.links input{width:auto;accent-color:#66e3cc;flex:none}
+.entry{flex:1;min-width:0;font-size:13px}
+.entry span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.meta,.hint{font-size:12px;color:#b2c3db}
+#tray{border-top:1px solid #405471;margin-top:14px;padding-top:10px}
+#count{color:#66e3cc;font-size:13px;margin-left:6px}
+#manual{width:100%;height:74px}
+#status{margin-bottom:0}
+#picker{margin-top:10px}
+#picker label{cursor:pointer}
+#copy{margin-top:8px}
+.hint{margin:6px 0 0}
 summary{cursor:pointer}
 details{margin-top:16px;border-top:1px solid #30405d;padding-top:14px}
 label{display:block;margin-top:8px}
@@ -21,11 +40,19 @@ label{display:block;margin-top:8px}
 </head>
 <body>
 <small>TECH DIGEST</small>
-<h1 id="heading">保存一覧から取り込む</h1>
 <section id="source" hidden>
-<label>保存種別<select id="kind"></select></label>
-<p>このタブに読み込まれた記事のタイトルとURLを抽出します。PCに保存する前に、不要な候補を外せます。</p>
-<button id="extract">一覧から候補を表示</button>
+<div class="row"><h1 id="heading">リンクを集める</h1>
+<select id="kind" aria-label="追加する保存種別"></select></div>
+<div class="row">
+<button id="current" hidden>この1件を追加</button>
+<button id="extract">一覧から選ぶ</button>
+</div>
+<section id="picker" hidden>
+<div class="row"><b id="selected"></b><button class="plain" id="toggle">すべて選択</button></div>
+<div class="links" id="choices"></div>
+<button id="add">選んだリンクを追加</button>
+</section>
+<button class="plain" id="direct">一覧をTech Digestで直接開く</button>
 <details id="api" hidden>
 <summary>Qiita公式APIからストックを取得</summary>
 <p>一覧に表示されていない分も、1ページ100件ずつ取得できます。トークンはQiitaだけに送り、保存しません。</p>
@@ -33,6 +60,15 @@ label{display:block;margin-top:8px}
 <label>ページ（1〜100）<input type="number" id="page" min="1" max="100" value="1"></label>
 <button id="stocks">指定ページの候補を表示</button>
 </details>
+</section>
+<section id="tray">
+<div class="row"><h2>コピーするリスト<span id="count"></span></h2>
+<button id="clear" class="plain" hidden>すべて外す</button></div>
+<div id="list" class="links"></div>
+<p id="empty">別のタブからも追加できます。リストはChromeの終了時に消えます。</p>
+<button id="copy" disabled>Tech Digest用にコピー</button>
+<textarea id="manual" aria-label="手動コピー用リスト" readonly hidden></textarea>
+<p class="hint">「保存情報を取込」から貼り付け欄を開いてCtrl+V</p>
 </section>
 <p id="status" role="status">開いているタブを確認中…</p>
 <script src="popup.js"></script>
