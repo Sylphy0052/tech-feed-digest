@@ -174,7 +174,7 @@ def update_kind(old, page):
     return "same"
 
 
-def collect(settings, state, current, deleted=None, progress=None, *, new_only=False):
+def collect(settings, state, current, deleted=None, progress=None, *, new_only=False, checkpoint=None):
     started = monotonic()
     reports = {}
     total_summary_time = 0
@@ -246,6 +246,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             if deleted and deleted(page["url"]):
                 continue
             processed.add(key)
+            change = None
             if old:
                 change = dict(key=old["key"], sources=page.get("sources", []), posted=page.get("posted", ""))
                 changes.append(change)
@@ -253,6 +254,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 if kind == "text":
                     change.update(before=revision(old), text=page["text"])
                     updated += 1
+                    if targets and checkpoint:
+                        checkpoint(change, is_update=True)
                     continue
                 if kind == "same":
                     duplicates += 1
@@ -283,6 +286,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             else:
                 added.append(page)
                 count += 1
+            if targets and checkpoint:
+                checkpoint(change or page, is_update=change is not None)
             if stop_reason:
                 break
         elapsed = monotonic() - site_start
