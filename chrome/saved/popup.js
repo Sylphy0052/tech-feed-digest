@@ -7,12 +7,12 @@ const xSites=['https://x.com','https://twitter.com','https://www.x.com','https:/
 const limit=100
 
 // Runs only on a user-selected tab. Do not copy the page HTML, profile or cookies.
-function titles(origin,isX){
+function pageLinks(origin,isX){
  if(location.origin!==origin)return []
  const rows=[]
  const root=document.querySelector('main,[role="main"]')||document.body
  for(const a of root.querySelectorAll('a[href]')){
-  if(!a.getClientRects().length||a.closest('nav,aside,footer'))continue
+  if(!(a instanceof HTMLAnchorElement)||!a.getClientRects().length||a.closest('nav,aside,footer'))continue
   if(isX){
    if(a.pathname.includes('/status/'))rows.push({url:a.href})
    continue
@@ -193,7 +193,7 @@ function choose(links){
  refresh()
 }
 async function copyList(){
- const text=['Tech Digest リンク一覧',...list.map(x=>[x.url,x.kind,x.title].join('\t'))].join('\n')
+ const text=['Tech Digestリンク一覧',...list.map(x=>[x.url,x.kind,x.title].join('\t'))].join('\n')
  try{
   await navigator.clipboard.writeText(text)
   $('status').textContent='コピーしました。Tech Digestの貼り付け欄でCtrl+Vを押してください。'
@@ -242,7 +242,7 @@ async function start(){
    if(mode==='api')rows=await stocks()
    else{
     try{
-     const [page]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:titles,args:[origin,isX]})
+     const [page]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:pageLinks,args:[origin,isX]})
      rows=page?.result||[]
     }catch{
      throw Error('タブを読み取れません。ページを開き直してから拡張機能を押してください。')

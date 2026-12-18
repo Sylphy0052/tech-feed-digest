@@ -905,7 +905,7 @@ function copiedLinks(html,plain,site){
 // The extension writes one URL, kind and single-line title per row.
 function digestLinks(plain){
  const [header,...lines]=plain.trimEnd().split(/\r?\n/)
- if(header!=='Tech Digest リンク一覧')return null
+ if(header!=='Tech Digestリンク一覧')return null
  if(!lines.length||lines.length>100)throw Error('拡張のリストは1〜100件にしてください。')
  return lines.map((line,i)=>{
   const [url,saved,title,...extra]=line.split('\t')
