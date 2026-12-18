@@ -1,5 +1,6 @@
 """Explicit Qiita Atom and Zenn RSS subscriptions. Never accept arbitrary feed URLs."""
 import re
+from collections import Counter
 from email.utils import parsedate_to_datetime
 from itertools import islice
 from time import sleep
@@ -111,13 +112,15 @@ def feed_entries(site, url, limit, expanded, current):
 
 
 def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False,
-               limited_sites=None, failed_feeds=None, deleted=None):
+               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None):
     def is_removed(page):
         return page["key"] in removed or (deleted and deleted(page["url"]))
 
     articles = {}
     if limited_sites is None:
         limited_sites = set()
+    if retry_counts is None:
+        retry_counts = Counter()
     for url, (label, limit) in targets.items():
         if not current():
             return
@@ -150,6 +153,7 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
         if site in limited_sites:
             failures[stage, "HTTP 429のため本文取得を見送りました。"] += 1
         else:
+            retried = False
             try:
                 try:
                     body = preview(page["url"], check_length=True)
@@ -159,6 +163,8 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
                         return
                     if is_removed(page):
                         continue
+                    retried = True
+                    retry_counts["attempted"] += 1
                     body = preview(page["url"], check_length=True)
                 if not article_url(site, body["url"]) or identify(body["url"]) != page["key"]:
                     raise ValueError("記事の転送先を確認できませんでした。")
@@ -167,6 +173,8 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
                 page.update(text=body["text"], fullText=body["fullText"],
                             title=page["title"] or body["title"],
                             posted=prefer_posted(body.get("posted", ""), page["posted"]))
+                if retried:
+                    retry_counts["recovered"] += 1
             except ValueError as exc:
                 failures[stage, str(exc)] += 1
                 if isinstance(exc, RateLimited):
