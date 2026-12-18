@@ -213,6 +213,10 @@ class RateLimited(ValueError):
         self.host = host
 
 
+class TemporaryConnectionError(ValueError):
+    """A connection failure that may clear on a fresh request."""
+
+
 class DuplicatePage(ValueError):
     """The same HTTP request was already made during this research run."""
 
@@ -231,7 +235,7 @@ def qiita_items(content):
     return {"items": items}
 
 
-def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None):
+def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None, check_length=False):
     deadline = time.monotonic() + 15
     origin = urlsplit(url).hostname
     for _ in range(5):
@@ -294,9 +298,12 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             limit = QIITA_API_MAX_BODY if qiita else MAX_BODY
             while len(content) < limit:
                 if time.monotonic() > deadline:
-                    raise ValueError("ページの読み込みが時間切れになりました。")
+                    raise TemporaryConnectionError("ページの読み込みが時間切れになりました。")
                 chunk = response.read1(min(16384, limit - len(content)))
                 if not chunk:
+                    # read1 can return EOF with bytes still due under Content-Length.
+                    if check_length and response.length:
+                        raise http.client.IncompleteRead(bytes(content), response.length)
                     break
                 content.extend(chunk)
             html = decode_body(content, response.getheader("Content-Encoding", ""), limit)
@@ -326,10 +333,12 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None):
+def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None, check_length=False):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
     request = {"url": url, "limited_hosts": list(limited_hosts), "qiita": qiita}
+    if check_length:
+        request["check_length"] = True
     with ExitStack() as stack:
         fds = ()
         if visited is not None:
@@ -341,7 +350,7 @@ def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visit
             job = subprocess.run(args, input=json.dumps(request), text=True, pass_fds=fds,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=min(15, timeout))
         except subprocess.TimeoutExpired as exc:
-            raise ValueError("ページ取得の制限時間に達しました。") from exc
+            raise TemporaryConnectionError("ページ取得の制限時間に達しました。") from exc
         finally:
             if visited is not None:
                 visits.seek(0)
@@ -354,19 +363,26 @@ def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visit
     if "limited_host" in result:
         raise RateLimited(result["limited_host"])
     if "error" in result:
+        if result.get("temporary"):
+            raise TemporaryConnectionError(result["error"])
         raise ValueError(result["error"])
     return result
 
 
-if __name__ == "__main__":
+def read_request(stream, *, feed):
     try:
-        result = read_page(**json.load(sys.stdin), feed="--feed" in sys.argv)
+        return read_page(**json.load(stream), feed=feed)
     except DuplicatePage:
-        result = {"duplicate": True}
+        return {"duplicate": True}
     except RateLimited as error:
-        result = {"limited_host": error.host}
-    except (OSError, http.client.HTTPException):
-        result = {"error": "公開ページへの接続に失敗しました。"}
+        return {"limited_host": error.host}
+    except (OSError, http.client.HTTPException) as error:
+        temporary = (isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead))
+                     or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+        return {"error": "公開ページへの接続に失敗しました。", "temporary": temporary}
     except ValueError as error:
-        result = {"error": str(error)[:120]}
-    print(json.dumps(result))
+        return {"error": str(error)[:120], "temporary": isinstance(error, TemporaryConnectionError)}
+
+
+if __name__ == "__main__":
+    print(json.dumps(read_request(sys.stdin, feed="--feed" in sys.argv)))
