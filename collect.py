@@ -180,6 +180,8 @@ def collect(settings, state, current, deleted=None, progress=None):
     total_summary_time = 0
     summary_count = 0
     page_count = 0
+    expanded = settings.get("expanded") is True
+    search_limit = 10 if expanded else 2
     terms = settings["terms"][:8]
     while terms and len(" OR ".join(terms)) > QUERY_LIMIT:
         terms.pop()
@@ -212,7 +214,7 @@ def collect(settings, state, current, deleted=None, progress=None):
             pages = ()
         else:
             if targets:
-                pages = feed_pages(site, targets, identify, removed, failures, current)
+                pages = feed_pages(site, targets, identify, removed, failures, current, expanded=expanded)
             elif terms:
                 try:
                     pages = candidates(site, " OR ".join(terms), removed, failures, current)
@@ -231,7 +233,7 @@ def collect(settings, state, current, deleted=None, progress=None):
             if key in processed:
                 continue
             old = existing.get(key)
-            if not old and not targets and count >= 2:
+            if not old and not targets and count >= search_limit:
                 continue
             body = (page["title"] + " " + page["text"]).lower()
             if any(t in body for t in settings["exclude"]):
