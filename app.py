@@ -329,8 +329,14 @@ def collect_due(settings, today):
 def schedule():
     """Run the daily job and optional feed checks while the server is running."""
     pending = None
+    starting = True
     while True:
         try:
+            if starting:
+                # Retry even before the scheduled time without blocking HTTP startup.
+                with COLLECTION_LOCK:
+                    store("recover", {})
+                starting = False
             due = None if pending else due_settings()
             if pending or due:
                 with COLLECTION_LOCK:
@@ -341,7 +347,8 @@ def schedule():
                         store("daily", pending)
                         pending = None
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
-            print("定期取得を完了できませんでした。", type(error).__name__, flush=True)
+            message = "途中記録を復元できませんでした。" if starting else "定期取得を完了できませんでした。"
+            print(message, type(error).__name__, flush=True)
         time.sleep(60)
 
 
@@ -502,6 +509,5 @@ if __name__ == "__main__":
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     print(f"http://{HOST}/")
     server = ThreadingHTTPServer(ADDRESS, Handler)
-    store("recover", {})
     Thread(target=schedule, daemon=True).start()
     server.serve_forever()
