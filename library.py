@@ -154,7 +154,12 @@ def answer(state, request, check, *, cache_path=None):
     notice = ""
     research = WebResearch() if request.get("query") else None
     if research:
-        pages, notice = public_sources(request["query"], research, before_send=check)
+        try:
+            pages, notice = public_sources(request["query"], research, before_send=check)
+        except ValueError as exc:
+            if research.notice:
+                raise ValueError(f"{exc} {research.notice}") from exc
+            raise
         for page in pages:
             ref = dict(name=page["title"], url=page["url"], kind="Web", period="期間外も含む")
             rows.append(dict(text=page["text"][:4000], info=page["title"], ref=ref))
