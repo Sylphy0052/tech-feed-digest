@@ -112,10 +112,10 @@ aside button.active{color:#67ebd6;background:linear-gradient(100deg,#13343d,#112
 aside .label,footer small{border-color:var(--line);color:var(--muted)}
 aside .label{margin:21px 0 9px}aside footer{padding-top:14px}
 main{margin-left:201px;gap:22px;padding:24px 26px 45px;grid-template-columns:minmax(0,1fr) clamp(345px,29vw,465px)}
-.toolbar{margin-bottom:15px}
+.toolbar{height:auto;min-height:41px;flex-wrap:wrap;margin-bottom:15px}
 #excerpt-filter[hidden]{display:none}
-#excerpt-filter{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;cursor:pointer}
-#excerpt-only{accent-color:var(--blue);width:16px;height:16px;margin:0;cursor:pointer}
+#excerpt-filter{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px}
+#summary-filter{padding:6px 8px;cursor:pointer}
 .date,article,#detail,.empty,dialog{background:#111b2e;border-color:var(--line)}
 .date{background:#101a2a}
 article,#detail{box-shadow:0 6px 32px #03060e20;border-radius:14px}
@@ -262,7 +262,12 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 <button data-act="reset">デモをリセット</button><small><span id="info">サンプルデータを使用<br>再読み込みでリセット</span></small></footer></aside>
 <main>
 <section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span>
-<label id="excerpt-filter"><input type="checkbox" id="excerpt-only">抜粋のみ</label>
+<label id="excerpt-filter">要約状態
+ <select id="summary-filter">
+  <option value="">すべて</option><option value="excerpt">抜粋のみ</option>
+  <option value="failed">要約失敗</option><option value="unsummarized">未要約</option><option value="missing">入力不足</option>
+ </select>
+</label>
 <div id="dates"></div></div>
 <div id="context"></div><div id="digest" aria-live="polite"></div>
 <div id="ask-panel" hidden>
@@ -690,14 +695,23 @@ function meta(x){
 }
 function visible(x){return !source||x.s===source}
 function hasSummary(x){return Boolean(x.summary?.trim())&&!x.summaryFailed}
+function summaryStatus(x){
+ if(hasSummary(x))return 'ready'
+ if(!x.text?.trim())return 'missing'
+ return x.summaryFailed?'failed':'unsummarized'
+}
 function base(){
  if(mode==='ask')return state.items.filter(x=>!x.members)
  if(mode==='star')return state.items.filter(x=>x.star)
  if(mode==='spark')return state.items.filter(x=>x.history.length)
  if(mode==='search')return results
  if(mode==='trend')return state.items.filter(x=>!x.members&&x.date<=date&&x.date>shift(date,-period))
- const excerptOnly=$('excerpt-only').checked
- return state.items.filter(x=>!x.members&&x.date===date&&(!excerptOnly||x.excerpt===true&&hasSummary(x)))
+ const filter=$('summary-filter').value
+ return state.items.filter(x=>{
+  if(x.members||x.date!==date)return false
+  if(filter==='excerpt')return x.excerpt===true&&hasSummary(x)
+  return !filter||summaryStatus(x)===filter
+ })
 }
 function navigation(){
  if(!demo)today=now().slice(0,10)
@@ -1419,9 +1433,11 @@ function showCollection(scheduled=false){
  scheduled?'collect-daily':'collect',scheduled?'今すぐ調査する':'確認して取得・要約')
 }
 function summaryLabel(x){
- if(!x.text&&!x.pending&&!x.members)return '入力不足（本文・抜粋なし）'
- const failure=x.summaryFailed?(x.summary?'再要約失敗・前回の要約　':'要約失敗・'):''
- return failure+(x.summary||'抜粋　'+x.text.slice(0,145))
+ const status=summaryStatus(x)
+ if(status==='missing'&&!x.pending&&!x.members)return '入力不足（本文・抜粋なし）'
+ const summary=x.summary?.trim()
+ const failure=status==='failed'?(summary?'再要約失敗・前回の要約　':'要約失敗・'):''
+ return failure+(summary||'抜粋　'+(x.text||'').slice(0,145))
 }
 function card(x,terms){
  const marked=x.star?'お気に入りを解除':'お気に入りに登録'
@@ -1776,8 +1792,10 @@ function render(){
  $('digest').innerHTML=digestView(picks)
  $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,terms)).join('')+
   (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
-  '<div class="empty"><b>表示できる項目がありません</b><p>取得元・日付・検索条件を変えてください。</p>'+
-  btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import')+'</div>'
+  '<div class="empty"><b>表示できる項目がありません</b>'+
+  (mode==='feed'&&$('summary-filter').value?
+   '<p>日付と取得元を変えずに、要約状態を「すべて」に戻せます。</p>'+btn('clear-summary-filter','要約状態の絞り込みを解除','','btn'):
+   '<p>取得元・日付・検索条件を変えてください。</p>'+btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import'))+'</div>'
  detail(selected)
 }
 
@@ -1903,13 +1921,13 @@ function detail(x){
 function options(x){
  chosen=x
  box('項目の操作','<p>'+esc(x.title)+'</p><div class="rule"></div>'+
-  (!x.members&&!x.pending&&x.text?btn('summary',x.summaryFailed?'本文をClaudeに送って要約を再試行':'本文をClaudeに送って再要約','update','opt'):'')+
+  (!x.members&&!x.pending&&x.text?.trim()?btn('summary',x.summaryFailed?'本文をClaudeに送って要約を再試行':'本文をClaudeに送って再要約','update','opt'):'')+
   (x.history.length?btn('again','新しい質問で調査','spark','opt'):'')+
   btn('confirm','この項目を削除','trash','opt danger'))
 }
 function changeView(next){
  cardLimit=100
- $('excerpt-only').checked=false
+ $('summary-filter').value=''
  mode=next;source='';active=null;trendRoot=null;date=today
  window.scrollTo(0,0)
 }
@@ -1994,6 +2012,7 @@ async function action(act,x,b){
  else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
  else switch(act){
  case 'more-cards':cardLimit+=100;break
+ case 'clear-summary-filter':$('summary-filter').value='';break
  case 'status':return statusBox()
  case 'ask-review':return confirmAsk()
  case 'send-ask':await sendAsk();break
@@ -2089,7 +2108,7 @@ async function action(act,x,b){
 }
 async function dispatch(act,x,b){
  if(failed&&act!=='close')return toast('変更を保存できません。再読み込みしてください。')
- const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','prev','next'].includes(act)
+ const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','prev','next','clear-summary-filter'].includes(act)
  if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
  if(busy&&!browsing&&!['close','status','options','confirm','delete','show','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
@@ -2121,7 +2140,7 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.selected')?.focus({preventScroll:true})
  }
 })
-$('excerpt-only').onchange=render
+$('summary-filter').onchange=render
 $('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
 function labelList(value){
  return (Array.isArray(value)?value:[value]).filter(t=>typeof t==='string')
