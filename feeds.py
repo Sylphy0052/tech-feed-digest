@@ -109,7 +109,8 @@ def feed_entries(site, url, limit, expanded, current):
             return
 
 
-def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False, limited_sites=None):
+def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False,
+               limited_sites=None, failed_feeds=None):
     articles = {}
     if limited_sites is None:
         limited_sites = set()
@@ -130,6 +131,8 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
                 if label not in page["sources"]:
                     page["sources"].append(label)
         except ValueError as exc:
+            if failed_feeds is not None:
+                failed_feeds.add(url)
             failures[label, str(exc)] += 1
             if isinstance(exc, RateLimited):
                 limited_sites.add(site)

@@ -12,13 +12,13 @@ DAILY_LIMIT = 5
 PAGE_SIZE = 100
 
 
-def candidates(tag, cursor, first, known):
+def candidates(encoded_tag, cursor, first, known):
     # Keep the rest of this page stable even when new posts change page boundaries.
     urls = cursor.get("pending", [])
     next_page = cursor.get("page", first)
     if not urls:
         page = next_page
-        rows = qiita_items_page(quote(tag, safe=""), page, PAGE_SIZE)
+        rows = qiita_items_page(encoded_tag, page, PAGE_SIZE)
         urls = [row["url"] for row in rows]
         next_page = page + 1 if len(rows) == PAGE_SIZE and page < 100 else first
     pending = {}
@@ -49,9 +49,14 @@ def collect_past(state, settings, result, current, deleted, progress):
     tag = order[(order.index(last) + 1) % len(order)] if last in tags else order[0]
     cursors = {name: dict(previous.get("cursors", {}).get(name, {})) for name in tags}
     cursor = cursors[tag]
+    label = f"Qiita 過去記事「{tag}」"
+    result["qiitaHistory"] = dict(lastTag=tag, cursors=cursors)
+    encoded_tag = quote(tag, safe="")
+    if f"https://qiita.com/tags/{encoded_tag}/feed" in result.get("failedFeeds", []):
+        result["message"] += f" / {label} 通常の一覧取得に失敗したため次の巡回まで保留しました。"
+        return
     known = known_keys(state)
     known.update(item["key"] for item in result["items"])
-    label = f"Qiita 過去記事「{tag}」"
     started = monotonic()
     count = fetched = 0
     errors = []
@@ -64,7 +69,7 @@ def collect_past(state, settings, result, current, deleted, progress):
     first_history_page = 2 if tags[tag] == PAGE_SIZE else 1
     notify("取得中")
     try:
-        pending = candidates(tag, cursor, first_history_page, known)
+        pending = candidates(encoded_tag, cursor, first_history_page, known)
     except ValueError as exc:
         errors.append(f"一覧取得失敗（{exc}）")
         pending = []
@@ -121,7 +126,6 @@ def collect_past(state, settings, result, current, deleted, progress):
         count += 1
 
     cursor["retry"] = [url for url in pending if url in retried]
-    result["qiitaHistory"] = dict(lastTag=tag, cursors=cursors)
     result["stamp"] = stamp()
     details = f"{label} 追加{count}件・候補残り{len(pending)}件"
     result["message"] = "通常取得 " + result["message"] + " / " + "　".join([details, *errors])
