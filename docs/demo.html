@@ -824,6 +824,7 @@ function mergeImports(entries){
   if(x.example||(!x.fullText&&item.text&&!item.excerpt))continue
   if((x.fullText&&!item.fullText)||summaryInput(x.text)!==summaryInput(item.text)){
    item.summary=''
+   item.purposes=[]
    item.summaryFailed=false
    targets.push(item)
   }
@@ -1511,7 +1512,7 @@ async function find(){
  if(remote){
   const {fresh,status}=await discover([term],state.settings.sites)
   found=fresh;info=status
- }else found=state.items.filter(x=>!x.members&&searchable(x).includes(term))
+ }else found=state.items.filter(x=>!x.members&&(searchable(x).includes(term)||x.purposes?.some(p=>p.includes(term))))
  results=found.filter(isNewOrStored)
  query=term
  notice=(remote?'新着　':'取得済み　')+term+'　'+info
@@ -1815,6 +1816,7 @@ function detail(x){
  if(!x)html+='<p>記事を選ぶか、話題やURLから調査を始めてください。</p>'
  else{
   html+='<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'
+  if(x.purposes?.length)html+='<p class="note">用途　'+x.purposes.map(esc).join('・')+'</p>'
   if(x.sources?.length)html+='<p class="note">'+x.sources.map(esc).join('<br>')+'</p>'
   if(x.members)html+=x.members.map(k=>state.items.find(y=>y.key===k)).filter(Boolean).map(y=>link(y.url,y.title)).join('<br>')
   else html+=link(x.url,x.example?'参考リンク':'原文を開く')
@@ -2124,6 +2126,7 @@ async function updateSummary(x){
   x.summaryFailed=true
  }else{
   x.summary=result.summary
+  x.purposes=result.purposes||[]
   x.tags=[...new Set([...x.tags,...result.tags])]
   x.summaryFailed=false
  }

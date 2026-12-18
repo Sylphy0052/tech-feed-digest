@@ -81,6 +81,7 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
         page = change["page"]
         for field in ("text", "fullText", "excerpt", "summary", "summaryFailed", "title"):
             item[field] = page[field]
+        item["purposes"] = page.get("purposes", [])
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
         updated += 1
     known = known_keys(state)

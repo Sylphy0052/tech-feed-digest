@@ -262,15 +262,23 @@ def generate(instruction, data, *, before_send=None, research=None):
         raise ValueError("AIの回答形式を確認できません。再試行してください。") from error
 
 
+PURPOSES = ("精度改善", "比較検証", "活用事例", "実装の工夫", "ツール紹介", "入門解説", "公式発表")
+
+
 def summarize(text, *, before_send=None):
     if not text.strip():
         raise ValueError("入力不足です。本文または抜粋が必要です。")
     result = generate('目的・方法・結果が本文なしで分かるように約3行で要約し、話題を抽出。'
-                      '{"summary":"...","tags":["技術名"]}', text[:SUMMARY_LIMIT], before_send=before_send)
+                      f'用途は「{"、".join(PURPOSES)}」から主題に合う順に最大2個。該当なしは空配列。'
+                      '精度改善は精度や再現性を上げる具体策、比較検証は実験や比較結果がある場合に限る。'
+                      '{"summary":"...","tags":["技術名"],"purposes":["用途"]}',
+                      text[:SUMMARY_LIMIT], before_send=before_send)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str) or not result["summary"].strip():
         raise ValueError("要約を取得できません。")
     tags = result.get("tags")
-    return {"summary": result["summary"][:1600],
+    purposes = result.get("purposes")
+    labels = [s for s in purposes if s in PURPOSES] if isinstance(purposes, list) else []
+    return {"summary": result["summary"][:1600], "purposes": list(dict.fromkeys(labels))[:2],
             "tags": [s[:40] for s in tags[:6] if isinstance(s, str)] if isinstance(tags, list) else []}
 
 
