@@ -936,33 +936,40 @@ function pasteDialog(bookmarks=false){
    return
   }
   const before=list.childElementCount
-  const known=new Set(Array.from(list.children,row=>row.dataset.identity))
-  const identity=url=>(site==='X'?'X/'+xStatus(url):url)+' '+saved
-  const found=links.size
+  const known=new Map(Array.from(list.children,row=>[row.dataset.identity,row.querySelector('textarea')]))
+  const pending=new Map()
+  let filled=0
   for(const [url,text] of links){
    const old=site==='X'&&stored.get(xStatus(url))
-   if(known.has(identity(url))||old&&old.saved.includes(saved)){links.delete(url);continue}
-   if(old&&!text)links.set(url,old.title)
-   known.add(identity(url))
+   if(old&&old.saved.includes(saved))continue
+   const identity=(site==='X'?'X/'+xStatus(url):url)+' '+saved
+   const field=known.get(identity)
+   if(field){
+    if(text&&!field.value.trim()&&!field.dataset.edited){field.value=text;filled++}
+    continue
+   }
+   if(!pending.get(identity)?.text)pending.set(identity,{url,text:text||old?.title||''})
   }
-  if(before+links.size>100){
+  if(before+pending.size>100){
    info.textContent='候補は一度に100件までです。コピー範囲を狭めるか、現在の候補を先に保存してください。'
    return
   }
-  for(const [url,text] of links){
+  for(const [identity,{url,text}] of pending){
    const row=document.createElement('div')
-   row.dataset.identity=identity(url)
+   row.dataset.identity=identity
    row.dataset.url=url
    row.dataset.saved=saved
    row.innerHTML='<div class="row"><b>'+esc(site+'・'+saved)+'</b><span class="fill"></span><button class="text">外す</button></div>'+
     '<small>'+esc(url)+'</small><textarea rows="2" maxlength="32000" spellcheck="false" aria-label="タイトルまたは抜粋" placeholder="タイトルまたは抜粋を入力"></textarea>'
-   row.querySelector('textarea').value=text
+   const field=row.querySelector('textarea')
+   field.value=text
+   field.oninput=()=>field.dataset.edited='true'
    row.querySelector('button').onclick=()=>{row.remove();count();info.textContent='候補から外しました。'}
    list.append(row)
   }
-  info.textContent=site+'・'+saved+'を'+(list.childElementCount-before)+'件追加。重複・登録済み'+(found-links.size)+'件を除きました。'
+  info.textContent=site+'・'+saved+'を'+pending.size+'件追加。空欄を補完'+filled+'件、重複・登録済み'+(links.size-pending.size-filled)+'件。'
   count()
-  if(links.size)list.scrollTop=list.children[before].offsetTop-list.firstElementChild.offsetTop
+  if(pending.size)list.scrollTop=list.children[before].offsetTop-list.firstElementChild.offsetTop
  }
  input.focus()
 }
@@ -1633,7 +1640,8 @@ function render(){
  const entries=base().filter(visible)
  const list=mode==='feed'?ranked(entries,terms):[...entries]
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
- if(!list.some(x=>x.key===active))active=list[0]?.key
+ const shown=list.slice(0,cardLimit)
+ if(!shown.some(x=>x.key===active))active=shown[0]?.key
  const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
  const range=shift(date,1-period)+' 〜 '+date
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
@@ -1643,7 +1651,7 @@ function render(){
  $('context').classList.toggle('signal',mode==='feed')
  if(mode==='feed')insight(list,terms)
  $('digest').innerHTML=digestView()
- $('list').innerHTML=(mode==='trend'?trendView(list):list.slice(0,cardLimit).map(x=>card(x,terms)).join('')+
+ $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,terms)).join('')+
   (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
   '<div class="empty"><b>表示できる項目がありません</b><p>取得元・日付・検索条件を変えてください。</p>'+
   btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import')+'</div>'
