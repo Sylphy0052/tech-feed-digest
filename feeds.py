@@ -2,10 +2,11 @@
 import re
 from email.utils import parsedate_to_datetime
 from itertools import islice
+from time import sleep
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
-from reader import RateLimited, posting_time, prefer_posted, preview, stamp
+from reader import RateLimited, TemporaryConnectionError, posting_time, prefer_posted, preview, stamp
 
 SOURCES = {
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
@@ -110,7 +111,10 @@ def feed_entries(site, url, limit, expanded, current):
 
 
 def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False,
-               limited_sites=None, failed_feeds=None):
+               limited_sites=None, failed_feeds=None, deleted=None):
+    def is_removed(page):
+        return page["key"] in removed or (deleted and deleted(page["url"]))
+
     articles = {}
     if limited_sites is None:
         limited_sites = set()
@@ -140,12 +144,22 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
     for page in articles.values():
         if not current():
             return
+        if is_removed(page):
+            continue
         stage = "、".join(page["sources"]) + " 本文取得"
         if site in limited_sites:
             failures[stage, "HTTP 429のため本文取得を見送りました。"] += 1
         else:
             try:
-                body = preview(page["url"])
+                try:
+                    body = preview(page["url"])
+                except TemporaryConnectionError:
+                    sleep(1)
+                    if not current():
+                        return
+                    if is_removed(page):
+                        continue
+                    body = preview(page["url"])
                 if not article_url(site, body["url"]) or identify(body["url"]) != page["key"]:
                     raise ValueError("記事の転送先を確認できませんでした。")
                 if not body["text"].strip():

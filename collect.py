@@ -260,7 +260,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             pages = ()
         else:
             if targets:
-                pages = feed_pages(site, targets, identify, removed, failures, current,
+                pages = feed_pages(site, targets, identify, removed, failures, current, deleted=deleted,
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds)
             elif terms:
                 try:
