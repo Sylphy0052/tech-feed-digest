@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import (OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
                        investigate, search, summarize)
+from feeds import SOURCES
 from reader import prefer_posted, preview, stamp
 from notebook import destination, draft
 from library import answer
@@ -57,7 +58,7 @@ def append_history(state, item, entry):
     target["history"].append(entry)
 
 
-def apply_collection(state, settings, today, result, immediate=False):
+def apply_collection(state, settings, today, result, immediate=False, hourly=False):
     saved = state["settings"] if immediate else state["settings"].get("daily")
     if saved != settings or (today and state.get("lastDaily") == today):
         return None
@@ -90,6 +91,10 @@ def apply_collection(state, settings, today, result, immediate=False):
             known.add(item["key"])
     state["items"][:0] = additions
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
+    if hourly:
+        label = "フィード新着確認"
+    if (today or hourly) and settings.get("expanded") is True and settings.get("feeds"):
+        state["lastFeedCheck"] = time.time()
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
     sites = state.setdefault("siteStatus", {})
     for site, latest in result.get("sites", {}).items():
@@ -182,7 +187,7 @@ def daily_terms(prefs):
     return [term for term in daily["terms"] if term in prefs.get("include", [])]
 
 
-def collect_saved(state, settings, terms=None):
+def collect_saved(state, settings, terms=None, *, hourly=False):
     removed = set(state["removed"])
 
     def current():
@@ -192,37 +197,55 @@ def collect_saved(state, settings, terms=None):
         return saved == settings
 
     query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
+    if hourly:
+        query.update(sites=feed_sites(settings), terms=[], expanded=False)
     try:
-        return collect(query, state, current, lambda url: seen_before(url, removed), publish_progress)
+        return collect(query, state, current, lambda url: seen_before(url, removed), publish_progress,
+                       new_only=hourly)
     finally:
         publish_progress(None)
+
+
+def feed_sites(settings):
+    kinds = {feed["kind"] for feed in settings.get("feeds", [])}
+    return [site for site in settings["sites"]
+            if any(kind in kinds for kind, _, _ in SOURCES.get(site, ()))]
 
 
 def due_settings():
     state = store("load", {})["state"]
     settings = state and state["settings"].get("daily")
+    if not settings:
+        return None
     today, clock = stamp().split()
-    if not settings or clock < settings["time"] or state.get("lastDaily") == today:
-        return None
-
-    if not daily_terms(state["settings"]) and not settings.get("feeds"):
-        return None
-    return settings, today
+    if clock >= settings["time"] and state.get("lastDaily") != today:
+        if daily_terms(state["settings"]) or settings.get("feeds"):
+            return settings, today
+    if (settings.get("expanded") is True and feed_sites(settings)
+            and time.time() - state.get("lastFeedCheck", 0) >= 3600):
+        return settings, None
+    return None
 
 
 def collect_due(settings, today):
-    # Keep the scheduled date even when a manual run holds the lock past midnight.
+    # A manual run may have held the lock through the daily start time.
+    if today is None:
+        due = due_settings()
+        if not due:
+            return None
+        settings, today = due
     state = store("load", {})["state"]
-    if state["settings"].get("daily") != settings or state.get("lastDaily") == today:
+    if state["settings"].get("daily") != settings or (today and state.get("lastDaily") == today):
         return None
-    result = collect_saved(state, settings)
+    hourly = today is None
+    result = collect_saved(state, settings, hourly=hourly)
     if result:
-        return dict(settings=settings, today=today, result=result)
+        return dict(settings=settings, today=today, result=result, hourly=hourly)
     return None
 
 
 def schedule():
-    """Run once per JST day while this process is running, even without a browser."""
+    """Run the daily job and optional feed checks while the server is running."""
     pending = None
     while True:
         try:
@@ -236,7 +259,7 @@ def schedule():
                         store("daily", pending)
                         pending = None
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
-            print("日次取得を完了できませんでした。", type(error).__name__, flush=True)
+            print("定期取得を完了できませんでした。", type(error).__name__, flush=True)
         time.sleep(60)
 
 

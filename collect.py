@@ -174,7 +174,7 @@ def update_kind(old, page):
     return "same"
 
 
-def collect(settings, state, current, deleted=None, progress=None):
+def collect(settings, state, current, deleted=None, progress=None, *, new_only=False):
     started = monotonic()
     reports = {}
     total_summary_time = 0
@@ -185,7 +185,7 @@ def collect(settings, state, current, deleted=None, progress=None):
     terms = settings["terms"][:8]
     while terms and len(" OR ".join(terms)) > QUERY_LIMIT:
         terms.pop()
-    removed = set(state["removed"])
+    removed = known_keys(state) if new_only else set(state["removed"])
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
     processed = set()
     added, changes, messages = [], [], []
