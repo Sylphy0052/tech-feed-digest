@@ -28,15 +28,17 @@ function feed(items){
   saved:[],history:[],...fields
  }))
  app.render()
- const checkbox=elements['excerpt-only']
- function toggle(){
-  checkbox.checked=!checkbox.checked
-  checkbox.onchange()
+ const filter=elements['summary-filter']
+ function select(value){
+  assert.ok(markup.includes('<option value="'+value+'">'))
+  filter.value=value
+  filter.onchange()
  }
+ const toggle=()=>select(filter.value==='excerpt'?'':'excerpt')
  const site=name=>app.action('site-'+app.filterSites().indexOf(name))
  const cards=()=>Array.from(elements.list.innerHTML.matchAll(/data-key="([^"]+)"/g),m=>m[1])
  const picks=()=>Array.from(elements.digest.innerHTML.matchAll(/data-pick="([^"]+)"/g),m=>m[1])
- return {...app,elements,checkbox,toggle,site,cards,picks,calls}
+ return {...app,elements,filter,select,toggle,site,cards,picks,calls}
 }
 
 test('抜粋の要約成功分だけを候補と詳細に表示し、解除で元の一覧に戻る',()=>{
@@ -103,4 +105,61 @@ test('フィードの絞り込みを他の画面に持ち込まない',async()=>
   if(action==='mode-ask')assert.deepEqual(Array.from(ui.askGroups()[0].keys),['full'])
   else assert.match(ui.elements.list.innerHTML,/AI full/)
  }
+})
+
+test('要約状態を切り替えると対象が重複せず、ダイジェストの対象は変わらない',()=>{
+ const ui=feed([
+  {key:'full'},
+  {key:'partial',excerpt:true},
+  {key:'failed',summaryFailed:true,summary:''},
+  {key:'retry',summaryFailed:true,excerpt:true,summary:'前回の要約'},
+  {key:'waiting',summary:'  '},
+  {key:'empty',text:'  ',summary:''}
+ ])
+ const before=JSON.stringify(ui.state)
+ assert.equal(ui.filter.value,'')
+ assert.equal(ui.elements.count.textContent,'6件')
+ for(const [value,keys] of [
+  ['failed',['failed','retry']],['unsummarized',['waiting']],['missing',['empty']],['excerpt',['partial']]
+ ]){
+  ui.select(value)
+  assert.deepEqual(ui.cards(),keys)
+  assert.equal(ui.elements.count.textContent,keys.length+'件')
+  assert.ok(ui.elements.detail.innerHTML.includes('<h3>AI '+keys[0]+'</h3>'))
+  assert.deepEqual(ui.picks(),value==='excerpt'?['partial']:[])
+  assert.deepEqual(Array.from(ui.digestInput(ui.today).ready,x=>x.key),['full','partial'])
+ }
+ assert.equal(JSON.stringify(ui.state),before)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('旧データと空白だけの入力を区別し、0件から解除しても日付と取得元を保つ',async()=>{
+ const ui=feed([
+  {key:'today',summary:''},
+  {key:'old',daysAgo:1,summary:undefined},
+  {key:'blank',daysAgo:1,summary:'',text:'  ',summaryFailed:true},
+  {key:'none',daysAgo:1,summary:undefined,text:undefined},
+  {key:'valid',daysAgo:1,text:'',summary:'保存済み'},
+  {key:'other',daysAgo:1,s:'Qiita',summaryFailed:true}
+ ])
+ await ui.action('prev')
+ await ui.site('Zenn')
+ ui.select('missing')
+ assert.deepEqual(ui.cards(),['blank','none'])
+ assert.match(ui.elements.list.innerHTML,/入力不足/)
+ ui.select('unsummarized')
+ assert.deepEqual(ui.cards(),['old'])
+ ui.select('failed')
+ assert.deepEqual(ui.cards(),[])
+ assert.doesNotMatch(ui.elements.detail.innerHTML,/<h3>/)
+ assert.match(ui.elements.list.innerHTML,/data-act="clear-summary-filter"/)
+ await ui.action('clear-summary-filter')
+ assert.equal(ui.filter.value,'')
+ assert.deepEqual(ui.cards(),['old','blank','none','valid'])
+ ui.select('missing')
+ await ui.action('mode-star')
+ await ui.action('mode-feed')
+ assert.equal(ui.filter.value,'')
+ assert.deepEqual(ui.cards(),['today'])
+ assert.deepEqual(ui.calls,[])
 })
