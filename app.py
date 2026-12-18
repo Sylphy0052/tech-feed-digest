@@ -59,10 +59,7 @@ def append_history(state, item, entry):
     target["history"].append(entry)
 
 
-def apply_collection(state, settings, today, result, immediate=False, hourly=False):
-    saved = state["settings"] if immediate else state["settings"].get("daily")
-    if saved != settings or (today and state.get("lastDaily") == today):
-        return None
+def apply_articles(state, result):
     items = {x["key"]: x for x in state["items"]}
     updated = 0
     for change in result.get("changes", []):
@@ -92,6 +89,14 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
             additions.append(item)
             known.add(item["key"])
     state["items"][:0] = additions
+    return updated
+
+
+def apply_collection(state, settings, today, result, immediate=False, hourly=False):
+    saved = state["settings"] if immediate else state["settings"].get("daily")
+    if saved != settings or (today and state.get("lastDaily") == today):
+        return None
+    updated = apply_articles(state, result)
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     if hourly:
         label = "フィード新着確認"
@@ -124,26 +129,80 @@ def persist_vectors(state):
     return state.get("settings", {}).get("persistVectors") is True
 
 
+def recover_articles(db, state):
+    result = {"items": [], "changes": []}
+    for is_update, body in db.execute("SELECT is_update, body FROM feed_pending ORDER BY rowid"):
+        entry = json.loads(body)
+        if is_update:
+            # JSON converts the revision tuple to a list.
+            entry["before"] = tuple(entry["before"])
+            result["changes"].append(entry)
+        else:
+            result["items"].append(entry)
+    apply_articles(state, result)
+    db.execute("DELETE FROM feed_pending")
+
+
+def save_pending(db, settings, entry, is_update, checked_version):
+    # Only reload the whole feed if another writer committed during the network call.
+    version, = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
+    if version != checked_version:
+        state = json.loads(db.execute("SELECT body FROM feed WHERE id=1").fetchone()[0])
+        if state["settings"].get("daily") != settings:
+            raise ValueError("定期設定が変更されました。")
+        if entry["key"] in state["removed"]:
+            return
+        if is_update and not any(item["key"] == entry["key"] for item in state["items"]):
+            return
+    db.execute("INSERT OR REPLACE INTO feed_pending VALUES (?,?,?)",
+               (entry["key"], is_update, json.dumps(entry, ensure_ascii=False)))
+
+
+def discard_pending(db, previous, state):
+    if previous.get("settings", {}).get("daily") != state.get("settings", {}).get("daily"):
+        db.execute("DELETE FROM feed_pending")
+        return
+    removed = set(state.get("removed", [])) - set(previous.get("removed", []))
+    retained = {item["key"] for item in state["items"]}
+    for item in previous["items"]:
+        if item["key"] not in retained:
+            removed.add(item["key"])
+            if item.get("url"):
+                removed.add(identify(item["url"]))
+    db.executemany("DELETE FROM feed_pending WHERE key=?", ((key,) for key in removed))
+
+
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
-        if command in ("save", "history", "daily", "manual"):
+        if command in ("save", "history", "daily", "manual", "checkpoint", "recover"):
             db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS feed_pending "
+                       "(key TEXT PRIMARY KEY, is_update INTEGER NOT NULL, body TEXT NOT NULL)")
         if command == "version":
             row = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
             return {"version": row[0] if row else 0}
+        if command == "checkpoint":
+            return save_pending(db, **payload)
+        if command == "recover" and not db.execute("SELECT 1 FROM feed_pending LIMIT 1").fetchone():
+            return
         row = db.execute("SELECT version, body FROM feed WHERE id=1").fetchone()
         version, body = row or (0, "null")
         if command == "load":
             return dict(version=version, state=json.loads(body))
         invalidate_passages = False
-        if command == "history":
+        if command == "recover":
+            state = json.loads(body)
+            recover_articles(db, state)
+        elif command == "history":
             state = json.loads(body) if row else dict(items=[], removed=[], runs=[], settings=payload["settings"])
             append_history(state, payload["item"], payload["entry"])
         elif command in ("daily", "manual"):
             state = json.loads(body)
             before = len(state["items"])
             updated = apply_collection(state, **payload)
+            if command == "daily":
+                db.execute("DELETE FROM feed_pending")
             if updated is None:
                 if command == "manual":
                     raise ValueError("設定が変更されたため調査結果を保存しませんでした。")
@@ -165,6 +224,7 @@ def store(command, payload):
                 invalidate_passages = existing != state["items"]
             if persist_vectors(previous) and not persist_vectors(state):
                 invalidate_passages = True
+            discard_pending(db, previous, state)
         if invalidate_passages or persist_vectors(state):
             db.execute("CREATE TABLE IF NOT EXISTS passage_cache (key BLOB PRIMARY KEY, data BLOB) WITHOUT ROWID")
         if invalidate_passages:
@@ -193,9 +253,13 @@ def daily_terms(prefs):
 
 def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False):
     removed = set(state["removed"])
+    checked_version = None
 
     def current():
-        latest = store("load", {})["state"]
+        nonlocal checked_version
+        snapshot = store("load", {})
+        checked_version = snapshot["version"]
+        latest = snapshot["state"]
         removed.update(latest["removed"])
         saved = latest["settings"] if terms is not None else latest["settings"].get("daily")
         return saved == settings
@@ -207,8 +271,14 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
     def deleted(url):
         return seen_before(url, removed)
 
+    def checkpoint(entry, is_update):
+        if entry["key"] not in removed:
+            store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
+                                     checked_version=checked_version))
+
     try:
-        result = collect(query, state, current, deleted, publish_progress, new_only=hourly)
+        result = collect(query, state, current, deleted, publish_progress, new_only=hourly,
+                         checkpoint=checkpoint if scheduled else None)
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
             collect_past(state, settings, result, current, deleted, publish_progress)
         return result
@@ -238,6 +308,8 @@ def due_settings():
 
 
 def collect_due(settings, today):
+    # A prior attempt may have failed mid-run without restarting the server.
+    store("recover", {})
     # A manual run may have held the lock through the daily start time.
     if today is None:
         due = due_settings()
@@ -257,8 +329,14 @@ def collect_due(settings, today):
 def schedule():
     """Run the daily job and optional feed checks while the server is running."""
     pending = None
+    starting = True
     while True:
         try:
+            if starting:
+                # Retry even before the scheduled time without blocking HTTP startup.
+                with COLLECTION_LOCK:
+                    store("recover", {})
+                starting = False
             due = None if pending else due_settings()
             if pending or due:
                 with COLLECTION_LOCK:
@@ -269,7 +347,8 @@ def schedule():
                         store("daily", pending)
                         pending = None
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
-            print("定期取得を完了できませんでした。", type(error).__name__, flush=True)
+            message = "途中記録を復元できませんでした。" if starting else "定期取得を完了できませんでした。"
+            print(message, type(error).__name__, flush=True)
         time.sleep(60)
 
 
