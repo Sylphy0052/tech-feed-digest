@@ -77,16 +77,42 @@ def parse_feed(site, xml):
                    user=urlsplit(url).path.split("/")[1])
 
 
-def feed_pages(site, targets, identify, removed, failures, current):
+def feed_entries(site, url, limit, expanded, current):
+    xml = preview(url, feed=True)["xml"]
+    seen = set()
+    for entry in parse_feed(site, xml):
+        if expanded and entry["url"] in seen:
+            continue
+        seen.add(entry["url"])
+        yield entry
+        if len(seen) >= limit:
+            return
+    prefix = "https://qiita.com/tags/"
+    if not expanded or not url.startswith(prefix) or not current():
+        return
+    tag = url[len(prefix):-len("/feed")]
+    api = f"https://qiita.com/api/v2/tags/{tag}/items?page=1&per_page={limit}"
+    for item in preview(api, qiita=True)["items"]:
+        link = article_url(site, item["url"])
+        if not link or link in seen:
+            continue
+        seen.add(link)
+        yield dict(item, url=link, posted=posting_time(item["posted"]), fullText=False,
+                   user=urlsplit(link).path.split("/")[1])
+        if len(seen) >= limit:
+            return
+
+
+def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False):
     articles = {}
     limited = False
     for url, (label, limit) in targets.items():
         if not current():
             return
         try:
-            xml = preview(url, feed=True)["xml"]
+            entries = feed_entries(site, url, limit, expanded, current)
             date, clock = stamp().split()
-            for entry in islice(parse_feed(site, xml), limit):
+            for entry in islice(entries, limit):
                 key = identify(entry["url"])
                 if key in removed:
                     continue

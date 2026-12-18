@@ -1335,7 +1335,7 @@ function validateFeeds(feeds){
 }
 function readSettings(){
  return {feeds:readFeeds(),sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
-  include:words($('include').value),exclude:words($('exclude').value),
+  expanded:$('expanded').checked,include:words($('include').value),exclude:words($('exclude').value),
   persistVectors:!demo&&$('persist-vectors').checked}
 }
 function previewSettings(){
@@ -1356,6 +1356,8 @@ function settingsBox(){
  '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+'</div>'+
  '<p class="note">種類・名前・対象件数（1〜100件）を指定します。登録したサイトでは公開検索の代わりに各フィードの先頭から取得し、保存済みの記事も件数に含めます。上のチェックを外すと、そのサイトの取得を休止します。</p>'+
  '<div id="subscriptions">'+(prefs.feeds||[]).map(feedRow).join('')+'</div>'+
+ '<label><input type="checkbox" id="expanded" '+(prefs.expanded?'checked':'')+'> 取得範囲を広げる</label>'+
+ '<p class="note">Qiitaのタグは配信が指定件数に足りないときに公開APIで補い、公開検索は各サイトの新規上限を2件から10件に増やします。毎日取得も有効にすると、起動中は1時間ごとに直接フィードの新着を確認します。通信量とClaudeの利用量が増えます。</p>'+
  '<label><input type="checkbox" id="auto" '+(prefs.auto?'checked':'')+'> 興味の推測を使う</label>'+
  '<label>追加語（カンマ区切り）<input id="include" maxlength="100" value="'+esc(prefs.include.join(', '))+'" placeholder="例：TypeScript, CSS"></label>'+
  '<label>除外語<input id="exclude" maxlength="100" value="'+esc(prefs.exclude.join(', '))+'"></label>'+
@@ -1388,10 +1390,11 @@ function showCollection(scheduled=false){
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  box(scheduled?'調査実行':'取得・要約',
  (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
+ (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
  (activeFeeds(prefs).length?'<p><b>直接取得</b><br>'+feedDescription(prefs)+'</p>':'')+
  (searchSites(prefs).length?'<p><b>公開検索</b>　'+esc(searchSites(prefs).join('・'))+'</p><div class="hint">'+esc(terms.join('、')||'検索語がないため検索しません')+'</div>':'')+
  '<p>除外語　'+esc(exclude.join('、')||'なし')+'</p>'+
- '<p class="note">'+(demo?'デモはサンプルのみで、実際のフィードには接続しません。':(searchSites(prefs).length&&terms.length?'公開検索は各サイト新規2件までです。':'')+'公開記事の本文や抜粋をClaudeに送信し、新着と本文が変わった記事を要約します。非公開の情報は入力しないでください。')+'</p>',
+ '<p class="note">'+(demo?'デモはサンプルのみで、実際のフィードには接続しません。':(searchSites(prefs).length&&terms.length?'公開検索は各サイト新規'+(prefs.expanded?10:2)+'件までです。':'')+'公開記事の本文や抜粋をClaudeに送信し、新着と本文が変わった記事を要約します。非公開の情報は入力しないでください。')+'</p>',
  scheduled?'collect-daily':'collect',scheduled?'今すぐ調査する':'確認して取得・要約')
 }
 function summaryLabel(x){
@@ -1982,7 +1985,7 @@ async function action(act,x,b){
   if($('daily').checked){
    const terms=searchTerms(prefs)
    if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
-   prefs.daily={publicTermsOnly:true,sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
+   prefs.daily={publicTermsOnly:true,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),terms,exclude:prefs.exclude,time:$('clock').value}
   }
   state.settings=prefs;modal.close();await save();toast('設定を保存しました');break
  }
@@ -2081,7 +2084,7 @@ async function collect(scheduled=false){
    const pool=feeds.length?demoItems.filter(x=>x.s===site).slice(0,Math.max(...feeds.map(f=>f.limit))):fresh
    const eligible=pool.filter(x=>x.s===site&&!matches(x,exclude).length&&isNew(x))
    const before=added
-   for(const x of (feeds.length?eligible:eligible.slice(0,2)))if(merge(x))added++
+   for(const x of (feeds.length?eligible:eligible.slice(0,prefs.expanded?10:2)))if(merge(x))added++
    counts.push(site+' 新規'+(added-before)+'件')
   }
   report={stamp:now(),message:counts.join(' / ')}
@@ -2134,7 +2137,7 @@ function dailyOptions(){
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
   (daily&&terms.length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
-  (daily?'<p>保存済みの定期条件<br>'+esc(daily.sites.join('・'))+(terms.length?' ／ '+esc(terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+(daily.expanded?'取得範囲を広げる'+(daily.feeds?.length?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+(terms.length?' ／ '+esc(terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){

@@ -116,17 +116,19 @@ def published_date(article, text):
 
 
 MAX_BODY = 2_000_000
+# A tag response includes both Markdown and rendered HTML for up to 100 posts.
+QIITA_API_MAX_BODY = 16_000_000
 
 
-def decode_body(content, encoding):
+def decode_body(content, encoding, limit=MAX_BODY):
     encoding = encoding.strip().lower()
     if encoding in ("gzip", "x-gzip") or content.startswith(b"\x1f\x8b"):
         try:
             with gzip.GzipFile(fileobj=io.BytesIO(content)) as stream:
-                content = stream.read(MAX_BODY + 1)
+                content = stream.read(limit + 1)
         except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
             raise ValueError("gzipの本文を展開できませんでした。") from exc
-        if len(content) > MAX_BODY:
+        if len(content) > limit:
             raise ValueError("展開後の本文がサイズ上限を超えました。")
     elif encoding not in ("", "identity"):
         raise ValueError("未対応の圧縮形式です。")
@@ -215,7 +217,21 @@ class DuplicatePage(ValueError):
     """The same HTTP request was already made during this research run."""
 
 
-def read_page(url, feed=False, limited_hosts=(), visited=None, visit_fd=None):
+def qiita_items(content):
+    rows = json.loads(content)
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise ValueError("Qiita APIの記事一覧を読めませんでした。")
+    items = []
+    for row in rows:
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str)
+                                               for k in ("url", "title", "created_at", "body")):
+            raise ValueError("Qiita APIの記事形式が異なります。")
+        items.append(dict(url=row["url"], title=row["title"][:200],
+                          posted=row["created_at"], text=row["body"][:2000]))
+    return {"items": items}
+
+
+def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None):
     deadline = time.monotonic() + 15
     origin = urlsplit(url).hostname
     for _ in range(5):
@@ -227,6 +243,9 @@ def read_page(url, feed=False, limited_hosts=(), visited=None, visit_fd=None):
         if target.port not in (None, port):
             raise ValueError("標準ポートのURLを指定してください。")
         host = target.hostname
+        if qiita and (target.scheme != "https" or target.netloc != "qiita.com"
+                      or not re.fullmatch(r"/api/v2/tags/[^/]+/items", target.path)):
+            raise ValueError("Qiita APIのURLを確認してください。")
         if feed and (target.scheme != "https" or host != origin or host not in ("qiita.com", "zenn.dev")):
             raise ValueError("配信元のURLを確認してください。")
         # Check every redirect before DNS, including absolute names ending in a dot.
@@ -251,9 +270,13 @@ def read_page(url, feed=False, limited_hosts=(), visited=None, visit_fd=None):
             if target.scheme == "https":
                 conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
             accept = ", ".join(FEED_TYPES) if feed else "text/html"
+            if qiita:
+                accept = "application/json"
             conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": accept})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
+                if qiita:
+                    raise ValueError("Qiita APIの転送先には接続できません。")
                 url = urljoin(url, response.getheader("Location"))
                 continue
             if response.status == 429:
@@ -262,17 +285,23 @@ def read_page(url, feed=False, limited_hosts=(), visited=None, visit_fd=None):
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
             if feed and response.headers.get_content_type() not in FEED_TYPES:
                 raise ValueError("RSSまたはAtomを取得できませんでした。")
-            if not feed and response.headers.get_content_type() not in ("text/html", "application/xhtml+xml", "text/plain"):
+            if qiita and response.headers.get_content_type() != "application/json":
+                raise ValueError("Qiita APIの応答形式が異なります。")
+            if not feed and not qiita and response.headers.get_content_type() not in (
+                    "text/html", "application/xhtml+xml", "text/plain"):
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
-            while len(content) < MAX_BODY:
+            limit = QIITA_API_MAX_BODY if qiita else MAX_BODY
+            while len(content) < limit:
                 if time.monotonic() > deadline:
                     raise ValueError("ページの読み込みが時間切れになりました。")
-                chunk = response.read1(min(16384, MAX_BODY - len(content)))
+                chunk = response.read1(min(16384, limit - len(content)))
                 if not chunk:
                     break
                 content.extend(chunk)
-            html = decode_body(content, response.getheader("Content-Encoding", ""))
+            html = decode_body(content, response.getheader("Content-Encoding", ""), limit)
+            if qiita:
+                return qiita_items(html)
             if feed:
                 return {"xml": html}
             article = Article()
@@ -297,10 +326,10 @@ def read_page(url, feed=False, limited_hosts=(), visited=None, visit_fd=None):
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False, limited_hosts=(), timeout=15, visited=None):
+def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
-    request = {"url": url, "limited_hosts": list(limited_hosts)}
+    request = {"url": url, "limited_hosts": list(limited_hosts), "qiita": qiita}
     with ExitStack() as stack:
         fds = ()
         if visited is not None:
