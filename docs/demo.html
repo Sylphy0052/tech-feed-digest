@@ -775,9 +775,9 @@ function importEntry(row){
  }
  return {u}
 }
-async function normalize(row,importURL=null){
+async function normalize(row,importURL=null,knownKey=null){
  const u=importURL||publicURL(row.url),s=provider(u)
- const key=(!importURL&&row.key)||await keyFor(u)
+ const key=knownKey||(!importURL&&row.key)||await keyFor(u)
  const raw=String(row.text||'')
  // Preserve indentation unless it would consume the entire summary input.
  const body=importURL&&raw.slice(0,SUMMARY_LIMIT).trim()?raw.trimEnd():raw.trim()
@@ -856,6 +856,9 @@ function savedURL(value,site){
  u.pathname=u.pathname.replace(/\/$/,'')
  return u
 }
+function xStatus(url){
+ return url.match(/\/status\/(\d+)(?:[/?#]|$)/)?.[1]
+}
 function copiedLinks(html,plain,site){
  const links=new Map()
  function add(href,text){
@@ -895,7 +898,7 @@ function copiedLinks(html,plain,site){
  }
  return links
 }
-function pasteDialog(){
+function pasteDialog(bookmarks=false){
  const options=Object.entries(savedKinds).flatMap(([site,kinds])=>
   kinds.filter(kind=>kind!=='ホーム'&&kind!=='リスト').map(kind=>'<option>'+site+'・'+kind+'</option>')).join('')
  box('保存一覧から取り込む',
@@ -906,7 +909,10 @@ function pasteDialog(){
   '<div id="paste-list"></div>'+
   '<p class="note">新規は入力した内容を抜粋として保存します。既存の記事には保存種別だけを追加します。原文の取得やClaudeへの送信は行いません。</p>',
   'save-paste','まとめてPCに保存')
+ if(bookmarks)$('paste-kind').value='X・ブックマーク'
  const input=$('paste-input'),list=$('paste-list'),info=$('paste-info')
+ const stored=new Map(state.items.filter(x=>x.s==='X'&&x.url).map(x=>[xStatus(x.url),x]))
+ if(bookmarks)info.textContent='Xで投稿日時と本文を選んでコピーし、ここに続けて貼り付けられます。'
  modal.addEventListener('close',()=>list.replaceChildren(),{once:true})
  const confirm=modal.querySelector('[data-act="save-paste"]')
  function count(){
@@ -930,25 +936,40 @@ function pasteDialog(){
    return
   }
   const before=list.childElementCount
-  const known=new Set(Array.from(list.children,row=>row.dataset.url+' '+row.dataset.saved))
-  for(const url of links.keys())if(known.has(url+' '+saved))links.delete(url)
-  if(before+links.size>100){
+  const known=new Map(Array.from(list.children,row=>[row.dataset.identity,row.querySelector('textarea')]))
+  const pending=new Map()
+  let filled=0
+  for(const [url,text] of links){
+   const old=site==='X'&&stored.get(xStatus(url))
+   if(old&&old.saved.includes(saved))continue
+   const identity=(site==='X'?'X/'+xStatus(url):url)+' '+saved
+   const field=known.get(identity)
+   if(field){
+    if(text&&!field.value.trim()&&!field.dataset.edited){field.value=text;filled++}
+    continue
+   }
+   if(!pending.get(identity)?.text)pending.set(identity,{url,text:text||old?.title||''})
+  }
+  if(before+pending.size>100){
    info.textContent='候補は一度に100件までです。コピー範囲を狭めるか、現在の候補を先に保存してください。'
    return
   }
-  for(const [url,text] of links){
+  for(const [identity,{url,text}] of pending){
    const row=document.createElement('div')
+   row.dataset.identity=identity
    row.dataset.url=url
    row.dataset.saved=saved
    row.innerHTML='<div class="row"><b>'+esc(site+'・'+saved)+'</b><span class="fill"></span><button class="text">外す</button></div>'+
     '<small>'+esc(url)+'</small><textarea rows="2" maxlength="32000" spellcheck="false" aria-label="タイトルまたは抜粋" placeholder="タイトルまたは抜粋を入力"></textarea>'
-   row.querySelector('textarea').value=text
+   const field=row.querySelector('textarea')
+   field.value=text
+   field.oninput=()=>field.dataset.edited='true'
    row.querySelector('button').onclick=()=>{row.remove();count();info.textContent='候補から外しました。'}
    list.append(row)
   }
-  info.textContent=site+'・'+saved+'を'+(list.childElementCount-before)+'件追加しました。重複は除いています。'
+  info.textContent=site+'・'+saved+'を'+pending.size+'件追加。空欄を補完'+filled+'件、重複・登録済み'+(links.size-pending.size-filled)+'件。'
   count()
-  if(links.size)list.scrollTop=list.children[before].offsetTop-list.firstElementChild.offsetTop
+  if(pending.size)list.scrollTop=list.children[before].offsetTop-list.firstElementChild.offsetTop
  }
  input.focus()
 }
@@ -977,9 +998,128 @@ async function savePasted(){
  toast('新規'+added+'件、既存・重複'+(entries.length-removed-added)+'件、削除済み'+removed+'件')
 }
 
+function likesDialog(){
+ box('Xのいいねを取り込む',
+  '<p>Xのデータアーカイブを展開し、dataフォルダーの <b>like.js</b> を選んでください。分割されたlike-part1.jsなどもまとめて選べます。</p>'+
+  '<label>いいねのファイル（合計64MBまで）<input id="likes-files" type="file" accept=".js" multiple></label>'+
+  '<p class="note">ZIPやDMのファイルは不要です。件数を確認してからPCに保存します。XにもClaudeにも送信しません。</p>',
+  'preview-likes','件数を確認')
+}
+async function readLikes(file){
+ // Decode only the JSON array. Never run an archive as JavaScript.
+ const bytes=await file.arrayBuffer()
+ try{
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trim()
+  const prefix=/^window\.YTD\.like\.part\d+\s*=\s*/
+  if(!prefix.test(text))throw Error()
+  const records=JSON.parse(text.replace(prefix,'').replace(/;$/,''))
+  if(Array.isArray(records))return records
+ }catch{
+  throw Error('いいねの配列を読み取れません。展開したdataフォルダーのlike.jsを確認してください。')
+ }
+ throw Error('いいねのデータが配列ではありません。')
+}
+async function previewLikes(){
+ const input=$('likes-files')
+ const selection=input.files,files=Array.from(selection)
+ if(!files.length||files.some(f=>!/^like(?:-part\d+)?\.js$/.test(f.name)))
+  throw Error('like.jsまたはlike-part数字.jsだけを選んでください。')
+ if(files.reduce((n,f)=>n+f.size,0)>64000000)throw Error('合計64MB以内に分けて選んでください。')
+ progress('いいねを確認中…')
+ const posts=new Map()
+ let invalid=0,duplicates=0,missing=0,removed=0,known=0,updated=0
+ for(const file of files){
+  const records=await readLikes(file)
+  if(!input.isConnected||!modal.open||selection!==input.files)return
+  for(const entry of records){
+   const id=entry?.like?.tweetId,body=entry?.like?.fullText
+   if(typeof id!=='string'||!/^[1-9]\d{0,19}$/.test(id)){invalid++;continue}
+   const text=typeof body==='string'?body.trim():''
+   if(posts.has(id))duplicates++
+   if(!posts.get(id))posts.set(id,text)
+  }
+ }
+ const existing=new Map(state.items.map(item=>[item.key,item]))
+ const deleted=new Set(state.removed)
+ const changes=[]
+ const ids=Array.from(posts.keys())
+ for(let i=0;i<ids.length;i+=500){
+  if(!modal.open||!input.isConnected||selection!==input.files)return
+  const batch=ids.slice(i,i+500)
+  const urls=batch.map(id=>new URL('https://x.com/i/web/status/'+id))
+  const keys=await Promise.all(urls.map(keyFor))
+  for(const [j,key] of keys.entries()){
+   if(deleted.has(key)){removed++;continue}
+   const old=existing.get(key)
+   if(old){
+    if(old.saved.includes('いいね')){known++;continue}
+    changes.push({...old,saved:[...old.saved,'いいね']})
+    updated++
+    continue
+   }
+   const text=posts.get(batch[j])
+   if(!text){missing++;continue}
+   changes.push(await normalize({text,saved:'いいね'},urls[j],key))
+  }
+ }
+ if(!modal.open||!input.isConnected||selection!==input.files)return
+ const counts='新規'+(changes.length-updated)+'件、既存にいいねを追加'+updated+'件'
+ box('Xのいいねを確認',
+  '<p><b>'+counts+'</b></p><p>登録済み'+known+'件、重複'+duplicates+'件、削除済み'+removed+
+  '件、本文なし'+missing+'件、ID不備'+invalid+'件</p>'+
+  (changes.length?'<h3>保存する投稿の例（最大3件）</h3>'+changes.slice(0,3).map(x=>'<p>'+esc(x.text.slice(0,110))+'</p>').join('')+
+   '<p class="note">既存の本文・要約・星・履歴を維持します。保存中は画面を閉じないでください。</p>':
+   '<p>新たに保存する投稿はありません。</p>'),
+  changes.length?'save-likes':'','PCに保存')
+ if(changes.length){
+  const button=modal.querySelector('[data-act="save-likes"]')
+  button.changes=changes
+  modal.addEventListener('close',()=>{delete button.changes},{once:true})
+ }
+}
+async function saveLikes(changes){
+ progress('いいねを保存中…')
+ const indexes=new Map(state.items.map((item,i)=>[item.key,i]))
+ const encoder=new TextEncoder()
+ let added=0,done=0
+ const prevent=e=>e.preventDefault()
+ modal.addEventListener('cancel',prevent)
+ try{
+  // Keep each delta well below the server's 32 MiB request limit.
+  let fresh=[],bytes=0
+  for(const item of changes){
+   const index=indexes.get(item.key)
+   if(index===undefined){fresh.push(item);added++}
+   else state.items[index]=item
+   bytes+=encoder.encode(JSON.stringify(item)).length
+   done++
+   if(bytes<8000000&&done<changes.length)continue
+   state.items=fresh.concat(state.items)
+   fresh=[]
+   indexes.clear()
+   state.items.forEach((x,i)=>indexes.set(x.key,i))
+   box('いいねを保存中','<p>'+done+' / '+changes.length+'件を処理中です。画面を閉じないでください。</p>')
+   modal.querySelector('[data-act="close"]').disabled=true
+   await save()
+   bytes=0
+  }
+ }catch(error){
+  failed=true
+  box('保存が途中で止まりました',esc(error.message)+' 画面を再読み込みし、同じファイルを選び直してください。保存済みの投稿は重複しません。')
+  return false
+ }finally{
+  modal.removeEventListener('cancel',prevent)
+ }
+ changeView('feed')
+ box('いいねを保存しました','<p>新規'+added+'件、既存にいいねを追加'+(done-added)+'件</p>')
+ return true
+}
+
 function importDialog(){
  const content=demo?'<p>Xのブックマーク「読みやすいREADMEに必要な最初の一歩」を取り込みます。</p>':
- btn('paste','Zenn・Qiita・Xの保存一覧から貼り付ける','','btn primary')+
+ '<h3>Xから取り込む</h3><div class="row">'+btn('likes','いいねのアーカイブ','','btn primary')+
+ btn('bookmarks','ブックマークを貼り付ける')+'</div><div class="rule"></div>'+
+ btn('paste','Zenn・Qiita・Xの保存一覧から貼り付ける')+
  '<div class="rule"></div><h3>JSONファイルから取り込む</h3>'+
  '<p>保存情報のJSON配列を読み込みます。上限は2MBです。</p>'+
  '<input type="file" id="file" accept=".json,application/json">'+
@@ -1202,10 +1342,10 @@ function summaryLabel(x){
  const failure=x.summaryFailed?(x.summary?'再要約失敗・前回の要約　':'要約失敗・'):''
  return failure+(x.summary||'抜粋　'+x.text.slice(0,145))
 }
-function card(x){
+function card(x,terms){
  const marked=x.star?'お気に入りを解除':'お気に入りに登録'
  const badge=x.saved.length?'<small>'+esc(x.saved.join('・'))+'</small>':''
- const reason=mode==='feed'?priority(x,preference()):[]
+ const reason=mode==='feed'?priority(x,terms):[]
  const action=x.history.length?btn('show','調査結果','spark','text invest'):btn('research','調査する','spark','text invest')
  return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
   '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
@@ -1484,6 +1624,7 @@ async function sendAsk(){
  toast('会話履歴に回答を追加しました')
 }
 
+let cardLimit=100
 function render(){
  navigation()
  $('sources').hidden=false
@@ -1499,7 +1640,8 @@ function render(){
  const entries=base().filter(visible)
  const list=mode==='feed'?ranked(entries,terms):[...entries]
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
- if(!list.some(x=>x.key===active))active=list[0]?.key
+ const shown=list.slice(0,cardLimit)
+ if(!shown.some(x=>x.key===active))active=shown[0]?.key
  const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
  const range=shift(date,1-period)+' 〜 '+date
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
@@ -1509,7 +1651,8 @@ function render(){
  $('context').classList.toggle('signal',mode==='feed')
  if(mode==='feed')insight(list,terms)
  $('digest').innerHTML=digestView()
- $('list').innerHTML=(mode==='trend'?trendView(list):list.map(card).join(''))||
+ $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,terms)).join('')+
+  (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
   '<div class="empty"><b>表示できる項目がありません</b><p>取得元・日付・検索条件を変えてください。</p>'+
   btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import')+'</div>'
  detail(selected)
@@ -1641,6 +1784,7 @@ function options(x){
   btn('confirm','この項目を削除','trash','opt danger'))
 }
 function changeView(next){
+ cardLimit=100
  mode=next;source='';active=null;trendRoot=null;date=today
  window.scrollTo(0,0)
 }
@@ -1711,6 +1855,7 @@ async function action(act,x,b){
  else if(act.startsWith('period-')){period=+act.slice(7);trendRoot=null}
  else if(act.startsWith('topic-')){trendRoot=topic(+act.slice(6));researchBox(trendRoot)}
  else switch(act){
+ case 'more-cards':cardLimit+=100;break
  case 'status':return statusBox()
  case 'ask-review':return confirmAsk()
  case 'send-ask':await sendAsk();break
@@ -1756,6 +1901,10 @@ async function action(act,x,b){
  case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴と、この項目を使ったAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
  case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
  case 'import':return importDialog()
+ case 'likes':return likesDialog()
+ case 'preview-likes':return previewLikes()
+ case 'save-likes':if(!await saveLikes(b.changes))return;break
+ case 'bookmarks':return pasteDialog(true)
  case 'paste':return pasteDialog()
  case 'save-paste':await savePasted();break
  case 'load':case 'load-summary':await importFile(act==='load-summary');break
