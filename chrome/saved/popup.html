@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Tech Digest 保存一覧</title>
+<style>
+*{box-sizing:border-box}
+body{width:370px;margin:0;padding:20px;background:#111b2e;color:#e1ebff;font:14px/1.6 system-ui,sans-serif;color-scheme:dark}
+small{color:#63e2d0;font-weight:700;letter-spacing:.1em}
+h1{font-size:19px;margin:6px 0 12px}
+p{margin:10px 0;color:#bccae1;font-size:13px}
+button,input,select{width:100%;padding:9px;border-radius:8px;font:inherit;border:1px solid #405471;background:#0b1324;color:inherit}
+button{background:#66e3cc;color:#0b1825;font-weight:700;border:0;margin-top:12px;cursor:pointer}
+button:disabled{opacity:.5}
+summary{cursor:pointer}
+details{margin-top:16px;border-top:1px solid #30405d;padding-top:14px}
+label{display:block;margin-top:8px}
+#status{color:#7de7da;overflow-wrap:anywhere}
+#status:empty{display:none}
+</style>
+</head>
+<body>
+<small>TECH DIGEST</small>
+<h1 id="heading">保存一覧から取り込む</h1>
+<section id="source" hidden>
+<label>保存種別<select id="kind"></select></label>
+<p>このタブに読み込まれた記事のタイトルとURLを抽出します。PCに保存する前に、不要な候補を外せます。</p>
+<button id="extract">一覧から候補を表示</button>
+<details id="api" hidden>
+<summary>Qiita公式APIからストックを取得</summary>
+<p>一覧に表示されていない分も、1ページ100件ずつ取得できます。トークンはQiitaだけに送り、保存しません。</p>
+<label>読取用トークン（read_qiita）<input type="password" autocomplete="off" spellcheck="false" id="token"></label>
+<label>ページ（1〜100）<input type="number" id="page" min="1" max="100" value="1"></label>
+<button id="stocks">指定ページの候補を表示</button>
+</details>
+</section>
+<p id="status" role="status">開いているタブを確認中…</p>
+<script src="popup.js"></script>
+</body>
+</html>

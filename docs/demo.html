@@ -898,11 +898,12 @@ function copiedLinks(html,plain,site){
  }
  return links
 }
-function pasteDialog(bookmarks=false){
+function pasteDialog(bookmarks=false,incoming=null){
  const options=Object.entries(savedKinds).flatMap(([site,kinds])=>
   kinds.filter(kind=>kind!=='ホーム'&&kind!=='リスト').map(kind=>'<option>'+site+'・'+kind+'</option>')).join('')
  box('保存一覧から取り込む',
-  '<p>ログインしたサイトで記事名や投稿日時のリンクを含めて選択し、コピーしてください。</p>'+
+  (incoming?'<p>Chrome拡張から受け取った候補です。保存種別を確認し、一覧以外のリンクがあれば外してください。</p>':
+   '<p>ログインしたサイトで記事名や投稿日時のリンクを含めて選択し、コピーしてください。</p>')+
   '<label>コピー元と保存種別　<select id="paste-kind">'+options+'</select></label>'+
   '<label>ここに貼り付け（Ctrl+V）<textarea id="paste-input" rows="2" spellcheck="false" placeholder="候補は合計100件まで。貼り付けると下に表示されます"></textarea></label>'+
   '<p id="paste-info" role="status">保存種別を切り替えて続けて追加できます。</p>'+
@@ -930,7 +931,9 @@ function pasteDialog(bookmarks=false){
    return
   }
   const [site,saved]=$('paste-kind').value.split('・')
-  const links=copiedLinks(html,plain,site)
+  addCandidates(site,saved,copiedLinks(html,plain,site))
+ }
+ function addCandidates(site,saved,links){
   if(!links.size){
    info.textContent=site+'の原文リンクがありません。コピー元を確認するか、記事や投稿のURLを貼り付けてください。'
    return
@@ -971,7 +974,24 @@ function pasteDialog(bookmarks=false){
   count()
   if(pending.size)list.scrollTop=list.children[before].offsetTop-list.firstElementChild.offsetTop
  }
+ if(incoming){
+  $('paste-kind').value=incoming.site+'・'+incoming.kind
+  addCandidates(incoming.site,incoming.kind,incoming.links)
+ }
  input.focus()
+}
+function previewSavedArticles(site,kind,rows){
+ if(demo||failed||busy||modal.open||!['Zenn','Qiita'].includes(site)||!savedKinds[site].includes(kind))return false
+ if(!Array.isArray(rows)||!rows.length||rows.length>100)return false
+ const links=new Map()
+ for(const row of rows){
+  if(!Array.isArray(row)||typeof row[0]!=='string'||typeof row[1]!=='string')return false
+  const u=savedURL(row[0],site)
+  if(!u||u.protocol!=='https:'||!row[1].trim())return false
+  links.set(u.href,row[1].trim().slice(0,500))
+ }
+ pasteDialog(false,{site,kind,links})
+ return true
 }
 async function savePasted(){
  const list=$('paste-list')
@@ -2001,6 +2021,7 @@ async function init(){
   $('info').textContent='本人用・PCに保存'
   document.querySelector('[data-act=reset]').remove()
   loadState(await api('load'))
+  window.receiveSavedArticles=previewSavedArticles
   watchCollection()
   setInterval(refreshDaily,60000)
  }
