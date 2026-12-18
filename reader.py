@@ -235,7 +235,7 @@ def qiita_items(content):
     return {"items": items}
 
 
-def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None):
+def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None, check_length=False):
     deadline = time.monotonic() + 15
     origin = urlsplit(url).hostname
     for _ in range(5):
@@ -301,6 +301,9 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     raise TemporaryConnectionError("ページの読み込みが時間切れになりました。")
                 chunk = response.read1(min(16384, limit - len(content)))
                 if not chunk:
+                    # read1 can return EOF with bytes still due under Content-Length.
+                    if check_length and response.length:
+                        raise http.client.IncompleteRead(bytes(content), response.length)
                     break
                 content.extend(chunk)
             html = decode_body(content, response.getheader("Content-Encoding", ""), limit)
@@ -330,10 +333,12 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None):
+def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None, check_length=False):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
     request = {"url": url, "limited_hosts": list(limited_hosts), "qiita": qiita}
+    if check_length:
+        request["check_length"] = True
     with ExitStack() as stack:
         fds = ()
         if visited is not None:
@@ -372,7 +377,7 @@ def read_request(stream, *, feed):
     except RateLimited as error:
         return {"limited_host": error.host}
     except (OSError, http.client.HTTPException) as error:
-        temporary = (isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError))
+        temporary = (isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead))
                      or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
         return {"error": "公開ページへの接続に失敗しました。", "temporary": temporary}
     except ValueError as error:

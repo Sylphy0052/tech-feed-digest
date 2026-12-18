@@ -1,4 +1,5 @@
 """Direct feed collection with scripted HTTP responses and no external calls."""
+import http.client
 import io
 import json
 import socket
@@ -15,7 +16,7 @@ FULL_TEXT = "This is the full text of the published article."
 
 
 def response(content="", status=200, mime="text/html", location=""):
-    reply = Mock(status=status)
+    reply = Mock(status=status, length=None)
     reply.headers.get_content_type.return_value = mime
     reply.getheader.side_effect = lambda name, default=None: location if name == "Location" else default
     reply.read1.side_effect = [content.encode(), b""]
@@ -63,7 +64,8 @@ class FeedRetry(unittest.TestCase):
             return collect.collect(settings, dict(items=[], removed=[]), current, deleted)
 
     def test_recovery_uses_full_text_once_for_duplicate_links(self):
-        for error in (TimeoutError(), ConnectionResetError(), socket.gaierror(socket.EAI_AGAIN, "again")):
+        for error in (TimeoutError(), ConnectionResetError(), ConnectionRefusedError(),
+                      ConnectionAbortedError(), BrokenPipeError(), socket.gaierror(socket.EAI_AGAIN, "again")):
             with self.subTest(error=error):
                 result = self.fetch(feed("aa"), error, article())
                 self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a", 1, "/example/items/a"])
@@ -75,8 +77,30 @@ class FeedRetry(unittest.TestCase):
                 self.assertEqual(page["summary"], "summary " + FULL_TEXT)
                 self.assertEqual(result["sites"]["Qiita"]["errors"], "")
 
+    def test_interrupted_transfer_discards_partial_text_before_retry(self):
+        def transfer(header, body):
+            sock = Mock()
+            sock.makefile.return_value = io.BytesIO(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" + header + b"\r\n\r\n" + body)
+            reply = http.client.HTTPResponse(sock)
+            self.addCleanup(reply.close)
+            reply.begin()
+            return reply
+
+        partial = b'<div class="mdContent-inner">This partial text is long enough to summarize.'
+        full = f'<div class="mdContent-inner">{FULL_TEXT}</div>'.encode()
+        for header, prefix in ((b"Transfer-Encoding: chunked", b"1000\r\n"), (b"Content-Length: 4096", b"")):
+            with self.subTest(header=header):
+                result = self.fetch(feed("a"), transfer(header, prefix + partial),
+                                    transfer(b"Content-Length: %d" % len(full), full))
+                self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a", 1, "/example/items/a"])
+                self.assertEqual(self.sent, [FULL_TEXT])
+                self.assertEqual(result["items"][0]["text"], FULL_TEXT)
+                self.assertEqual(result["sites"]["Qiita"]["errors"], "")
+
     def test_second_failure_counts_only_final_reason(self):
         for second, reason in ((TimeoutError(), "公開ページへの接続に失敗しました。"),
+                               (http.client.IncompleteRead(b""), "公開ページへの接続に失敗しました。"),
                                (response(status=404), "ページを取得できません（HTTP 404）。")):
             with self.subTest(reason=reason):
                 result = self.fetch(feed("a"), ConnectionResetError(), second)

@@ -152,14 +152,14 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
         else:
             try:
                 try:
-                    body = preview(page["url"])
+                    body = preview(page["url"], check_length=True)
                 except TemporaryConnectionError:
                     sleep(1)
                     if not current():
                         return
                     if is_removed(page):
                         continue
-                    body = preview(page["url"])
+                    body = preview(page["url"], check_length=True)
                 if not article_url(site, body["url"]) or identify(body["url"]) != page["key"]:
                     raise ValueError("記事の転送先を確認できませんでした。")
                 if not body["text"].strip():
