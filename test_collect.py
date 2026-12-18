@@ -8,17 +8,20 @@ from unittest.mock import patch
 
 import app
 import collect
+import periods
 
 
 def article(name):
     url = "https://qiita.com/example/items/" + name
-    return dict(key=collect.identify(url), url=url, title=name, text=name, fullText=True)
+    return dict(key=collect.identify(url), url=url, title=name, text=name, fullText=True,
+                posted="2026-01-01T12:00+09:00")
 
 
 class FeedSummaries(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
+        self.replace(periods, "stamp", lambda: "2026-01-02 08:10")
         self.replace(app, "HOME", Path(home.name))
         self.replace(collect, "feed_pages", lambda *args, **kwargs: map(article, "abc"))
         self.replace(collect, "summarize", self.summarize)

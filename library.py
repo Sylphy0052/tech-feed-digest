@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import nullcontext
 
 from discovery import WebResearch, generate, public_sources
+from periods import article_day, cutoff
 
 EXCERPT_LIMIT = 700
 
@@ -44,7 +45,7 @@ def phrase_bonus(text, phrases):
     return sum(3 for phrase in phrases if phrase in text)
 
 
-def material(item, tokens, period, phrases=()):
+def material(item, tokens, period, day, phrases=()):
     title = item["title"]
     summary = item.get("summary", "")
     body = item.get("text", "")
@@ -53,13 +54,14 @@ def material(item, tokens, period, phrases=()):
     hits = {t: pos for t in tokens if (pos := folded.find(t)) >= 0}
     score = sum(3 for t in tokens if t in header) + len(hits)
     score += phrase_bonus(header, phrases) + phrase_bonus(folded, phrases)
-    source = dict(name=title, url=item["url"], kind="収集", date=item["date"], period=period)
+    source = dict(name=title, url=item["url"], kind="収集", date=day, period=period)
     return dict(text=summary[:900], body=body, hits=hits,
-                info=f'{item["s"]} {item["date"]} {title}', ref=source,
+                info=f'{item["s"]} {day} {title}', ref=source,
                 score=score, keys=[item["key"]])
 
 
-def records(items, groups, tokens, scan, *, hybrid_query=None, check=None, cache=None):
+def records(items, groups, tokens, scan, *, basis="posted", clock="08:00",
+            hybrid_query=None, check=None, cache=None):
     selected = []
     report = []
     # Reward contiguous matches without changing keyword-only results or excerpt selection.
@@ -79,7 +81,8 @@ def records(items, groups, tokens, scan, *, hybrid_query=None, check=None, cache
                     continue
             elif item["key"] in keys:
                 sites[item["s"]] += 1
-                rows.append(material(item, tokens, period, phrases))
+                day = article_day(item, basis, clock) or "投稿時刻不明"
+                rows.append(material(item, tokens, period, day, phrases))
             else:
                 continue
             for entry in item["history"]:
@@ -149,6 +152,7 @@ def answer(state, request, check, *, cache_path=None):
         storage = persistent_cache(cache_path, request["version"])
     with storage as cache:
         rows, report = records(state["items"], request["groups"], tokens, request["scan"],
+                               basis=request.get("basis", "acquired"), clock=cutoff(state.get("settings", {})),
                                hybrid_query=hybrid_query, check=check, cache=cache)
     keys = sorted({key for row in rows for key in row["keys"]})
     notice = ""

@@ -30,8 +30,12 @@ def posting_time(value):
     try:
         if len(value) == 10:
             return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
-        if not re.match(r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d", value):
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\.\d+)?"
+                            r"(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?", value):
             return ""
+        # Python 3.10 needs a colon in the offset and fixed-width fractions.
+        value = re.sub(r"\.\d+", "", value)
+        value = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", value)
         posted = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if posted.tzinfo:
             posted = posted.astimezone(JST)
