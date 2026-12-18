@@ -158,6 +158,12 @@ article .reason{color:#70d8c6;font-size:12px}
 #digest:not(:empty){margin-bottom:15px;border:1px solid var(--line);border-radius:10px;padding:13px 16px;background:#111e31}
 #digest .row{flex-wrap:wrap}
 #digest p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;line-height:1.85}
+.picks{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.picks b{font-size:13px;color:#91aaca}
+.pick{display:flex;width:100%;align-items:center;gap:12px;text-align:left;padding:8px;margin-top:3px;border:0;border-radius:6px;background:transparent;color:#dce9ff;font-size:14px}
+.pick:hover,.pick[aria-pressed=true]{background:#193447;color:#8ef3df}
+.pick span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pick small{max-width:40%;overflow-wrap:anywhere;color:#70d8c6}
 #ask-panel,.exchange{padding:20px;border:1px solid var(--line);background:#111b2e;border-radius:14px;margin-bottom:16px}
 #ask-panel{background:linear-gradient(135deg,#142a38,#151c35)}
 #ask-panel .row,.exchange .row{flex-wrap:wrap}
@@ -307,6 +313,7 @@ const data=[
     "user": "haru_dev",
     "time": "09:35",
     "title": "CSSのコンテナクエリで、再利用しやすいUIを作る",
+    "purposes": ["実装の工夫"],
     "summary": "カードを置いた領域の幅に応じてレイアウトを切り替える方法を紹介。サイドバーでもメイン領域でも、同じコンポーネントを使い回せます。",
     "tags": [
       "CSS",
@@ -366,6 +373,7 @@ const data=[
     "user": "mika_codes",
     "time": "08:47",
     "title": "レビューで見落としがちな「空の状態」の設計",
+    "purposes": ["活用事例"],
     "summary": "検索結果が0件のときと、初めてページを開いたときでは、次に必要な操作が違います。状況ごとに案内を変えるUIの例を紹介した投稿です。",
     "tags": [
       "UIデザイン",
@@ -423,6 +431,7 @@ const data=[
     "user": "yuki_web",
     "time": "07:52",
     "title": "画像の読み込みでレイアウトが動くのを防ぐ",
+    "purposes": ["実装の工夫"],
     "summary": "読み込み前に画像の表示領域を確保し、ページのずれを抑える方法を紹介します。",
     "tags": [
       "HTML",
@@ -1282,12 +1291,13 @@ function priority(x,terms){
  if(matches(x,state.settings.exclude).length)return []
  return matches(x,terms)
 }
-function ranked(list,terms){
+function feedRanking(list,terms){
  const weights=new Map(list.map(x=>[x,priority(x,terms)]))
  const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
  const published=x=>Object.values(official).includes(x.s)?x.posted||'':x.date
- return [...list].sort((a,b)=>score(b)-score(a)||published(b).localeCompare(published(a))||
+ const sorted=[...list].sort((a,b)=>score(b)-score(a)||published(b).localeCompare(published(a))||
   (b.date+b.time).localeCompare(a.date+a.time))
+ return {list:sorted,picks:digestPicks(sorted,weights)}
 }
 function sourceChoices(prefs,group){
  return Object.entries(group).map(([host,name])=>{
@@ -1529,7 +1539,49 @@ function digestInput(day){
  const label='全取得元の'+items.length+'件中'+ready.length+'件が対象・未要約'+(items.length-ready.length)+'件'
  return {ready,label,total:items.length,signature:JSON.stringify(items.map(x=>[x.key,x.summary,x.summaryFailed]))}
 }
-function digestView(){
+const practical=new Set(['精度改善','比較検証','活用事例','実装の工夫'])
+function pickReason(x,terms){
+ const subject=[x.title,...x.tags].join(' ').toLowerCase()
+ let best=null,words
+ for(const term of terms){
+  // Avoid matching "ai" inside "explain" when explaining a recommendation.
+  const short=/^[a-z0-9]{1,3}$/.test(term)
+  const main=short?subject.match(/[a-z0-9]+/g)?.includes(term):subject.includes(term)
+  if(short&&!main){
+   words??=searchable(x).match(/[a-z0-9]+/g)||[]
+   if(!words.includes(term))continue
+  }
+  const score=(state.settings.include.includes(term)?2:0)+(main?1:0)
+  if(!best||score>best.score)best={term,score}
+ }
+ return best
+}
+function digestPicks(list,weights){
+ const candidates=[]
+ for(const x of list){
+  if(!x.summary?.trim()||x.summaryFailed||!x.title.trim())continue
+  const purpose=(x.purposes??x.tags).find(t=>practical.has(t))
+  if(!purpose||!weights.get(x).length)continue
+  const reason=pickReason(x,weights.get(x))
+  if(reason)candidates.push({x,purpose,...reason})
+ }
+ const picks=[],seen=new Set()
+ for(const pick of candidates.sort((a,b)=>b.score-a.score)){
+  const title=pick.x.title.trim().toLowerCase()
+  if(seen.has(title))continue
+  seen.add(title)
+  picks.push(pick)
+  if(picks.length===3)break
+ }
+ return picks
+}
+function picksView(picks){
+ if(!picks.length)return ''
+ return '<div class="picks"><b>先に読む実践記事</b>'+picks.map(({x,term,purpose})=>
+  btn('show','<span>'+esc(x.title)+'</span><small>'+esc(term)+'・'+esc(purpose)+'</small>','','pick',
+   'data-pick="'+esc(x.key)+'" aria-pressed="'+(active===x.key)+'" title="'+esc(x.title)+'"')).join('')+'</div>'
+}
+function digestView(picks){
  if(digest&&digest.signature!==digestInput(digest.day).signature)digest=null
  if(mode!=='feed')return ''
  const {ready,label,total}=digestInput(date)
@@ -1538,7 +1590,7 @@ function digestView(){
  return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small><span class="fill"></span>'+
   btn('digest',summary?'作り直す':'作成する','','btn',ready.length?'':'disabled')+'</div>'+
   (!ready.length?'<small>本文や抜粋がある記事の「…」から個別に要約すると作成できます。</small>':'')+
-  (summary?'<p>'+esc(summary)+'</p>':'')
+  (summary?'<p>'+esc(summary)+'</p>':'')+picksView(picks)
 }
 function digestBox(){
  const {label}=digestInput(date)
@@ -1553,7 +1605,7 @@ async function makeDigest(){
  modal.close()
  if(digest?.day===day){
   digest=null
-  $('digest').innerHTML=digestView()
+  render()
  }
  progress('日別ダイジェストを作成中…')
  await writing
@@ -1701,10 +1753,10 @@ function render(){
  }
  const terms=preference()
  const entries=base().filter(visible)
- const list=mode==='feed'?ranked(entries,terms):[...entries]
+ const {list,picks}=mode==='feed'?feedRanking(entries,terms):{list:entries,picks:[]}
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
  const shown=list.slice(0,cardLimit)
- if(!shown.some(x=>x.key===active))active=shown[0]?.key
+ if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
  const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
  const range=shift(date,1-period)+' 〜 '+date
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
@@ -1713,7 +1765,7 @@ function render(){
   mode==='search'?esc(notice):mode==='feed'&&terms.length?'おすすめ順　'+esc(terms.join(' ・ ')):''
  $('context').classList.toggle('signal',mode==='feed')
  if(mode==='feed')insight(list,terms)
- $('digest').innerHTML=digestView()
+ $('digest').innerHTML=digestView(picks)
  $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,terms)).join('')+
   (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
   '<div class="empty"><b>表示できる項目がありません</b><p>取得元・日付・検索条件を変えてください。</p>'+
@@ -2037,7 +2089,8 @@ document.addEventListener('click',e=>{
  const button=e.target.closest('[data-act]')
  const card=e.target.closest('article[data-key]')
  if(!button&&(!card||e.target.closest('a')))return
- const item=card?[...state.items,...results].find(x=>x.key===card.dataset.key):focusedItem()
+ const key=button?.dataset.pick??card?.dataset.key
+ const item=key?[...state.items,...results].find(x=>x.key===key):focusedItem()
  dispatch(button?.dataset.act||'show',item,button)
 })
 document.addEventListener('keydown',e=>{
