@@ -1291,7 +1291,7 @@ function priority(x,terms){
  if(matches(x,state.settings.exclude).length)return []
  return matches(x,terms)
 }
-function feedRanking(list,terms){
+function rankFeedAndPickArticles(list,terms){
  const weights=new Map(list.map(x=>[x,priority(x,terms)]))
  const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
  const published=x=>Object.values(official).includes(x.s)?x.posted||'':x.date
@@ -1539,7 +1539,7 @@ function digestInput(day){
  const label='全取得元の'+items.length+'件中'+ready.length+'件が対象・未要約'+(items.length-ready.length)+'件'
  return {ready,label,total:items.length,signature:JSON.stringify(items.map(x=>[x.key,x.summary,x.summaryFailed]))}
 }
-const practical=new Set(['精度改善','比較検証','活用事例','実装の工夫'])
+const practicalPurposes=new Set(['精度改善','比較検証','活用事例','実装の工夫'])
 function pickReason(x,terms){
  const subject=[x.title,...x.tags].join(' ').toLowerCase()
  let best=null,words
@@ -1560,7 +1560,7 @@ function digestPicks(list,weights){
  const candidates=[]
  for(const x of list){
   if(!x.summary?.trim()||x.summaryFailed||!x.title.trim())continue
-  const purpose=(x.purposes??x.tags).find(t=>practical.has(t))
+  const purpose=(x.purposes??x.tags).find(t=>practicalPurposes.has(t))
   if(!purpose||!weights.get(x).length)continue
   const reason=pickReason(x,weights.get(x))
   if(reason)candidates.push({x,purpose,...reason})
@@ -1753,7 +1753,7 @@ function render(){
  }
  const terms=preference()
  const entries=base().filter(visible)
- const {list,picks}=mode==='feed'?feedRanking(entries,terms):{list:entries,picks:[]}
+ const {list,picks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
  const shown=list.slice(0,cardLimit)
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
@@ -2100,11 +2100,17 @@ document.addEventListener('keydown',e=>{
  }
 })
 $('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
+function labelList(value){
+ return (Array.isArray(value)?value:[value]).filter(t=>typeof t==='string')
+}
 function loadState(data){
  if(date===today&&!demo)date=now().slice(0,10)
  version=data.version
  if(data.state)state=data.state
  for(const item of state.items){
+  item.tags=labelList(item.tags)
+  // An absent purposes field identifies legacy articles with purposes in tags.
+  if(item.purposes!=null)item.purposes=labelList(item.purposes)
   if(item.members)item.summary=topicSummary(item.members)
   else if(item.url&&item.s.includes('.'))item.s=provider(new URL(item.url))
  }
