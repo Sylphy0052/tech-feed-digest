@@ -2,7 +2,9 @@
 import hashlib
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from threading import Event
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
@@ -174,7 +176,48 @@ def update_kind(old, page):
     return "same"
 
 
-def collect(settings, state, current, deleted=None, progress=None, *, new_only=False, checkpoint=None):
+class SummarySkipped(Exception):
+    """The article became ineligible while waiting for a CLI slot."""
+
+
+def summarize_batch(jobs, checkpoint, can_send):
+    """Save each answer as it arrives, but report results in feed order."""
+    stopped = Event()
+
+    def run(job):
+        page, change = job
+
+        def before_send():
+            if (can_send and not can_send(page["url"])) or stopped.is_set():
+                raise SummarySkipped
+
+        failure = None
+        try:
+            try:
+                page.update(summarize(page["text"], before_send=before_send))
+            except SummarySkipped:
+                return None
+            except ValueError as exc:
+                if isinstance(exc, UsageLimitError):
+                    stopped.set()
+                page["summaryFailed"] = True
+                failure = exc
+            finished = monotonic()
+            if checkpoint:
+                checkpoint(change or page, is_update=change is not None)
+            return finished, failure
+        except Exception:
+            stopped.set()
+            raise
+
+    if len(jobs) == 1:
+        return [run(jobs[0])]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(run, jobs))
+
+
+def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
+            checkpoint=None, can_send=None):
     started = monotonic()
     reports = {}
     total_summary_time = 0
@@ -212,6 +255,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         try:
             targets = subscriptions(settings, site)
         except ValueError as exc:
+            targets = {}
             failures["設定", str(exc)] += 1
             pages = ()
         else:
@@ -228,6 +272,37 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             else:
                 messages.append(f"{site} 検索語なしのため検索しませんでした。")
                 continue
+        save_article = checkpoint if targets else None
+        jobs = []
+
+        def flush_summaries():
+            nonlocal summary_time, summaries, summary_count, stop_reason, count, updated
+            notify("要約中")
+            start = monotonic()
+            finished = start
+            answers = summarize_batch(jobs, save_article, can_send if save_article else None)
+            for (page, change), answer in zip(jobs, answers):
+                if answer is None:
+                    if change is None:
+                        added.remove(page)
+                        count -= 1
+                    else:
+                        changes.remove(change)
+                        updated -= 1
+                    continue
+                end, failure = answer
+                finished = max(finished, end)
+                if failure:
+                    stage = "、".join(page.get("sources", [])) + " 要約"
+                    summary_failures[stage.strip(), str(failure)] += 1
+                    if isinstance(failure, UsageLimitError):
+                        stop_reason = str(failure)
+                summaries += 1
+                summary_count += 1
+            summary_time += finished - start
+            jobs.clear()
+            notify("取得中")
+
         for page in pages:
             fetched += 1
             page_count += 1
@@ -265,31 +340,22 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 page.setdefault("user", "")
             page.update(s=site, summary="", tags=[], summaryFailed=False,
                         excerpt=bool(page["text"]) and not page["fullText"])
-            if page["text"]:
-                notify("要約中")
-                summary_start = monotonic()
-                try:
-                    page.update(summarize(page["text"]))
-                except ValueError as exc:
-                    stage = "、".join(page.get("sources", [])) + " 要約"
-                    summary_failures[stage.strip(), str(exc)] += 1
-                    page["summaryFailed"] = True
-                    if isinstance(exc, UsageLimitError):
-                        stop_reason = str(exc)
-                summary_time += monotonic() - summary_start
-                summaries += 1
-                summary_count += 1
-                notify("取得中")
             if old:
                 change.update(before=revision(old), page=page)
                 updated += 1
             else:
                 added.append(page)
                 count += 1
-            if targets and checkpoint:
-                checkpoint(change or page, is_update=change is not None)
+            if page["text"]:
+                jobs.append((page, change))
+                if not save_article or len(jobs) == 2:
+                    flush_summaries()
+            elif save_article:
+                save_article(change or page, is_update=change is not None)
             if stop_reason:
                 break
+        if jobs:
+            flush_summaries()
         elapsed = monotonic() - site_start
         total_summary_time += summary_time
         reason = failure_report(failures)
