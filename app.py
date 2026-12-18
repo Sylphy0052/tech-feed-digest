@@ -258,11 +258,13 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
     def current():
         nonlocal checked_version
         snapshot = store("load", {})
-        checked_version = snapshot["version"]
         latest = snapshot["state"]
         removed.update(latest["removed"])
         saved = latest["settings"] if terms is not None else latest["settings"].get("daily")
-        return saved == settings
+        if saved != settings:
+            return False
+        checked_version = snapshot["version"]
+        return True
 
     query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
     if hourly:
@@ -271,6 +273,17 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
     def deleted(url):
         return seen_before(url, removed)
 
+    def can_send(url):
+        # A summary may have waited for a CLI slot. Keep the collector's
+        # checked_version unchanged so each checkpoint still checks for edits.
+        if deleted(url):
+            return False
+        if store("version", {})["version"] == checked_version:
+            return True
+        latest = store("load", {})["state"]
+        return (latest["settings"].get("daily") == settings
+                and not seen_before(url, set(latest["removed"])))
+
     def checkpoint(entry, is_update):
         if entry["key"] not in removed:
             store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
@@ -278,7 +291,8 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
 
     try:
         result = collect(query, state, current, deleted, publish_progress, new_only=hourly,
-                         checkpoint=checkpoint if scheduled else None)
+                         checkpoint=checkpoint if scheduled else None,
+                         can_send=can_send if scheduled else None)
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
             collect_past(state, settings, result, current, deleted, publish_progress)
         return result
