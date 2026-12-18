@@ -5,9 +5,12 @@ import json
 import socket
 import ssl
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import app
 import collect
 import reader
 
@@ -40,9 +43,10 @@ def run_reader(args, *, input, **kwargs):
 
 
 class FeedRetry(unittest.TestCase):
-    def fetch(self, *replies, site="Qiita", current=lambda: True, deleted=None, waiting=None):
+    def fetch(self, *replies, site="Qiita", current=lambda: True, deleted=None, waiting=None, settings=None):
         kind = "qiitaTags" if site == "Qiita" else "zennTopics"
-        settings = dict(sites=[site], terms=[], exclude=[], feeds=[dict(kind=kind, name="python", limit=5)])
+        if settings is None:
+            settings = dict(sites=[site], terms=[], exclude=[], feeds=[dict(kind=kind, name="python", limit=5)])
         self.events = []
         self.sent = []
 
@@ -76,6 +80,7 @@ class FeedRetry(unittest.TestCase):
                 self.assertEqual(page["text"], FULL_TEXT)
                 self.assertEqual(page["summary"], "summary " + FULL_TEXT)
                 self.assertEqual(result["sites"]["Qiita"]["errors"], "")
+                self.assertIn("再試行1件・うち回復1件", result["sites"]["Qiita"]["details"])
 
     def test_interrupted_transfer_discards_partial_text_before_retry(self):
         def transfer(header, body):
@@ -98,6 +103,46 @@ class FeedRetry(unittest.TestCase):
                 self.assertEqual(result["items"][0]["text"], FULL_TEXT)
                 self.assertEqual(result["sites"]["Qiita"]["errors"], "")
 
+    def test_retry_counts_survive_reload_without_changing_previous_history(self):
+        result = self.fetch(feed("abbc"), article(), TimeoutError(), article(), TimeoutError(), TimeoutError())
+        self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a", "/example/items/b",
+                                       1, "/example/items/b", "/example/items/c", 1, "/example/items/c"])
+        self.assertCountEqual(self.sent, [FULL_TEXT, FULL_TEXT, "excerpt c"])
+        old = dict(stamp="2026-01-01 08:00", message="取得1件")
+        settings = dict(sites=["Qiita"], terms=[], exclude=[],
+                        feeds=[dict(kind="qiitaTags", name="python", limit=5)])
+        state = dict(settings=dict(daily=settings), items=[], removed=[], runs=[old],
+                     siteStatus=dict(Qiita=dict(lastSuccess=old["stamp"])))
+        with tempfile.TemporaryDirectory() as home, patch.object(app, "HOME", Path(home)):
+            app.store("save", dict(version=0, state=state))
+            app.store("daily", dict(settings=settings, today="2026-01-02", result=result))
+            saved = app.store("load", {})["state"]
+        latest = saved["siteStatus"]["Qiita"]
+        self.assertFalse(latest["success"])
+        self.assertEqual(latest["lastSuccess"], old["stamp"])
+        expected = "取得失敗1件・再試行2件・うち回復1件"
+        self.assertIn(expected, latest["details"])
+        self.assertIn(expected, saved["runs"][0]["message"])
+        self.assertEqual(saved["runs"][1:], [old])
+
+    def test_retry_counts_are_separate_for_each_site(self):
+        settings = dict(sites=["Qiita", "Zenn"], terms=[], exclude=[], feeds=[
+            dict(kind="qiitaTags", name="python", limit=1),
+            dict(kind="zennTopics", name="python", limit=1)])
+        replies = [feed("a"), TimeoutError(), article(),
+                   feed("b", "https://zenn.dev/example/articles/"), article("znc")]
+        result = self.fetch(*replies, settings=settings)
+        self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a", 1, "/example/items/a",
+                                       "/topics/python/feed", "/example/articles/b"])
+        self.assertIn("再試行1件・うち回復1件", result["sites"]["Qiita"]["details"])
+        self.assertIn("再試行0件・うち回復0件", result["sites"]["Zenn"]["details"])
+        self.assertTrue(all(report["success"] for report in result["sites"].values()))
+
+    def test_invalid_second_response_is_not_a_recovery(self):
+        result = self.fetch(feed("a"), TimeoutError(), response(status=302, location="/example/items/b"), article())
+        self.assertEqual(self.sent, ["excerpt a"])
+        self.assertIn("取得失敗1件・再試行1件・うち回復0件", result["sites"]["Qiita"]["details"])
+
     def test_second_failure_counts_only_final_reason(self):
         for second, reason in ((TimeoutError(), "公開ページへの接続に失敗しました。"),
                                (http.client.IncompleteRead(b""), "公開ページへの接続に失敗しました。"),
@@ -117,7 +162,7 @@ class FeedRetry(unittest.TestCase):
                 result = self.fetch(feed("a"), failure)
                 self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a"])
                 self.assertEqual(self.sent, ["excerpt a"])
-                self.assertIn("取得失敗1件", result["sites"]["Qiita"]["details"])
+                self.assertIn("取得失敗1件・再試行0件・うち回復0件", result["sites"]["Qiita"]["details"])
 
     def test_wrong_redirect_target_does_not_retry(self):
         result = self.fetch(feed("a"), response(status=302, location="/example/items/b"), article())
@@ -135,7 +180,8 @@ class FeedRetry(unittest.TestCase):
                 self.assertEqual(self.events, expected + ([1, "/example/articles/a"] if retry else []))
                 self.assertEqual(self.sent, ["excerpt a", "excerpt b"])
                 self.assertEqual(result["limitedSites"], ["Zenn"])
-                self.assertIn("取得失敗2件", result["sites"]["Zenn"]["details"])
+                counts = "再試行1件・うち回復0件" if retry else "再試行0件・うち回復0件"
+                self.assertIn("取得失敗2件・" + counts, result["sites"]["Zenn"]["details"])
 
     def test_settings_changed_during_wait_stops_collection(self):
         settings = {"enabled": True}
@@ -143,6 +189,7 @@ class FeedRetry(unittest.TestCase):
         self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a", 1])
         self.assertEqual(result["items"], [])
         self.assertEqual(self.sent, [])
+        self.assertIn("再試行0件・うち回復0件", result["sites"]["Qiita"]["details"])
 
     def test_deletion_during_wait_skips_only_deleted_article(self):
         removed = set()
@@ -152,6 +199,7 @@ class FeedRetry(unittest.TestCase):
         self.assertEqual(self.sent, [FULL_TEXT])
         self.assertEqual([page["url"] for page in result["items"]], ["https://qiita.com/example/items/b"])
         self.assertEqual(result["sites"]["Qiita"]["errors"], "")
+        self.assertIn("再試行0件・うち回復0件", result["sites"]["Qiita"]["details"])
 
     def test_feed_itself_is_not_retried(self):
         result = self.fetch(TimeoutError())

@@ -250,6 +250,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
 
         notify("取得中")
         failures = Counter()
+        retry_counts = Counter()
         if not current():
             return None
         try:
@@ -261,7 +262,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         else:
             if targets:
                 pages = feed_pages(site, targets, identify, removed, failures, current, deleted=deleted,
-                                   expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds)
+                                   expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
+                                   retry_counts=retry_counts)
             elif terms:
                 try:
                     pages = candidates(site, " OR ".join(terms), removed, failures, current)
@@ -360,8 +362,11 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         total_summary_time += summary_time
         reason = failure_report(failures)
         outcome = "中断" if stop_reason else ("取得失敗" if reason else "取得成功")
+        retry_details = (f"・再試行{retry_counts['attempted']}件・うち回復{retry_counts['recovered']}件"
+                         if targets else "")
         details = (f"取得{fetched}件（新着{count}件・更新{updated}件・重複{duplicates}件）"
-                   f"・取得失敗{failures.total()}件・要約{summaries}件（失敗{summary_failures.total()}件）"
+                   f"・取得失敗{failures.total()}件{retry_details}"
+                   f"・要約{summaries}件（失敗{summary_failures.total()}件）"
                    f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
         errors = "、".join(filter(None, (reason, failure_report(summary_failures))))
         reports[site] = dict(stamp=stamp(), success=not failures and not stop_reason,
