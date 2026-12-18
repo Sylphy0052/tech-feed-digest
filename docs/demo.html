@@ -859,6 +859,10 @@ function savedURL(value,site){
 function xStatus(url){
  return url.match(/\/status\/(\d+)(?:[/?#]|$)/)?.[1]
 }
+function xPlaceholder(url,text){
+ const id=xStatus(url)
+ return id&&text==='Xの投稿 '+id
+}
 function copiedLinks(html,plain,site){
  const links=new Map()
  function add(href,text){
@@ -971,7 +975,8 @@ function pasteDialog(bookmarks=false,incoming=null){
    const identity=id+' '+saved
    const field=known.get(identity)
    if(field){
-    if(text&&!field.value.trim()&&!field.dataset.edited&&!fills.has(field))fills.set(field,text)
+    const replaceable=!field.value.trim()||(site==='X'&&xPlaceholder(url,field.value)&&!xPlaceholder(url,text))
+    if(text&&replaceable&&!field.dataset.edited&&!fills.has(field))fills.set(field,text)
     continue
    }
    if(!pending.get(identity)?.text)pending.set(identity,{site,saved,url,text:text||old?.title||''})
@@ -1028,6 +1033,14 @@ async function savePasted(){
   return {url:row.dataset.url,saved:row.dataset.saved,text:field.value.trim()}
  })
  if(!rows.length)return
+ // Different kinds for the same new post share one excerpt after merging.
+ const excerpts=new Map()
+ for(const row of rows){
+  if(provider(new URL(row.url))==='X'&&!xPlaceholder(row.url,row.text))excerpts.set(xStatus(row.url),row.text)
+ }
+ for(const row of rows){
+  if(xPlaceholder(row.url,row.text))row.text=excerpts.get(xStatus(row.url))||row.text
+ }
  if(new Blob([JSON.stringify(rows)]).size>2000000)throw Error('2MB以内に分けて保存してください。')
  progress('取り込み中…')
  const entries=await Promise.all(rows.map(row=>normalize(row,publicURL(row.url))))
