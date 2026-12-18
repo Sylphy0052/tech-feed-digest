@@ -887,13 +887,11 @@ function copiedLinks(html,plain,site){
    }
   }
  }
- const hasLinks=links.size>0
+ // A copied range can mix linked cards and plain URL lines. Only the first
+ // URL of a line is the source; later URLs belong to the excerpt.
  for(const line of plain.split(/\r?\n/)){
-  const urls=line.match(/https?:\/\/[^\s]+/gi)||[]
-  for(const url of urls){
-   if(hasLinks&&!links.has(savedURL(url,site)?.href))continue
-   add(url,urls.length===1?line.replace(url,''):'')
-  }
+  const source=line.match(/^\s*(https?:\/\/\S+)(?:\s+(.*))?$/i)
+  if(source)add(source[1],source[2]||'')
  }
  return links
 }
