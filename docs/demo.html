@@ -113,6 +113,9 @@ aside .label,footer small{border-color:var(--line);color:var(--muted)}
 aside .label{margin:21px 0 9px}aside footer{padding-top:14px}
 main{margin-left:201px;gap:22px;padding:24px 26px 45px;grid-template-columns:minmax(0,1fr) clamp(345px,29vw,465px)}
 .toolbar{margin-bottom:15px}
+#excerpt-filter[hidden]{display:none}
+#excerpt-filter{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px;cursor:pointer}
+#excerpt-only{accent-color:var(--blue);width:16px;height:16px;margin:0;cursor:pointer}
 .date,article,#detail,.empty,dialog{background:#111b2e;border-color:var(--line)}
 .date{background:#101a2a}
 article,#detail{box-shadow:0 6px 32px #03060e20;border-radius:14px}
@@ -258,7 +261,9 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 <aside><nav aria-label="表示内容" id="nav"></nav><div class="label">取得元</div><nav aria-label="取得元" id="sources"></nav><footer><button class="run-now" data-act="run-now">調査実行</button><button data-act="settings">取得設定</button>
 <button data-act="reset">デモをリセット</button><small><span id="info">サンプルデータを使用<br>再読み込みでリセット</span></small></footer></aside>
 <main>
-<section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span><div id="dates"></div></div>
+<section><div class="row toolbar"><h1 id="title"></h1><span class="count" id="count"></span><span class="fill"></span>
+<label id="excerpt-filter"><input type="checkbox" id="excerpt-only">抜粋のみ</label>
+<div id="dates"></div></div>
 <div id="context"></div><div id="digest" aria-live="polite"></div>
 <div id="ask-panel" hidden>
  <div class="row"><b id="ask-heading">新しい質問</b><span class="fill"></span>
@@ -684,13 +689,15 @@ function meta(x){
   (x.members?'':posted?' · 投稿 '+esc(posted):' · 投稿日時不明')
 }
 function visible(x){return !source||x.s===source}
+function hasSummary(x){return Boolean(x.summary?.trim())&&!x.summaryFailed}
 function base(){
  if(mode==='ask')return state.items.filter(x=>!x.members)
  if(mode==='star')return state.items.filter(x=>x.star)
  if(mode==='spark')return state.items.filter(x=>x.history.length)
  if(mode==='search')return results
  if(mode==='trend')return state.items.filter(x=>!x.members&&x.date<=date&&x.date>shift(date,-period))
- return state.items.filter(x=>!x.members&&x.date===date)
+ const excerptOnly=$('excerpt-only').checked
+ return state.items.filter(x=>!x.members&&x.date===date&&(!excerptOnly||x.excerpt===true&&hasSummary(x)))
 }
 function navigation(){
  if(!demo)today=now().slice(0,10)
@@ -701,6 +708,7 @@ function navigation(){
  $('sources').innerHTML=sources.map((s,i)=>btn('site-'+i,(logos[s]?logo(s):ico('layers'))+
   '<span class="domain">'+esc(s||'すべて')+'</span>'+
   '<span>'+entries.filter(x=>!s||s===x.s).length+'</span>','',s===source?'active':'')).join('')
+ $('excerpt-filter').hidden=mode!=='feed'
  $('dates').innerHTML=['feed','trend'].includes(mode)?'<div class="date">'+
   square('prev','left','前日','')+btn('days',dateLabel(date),'cal','')+square('next','right','翌日','',date===today?'disabled':'')+'</div>':''
  $('title').textContent=mode==='feed'?(date===today?'今日のフィード':'フィード'):navNames[mode]||'検索結果'
@@ -1535,7 +1543,7 @@ function isNewOrStored(x){return !state.removed.includes(x.key)}
 let digest=null
 function digestInput(day){
  const items=state.items.filter(x=>!x.members&&x.date===day)
- const ready=items.filter(x=>x.summary?.trim()&&!x.summaryFailed)
+ const ready=items.filter(hasSummary)
  const label='全取得元の'+items.length+'件中'+ready.length+'件が対象・未要約'+(items.length-ready.length)+'件'
  return {ready,label,total:items.length,signature:JSON.stringify(items.map(x=>[x.key,x.summary,x.summaryFailed]))}
 }
@@ -1559,7 +1567,7 @@ function pickReason(x,terms){
 function digestPicks(list,weights){
  const candidates=[]
  for(const x of list){
-  if(!x.summary?.trim()||x.summaryFailed||!x.title.trim())continue
+  if(!hasSummary(x)||!x.title.trim())continue
   const purpose=(x.purposes??x.tags).find(t=>practicalPurposes.has(t))
   if(!purpose||!weights.get(x).length)continue
   const reason=pickReason(x,weights.get(x))
@@ -1901,6 +1909,7 @@ function options(x){
 }
 function changeView(next){
  cardLimit=100
+ $('excerpt-only').checked=false
  mode=next;source='';active=null;trendRoot=null;date=today
  window.scrollTo(0,0)
 }
@@ -2099,6 +2108,7 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.selected')?.focus({preventScroll:true})
  }
 })
+$('excerpt-only').onchange=render
 $('finder').onsubmit=e=>{e.preventDefault();dispatch('search')}
 function labelList(value){
  return (Array.isArray(value)?value:[value]).filter(t=>typeof t==='string')
