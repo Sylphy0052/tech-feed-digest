@@ -11,6 +11,8 @@ function feed(items){
  const elements=Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g),([,id])=>[id,{
   value:'',checked:false,previousElementSibling:{},classList:{toggle(){}},setAttribute(){}
  }]))
+ elements.basis={}
+ elements.month={}
  elements.modal.showModal=()=>{elements.modal.open=true}
  elements.modal.close=()=>{elements.modal.open=false}
  elements.context.querySelector=()=>({getContext(){},isConnected:false})
@@ -26,6 +28,7 @@ function feed(items){
  `,{document,calls,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
+  posted:app.shift(app.today,-daysAgo)+'T07:30+09:00',
   url:'https://example.invalid/'+key,text:'本文',summary:'要約',tags:['活用事例'],
   saved:[],history:[],...fields
  }))
@@ -230,4 +233,83 @@ test('全件対象外でも開けて、要約後に開き直すと最新の内�
  assert.match(digest.innerHTML,/対象外0件/)
  assert.doesNotMatch(digest.innerHTML,/data-act="digest-exclusions"/)
  assert.deepEqual(ui.calls,[])
+})
+
+test('投稿の境界をカレンダー、フィード、話題、ダイジェストと質問で共有する',async()=>{
+ const ui=feed([
+  {key:'early',posted:'2026-12-16T07:59:59+09:00'},
+  {key:'start',posted:'2026-12-15T23:00Z',s:'Qiita'},
+  {key:'end',posted:'2026-12-17T07:59+09:00',summaryFailed:true},
+  {key:'next',posted:'2026-12-17T08:00+09:00'},
+  {key:'unknown',posted:'2026-12-17T08:00'},
+  {key:'day',posted:'2026-12-16'},
+  {key:'missing',posted:''}
+ ])
+ const before=JSON.stringify(ui.state)
+ assert.deepEqual(ui.cards(),['end','start'])
+ assert.match(ui.elements.sources.innerHTML,/Qiita<\/span><span>1件?<\/span>/)
+ assert.deepEqual(Array.from(ui.digestInput(ui.today).ready,x=>x.key),['start'])
+ await ui.action('days')
+ const {modal,basis}=ui.elements
+ assert.match(modal.innerHTML,/2026-12-17分 2件/)
+ assert.match(modal.innerHTML,/2026-12-18分 1件 進行中/)
+ await ui.action('jump',null,{dataset:{day:'2026-12-18'}})
+ assert.deepEqual(ui.cards(),['next'])
+ await ui.action('prev')
+ await ui.site('Qiita')
+ await ui.action('days')
+ assert.match(modal.innerHTML,/2026-12-17分 1件/)
+ await ui.action('jump',null,{dataset:{day:'2026-12-17'}})
+ assert.deepEqual(ui.cards(),['start'])
+ await ui.site('')
+ await ui.action('mode-trend')
+ const html=ui.elements.list.innerHTML
+ assert.match(html,/前期 1件 → 今期 2件/)
+ for(const key of ['start','end','early'])assert.ok(html.includes('AI '+key))
+ assert.doesNotMatch(html,/AI (unknown|next|missing|day)/)
+ await ui.action('mode-ask')
+ ui.elements['ask-from'].value=ui.elements['ask-to'].value=ui.today
+ ui.elements['ask-compare'].checked=true
+ assert.deepEqual(Array.from(ui.askGroups(),g=>Array.from(g.keys)),[['start','end'],['early']])
+ await ui.action('mode-feed')
+ await ui.action('unknown')
+ assert.deepEqual(ui.cards().sort(),['day','missing','unknown'])
+ assert.equal(ui.elements.digest.innerHTML,'')
+ basis.onchange({target:{value:'acquired'}})
+ assert.equal(ui.cards().length,7)
+ assert.equal(ui.digestInput(ui.today).total,7)
+ assert.equal(JSON.stringify(ui.state),before)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('深夜をまたぐ投稿と時刻変更を保存済みデータに反映する',async()=>{
+ const ui=feed([
+  {key:'before',posted:'2026-12-16T23:59:59+09:00'},
+  {key:'midnight',posted:'2026-12-17T00:00+09:00'},
+  {key:'later',posted:'2026-12-17T08:29+09:00'},
+  {key:'at',posted:'2026-12-17T08:30+09:00'}
+ ])
+ assert.deepEqual(ui.cards(),['midnight','before'])
+ ui.state.settings.daily.time='08:30'
+ ui.render()
+ assert.deepEqual(ui.cards(),['later','midnight','before'])
+ await ui.action('next')
+ assert.deepEqual(ui.cards(),['at'])
+ delete ui.state.settings.daily
+ ui.render()
+ assert.deepEqual(ui.cards(),['at','later'])
+ assert.deepEqual(ui.calls,[])
+})
+
+test('質問で開始日だけ指定したときは進行中の期間までを対象とする',async()=>{
+ const ui=feed([
+  {key:'open',posted:'2026-12-17T08:00:00.1+0900'},
+  {key:'later',posted:'2026-12-18T08:00+09:00'},
+  {key:'unknown',posted:''}
+ ])
+ await ui.action('mode-ask')
+ ui.elements['ask-from'].value=ui.today
+ assert.deepEqual(Array.from(ui.askGroups()[0].keys),['open'])
+ ui.elements['ask-from'].value=''
+ assert.deepEqual(Array.from(ui.askGroups()[0].keys),['open','later','unknown'])
 })

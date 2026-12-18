@@ -27,7 +27,8 @@ def response(content="", status=200, mime="text/html", location=""):
 
 
 def feed(names, prefix="https://qiita.com/example/items/"):
-    entries = "".join(f"<entry><link href='{prefix}{name}'/><summary>excerpt {name}</summary></entry>"
+    entries = "".join(f"<entry><published>2026-01-01T09:00+09:00</published>"
+                      f"<link href='{prefix}{name}'/><summary>excerpt {name}</summary></entry>"
                       for name in names)
     return response(f"<feed>{entries}</feed>", mime="application/atom+xml")
 
@@ -59,7 +60,8 @@ class FeedRetry(unittest.TestCase):
             self.sent.append(text)
             return dict(summary="summary " + text, tags=[])
 
-        with (patch("reader.subprocess.run", side_effect=run_reader),
+        with (patch("periods.stamp", return_value="2026-01-02 08:10"),
+              patch("reader.subprocess.run", side_effect=run_reader),
               patch("reader.address"), patch("reader.socket.create_connection"),
               patch("reader.ssl.create_default_context"), patch("reader.http.client.HTTPConnection") as conn,
               patch("feeds.sleep", side_effect=wait), patch("collect.summarize", side_effect=summarize)):

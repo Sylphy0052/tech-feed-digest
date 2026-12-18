@@ -2,11 +2,11 @@
 import re
 from collections import Counter
 from email.utils import parsedate_to_datetime
-from itertools import islice
 from time import sleep
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
+from periods import posting_day
 from reader import RateLimited, TemporaryConnectionError, posting_time, prefer_posted, preview, stamp
 
 SOURCES = {
@@ -86,32 +86,55 @@ def qiita_items_page(encoded_tag, page, limit):
     return preview(api, qiita=True)["items"]
 
 
-def feed_entries(site, url, limit, expanded, current):
+def feed_entries(site, url, limit, expanded, current, period, observed):
     xml = preview(url, feed=True)["xml"]
     seen = set()
-    for entry in parse_feed(site, xml):
-        if expanded and entry["url"] in seen:
-            continue
+
+    def eligible(entry):
+        day = posting_day(entry["posted"], period.clock)
+        if day:
+            observed.add(day)
+            if not period.contains(day):
+                return False
+        if entry["url"] in seen:
+            return False
         seen.add(entry["url"])
-        yield entry
+        return True
+
+    for entry in parse_feed(site, xml):
+        if eligible(entry):
+            yield entry
         if len(seen) >= limit:
             return
     prefix = "https://qiita.com/tags/"
-    if not expanded or not url.startswith(prefix) or not current():
+    if not expanded or not url.startswith(prefix):
         return
     tag = url[len(prefix):-len("/feed")]
-    for item in qiita_items_page(tag, 1, limit):
-        link = article_url(site, item["url"])
-        if not link or link in seen:
-            continue
-        seen.add(link)
-        yield dict(item, url=link, posted=posting_time(item["posted"]), fullText=False,
-                   user=urlsplit(link).path.split("/")[1])
-        if len(seen) >= limit:
+    # A historical request can skip several pages of newer posts.
+    size = 100 if period.historical else limit
+    for number in range(1, 11 if period.historical else 2):
+        if not current():
+            return
+        rows = qiita_items_page(tag, number, size)
+        older = False
+        for item in rows:
+            link = article_url(site, item["url"])
+            if not link:
+                continue
+            entry = dict(item, url=link, posted=posting_time(item["posted"]), fullText=False,
+                         user=urlsplit(link).path.split("/")[1])
+            if eligible(entry):
+                yield entry
+            if len(seen) >= limit:
+                return
+            day = posting_day(entry["posted"], period.clock)
+            if day and day < period.first:
+                older = True
+        if len(rows) < size or older:
             return
 
 
-def feed_pages(site, targets, identify, removed, failures, current, *, expanded=False,
+def feed_pages(site, targets, identify, removed, failures, current, *, period, observed, expanded=False,
                limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None):
     def is_removed(page):
         return page["key"] in removed or (deleted and deleted(page["url"]))
@@ -125,9 +148,9 @@ def feed_pages(site, targets, identify, removed, failures, current, *, expanded=
         if not current():
             return
         try:
-            entries = feed_entries(site, url, limit, expanded, current)
+            entries = feed_entries(site, url, limit, expanded, current, period, observed)
             date, clock = stamp().split()
-            for entry in islice(entries, limit):
+            for entry in entries:
                 key = identify(entry["url"])
                 if key in removed:
                     continue

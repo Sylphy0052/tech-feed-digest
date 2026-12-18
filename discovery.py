@@ -290,7 +290,7 @@ def daily_digest(summaries, check_version):
         combined = []
         for start in range(0, len(summaries), 10):
             result = generate(
-                '同じ日に取得した記事や投稿の要約を統合し、主な話題と具体的な内容を'
+                '同じ期間の記事や投稿の要約を統合し、主な話題と具体的な内容を'
                 '日本語の3〜5行でまとめてください。無関係な話題を結び付けず、'
                 '資料にない事実は加えないでください。{"summary":"..."}',
                 summaries[start:start + 10], before_send=check_version)

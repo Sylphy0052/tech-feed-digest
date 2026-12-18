@@ -5,22 +5,24 @@ from urllib.parse import quote, urlsplit
 from collect import identify, known_keys
 from discovery import UsageLimitError, summarize
 from feeds import article_url, qiita_items_page, subscriptions
-from reader import RateLimited, preview, stamp
+from periods import posting_day
+from reader import RateLimited, posting_time, prefer_posted, preview, stamp
 
 
 DAILY_LIMIT = 5
 PAGE_SIZE = 100
 
 
-def candidates(encoded_tag, cursor, first, known):
+def candidates(encoded_tag, cursor, known):
     # Keep the rest of this page stable even when new posts change page boundaries.
     urls = cursor.get("pending", [])
-    next_page = cursor.get("page", first)
+    next_page = cursor.get("page", 1)
     if not urls:
         page = next_page
         rows = qiita_items_page(encoded_tag, page, PAGE_SIZE)
         urls = [row["url"] for row in rows]
-        next_page = page + 1 if len(rows) == PAGE_SIZE and page < 100 else first
+        cursor["posted"] = {article_url("Qiita", row["url"]): posting_time(row["posted"]) for row in rows}
+        next_page = page + 1 if len(rows) == PAGE_SIZE and page < 100 else 1
     pending = {}
     for url in urls:
         link = article_url("Qiita", url)
@@ -31,11 +33,11 @@ def candidates(encoded_tag, cursor, first, known):
     return cursor["pending"]
 
 
-def collect_past(state, settings, result, current, deleted, progress):
+def collect_past(state, settings, result, current, deleted, progress, period):
     if (settings.get("backfill") is not True or settings.get("expanded") is not True
             or "Qiita" not in settings["sites"] or result["stopReason"]):
         return
-    tags = {f["name"]: f["limit"] for f in settings.get("feeds", []) if f["kind"] == "qiitaTags"}
+    tags = [f["name"] for f in settings.get("feeds", []) if f["kind"] == "qiitaTags"]
     if not tags or not current():
         return
     try:
@@ -44,9 +46,8 @@ def collect_past(state, settings, result, current, deleted, progress):
         # The regular pass already reported the invalid subscription.
         return
     previous = state.get("qiitaHistory", {})
-    order = list(tags)
     last = previous.get("lastTag")
-    tag = order[(order.index(last) + 1) % len(order)] if last in tags else order[0]
+    tag = tags[(tags.index(last) + 1) % len(tags)] if last in tags else tags[0]
     cursors = {name: dict(previous.get("cursors", {}).get(name, {})) for name in tags}
     cursor = cursors[tag]
     label = f"Qiita 過去記事「{tag}」"
@@ -65,11 +66,9 @@ def collect_past(state, settings, result, current, deleted, progress):
         progress(dict(site=label, index=1, total=1, stage=stage, started=started,
                       fetched=fetched, summaries=count))
 
-    # Only a full-size regular subscription covers the entire first API page.
-    first_history_page = 2 if tags[tag] == PAGE_SIZE else 1
     notify("取得中")
     try:
-        pending = candidates(encoded_tag, cursor, first_history_page, known)
+        pending = candidates(encoded_tag, cursor, known)
     except ValueError as exc:
         errors.append(f"一覧取得失敗（{exc}）")
         pending = []
@@ -82,6 +81,7 @@ def collect_past(state, settings, result, current, deleted, progress):
             pending.append(url)
             retried.add(url)
 
+    unknown = 0
     for url in pending[:DAILY_LIMIT]:
         if not current():
             return
@@ -106,6 +106,14 @@ def collect_past(state, settings, result, current, deleted, progress):
         if deleted(url) or any(t in text for t in settings["exclude"]):
             pending.remove(url)
             continue
+        page["posted"] = prefer_posted(page.get("posted", ""), cursor.get("posted", {}).get(url, ""))
+        day = posting_day(page["posted"], period.clock)
+        if not day:
+            result["undated"][identify(url)] = dict(s="Qiita", title=page["title"], url=url, posted=page["posted"])
+            unknown += 1
+        if not day or day >= period.first:
+            pending.remove(url)
+            continue
         notify("要約中")
         try:
             page.update(summarize(page["text"]))
@@ -126,6 +134,8 @@ def collect_past(state, settings, result, current, deleted, progress):
         count += 1
 
     cursor["retry"] = [url for url in pending if url in retried]
+    dates = cursor.get("posted", {})
+    cursor["posted"] = {url: dates[url] for url in pending if url in dates}
     result["stamp"] = stamp()
-    details = f"{label} 追加{count}件・候補残り{len(pending)}件"
-    result["message"] = "通常取得 " + result["message"] + " / " + "　".join([details, *errors])
+    details = f"{label} 追加{count}件・投稿時刻不明{unknown}件・候補残り{len(pending)}件"
+    result["message"] = result["message"] + " / " + "　".join([details, *errors])

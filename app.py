@@ -15,6 +15,7 @@ from feeds import SOURCES
 from reader import JST, prefer_posted, preview
 from notebook import destination, draft
 from library import answer
+from periods import article_day, collection_period, cutoff
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -112,6 +113,10 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     if saved != settings or (today and state.get("lastDaily") == today):
         return None
     updated = apply_articles(state, result)
+    if result.get("undated"):
+        state.setdefault("undated", {}).update(result["undated"])
+    for key in result.get("dated", ()):
+        state.get("undated", {}).pop(key, None)
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     if hourly:
         label = "フィード新着確認"
@@ -240,6 +245,10 @@ def store(command, payload):
             if persist_vectors(previous) and not persist_vectors(state):
                 invalidate_passages = True
             discard_pending(db, previous, state)
+        # An import, recovery or deletion can also resolve a previously undated candidate.
+        if state.get("undated"):
+            for key in known_keys(state).intersection(state["undated"]):
+                del state["undated"][key]
         if invalidate_passages or persist_vectors(state):
             db.execute("CREATE TABLE IF NOT EXISTS passage_cache (key BLOB PRIMARY KEY, data BLOB) WITHOUT ROWID")
         if invalidate_passages:
@@ -266,7 +275,7 @@ def daily_terms(prefs):
     return [term for term in daily["terms"] if term in prefs.get("include", [])]
 
 
-def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False):
+def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False, daily=None, selection=None):
     removed = set(state["removed"])
     checked_version = None
 
@@ -281,6 +290,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
         checked_version = snapshot["version"]
         return True
 
+    period = collection_period(state["settings"], daily=daily, hourly=hourly, selection=selection)
     query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
     if hourly:
         query.update(sites=feed_sites(settings), terms=[], expanded=False)
@@ -305,11 +315,11 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
                                      checked_version=checked_version))
 
     try:
-        result = collect(query, state, current, deleted, publish_progress, new_only=hourly,
+        result = collect(query, state, current, deleted, publish_progress, new_only=hourly, period=period,
                          checkpoint=checkpoint if scheduled else None,
                          can_send=can_send if scheduled else None)
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
-            collect_past(state, settings, result, current, deleted, publish_progress)
+            collect_past(state, settings, result, current, deleted, publish_progress, period)
         return result
     finally:
         publish_progress(None)
@@ -368,7 +378,7 @@ def collect_due(settings, today):
     if state["settings"].get("daily") != settings or (today and state.get("lastDaily") == today):
         return None
     hourly = today is None
-    result = collect_saved(state, settings, hourly=hourly, scheduled=True)
+    result = collect_saved(state, settings, hourly=hourly, scheduled=True, daily=today)
     if result:
         return dict(settings=settings, today=today, result=result, hourly=hourly)
     return None
@@ -413,10 +423,18 @@ def from_saved_data(command, payload):
         cache_path = HOME / "feed.sqlite" if persist_vectors(state) else None
         result = answer(state, payload, check_version, cache_path=cache_path)
     else:
-        summaries = [x["summary"] for x in state["items"]
-                     if x["date"] == payload["date"] and not x.get("members")
-                     and x.get("summary", "").strip() and not x.get("summaryFailed")]
-        result = {"summary": daily_digest(summaries, check_version)}
+        # Tabs opened before the posting calendar confirmed acquisition dates.
+        basis = payload.get("basis", "acquired")
+        clock = cutoff(state.get("settings", {}))
+        date_key = payload["date"]
+        if not date_key:
+            raise ValueError("日付を選択してください。")
+        ready = [x for x in state["items"]
+                 if not x.get("members") and article_day(x, basis, clock) == date_key
+                 and x.get("summary", "").strip() and not x.get("summaryFailed")]
+        if "keys" in payload and payload["keys"] != [x["key"] for x in ready]:
+            raise ValueError("対象記事が一致しません。再読み込みしてからやり直してください。")
+        result = {"summary": daily_digest([x["summary"] for x in ready], check_version)}
     check_version()
     return result
 
@@ -443,12 +461,14 @@ def api(command, payload):
             state = store("load", {})["state"]
             immediate = "current" in payload
             if not immediate and "daily" not in payload:
-                return collect(payload, state, lambda: True)
+                return collect(payload, state, lambda: True,
+                               period=collection_period(state["settings"], selection=payload.get("period")))
             prefs = state and state["settings"]
             settings = prefs if immediate else prefs and prefs.get("daily")
             if not settings or settings != payload["current" if immediate else "daily"]:
                 raise ValueError("取得設定が変わりました。再読み込みしてください。")
-            result = collect_saved(state, settings, payload["terms"] if immediate else None)
+            result = collect_saved(state, settings, payload["terms"] if immediate else None,
+                                   selection=payload.get("period"))
             if result is None:
                 raise ValueError("設定が変更されたため調査を停止しました。")
             return store("manual", dict(settings=settings, today=None, result=result, immediate=immediate))

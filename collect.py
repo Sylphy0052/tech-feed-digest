@@ -11,7 +11,8 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from discovery import (OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import feed_pages, subscriptions
-from reader import preview, stamp
+from periods import collection_period, posting_day
+from reader import prefer_posted, preview, stamp
 
 
 def legacy_key(url):
@@ -217,7 +218,9 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
-            checkpoint=None, can_send=None):
+            checkpoint=None, can_send=None, period=None):
+    period = period or collection_period(state.get("settings", {}), hourly=new_only)
+    undated, dated = {}, set()
     started = monotonic()
     reports = {}
     total_summary_time = 0
@@ -228,7 +231,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     expanded = settings.get("expanded") is True
     search_limit = 10 if expanded else 2
     terms = settings["terms"][:8]
-    while terms and len(" OR ".join(terms)) > QUERY_LIMIT:
+    bounds = period.search_bounds
+    while terms and len(" OR ".join(terms) + bounds) > QUERY_LIMIT:
         terms.pop()
     removed = known_keys(state) if new_only else set(state["removed"])
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
@@ -251,6 +255,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         notify("取得中")
         failures = Counter()
         retry_counts = Counter()
+        observed = set()
+        unknown = 0
         if not current():
             return None
         try:
@@ -263,16 +269,16 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             if targets:
                 pages = feed_pages(site, targets, identify, removed, failures, current, deleted=deleted,
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
-                                   retry_counts=retry_counts)
+                                   retry_counts=retry_counts, period=period, observed=observed)
             elif terms:
                 try:
-                    pages = candidates(site, " OR ".join(terms), removed, failures, current)
+                    pages = candidates(site, " OR ".join(terms) + bounds, removed, failures, current)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
                     pages = ()
             else:
-                messages.append(f"{site} 検索語なしのため検索しませんでした。")
+                messages.append(f"{site} 検索語なしのため指定期間は未確認です。")
                 continue
         save_article = checkpoint if targets else None
         jobs = []
@@ -313,14 +319,25 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             if key in processed:
                 continue
             old = existing.get(key)
-            if not old and not targets and count >= search_limit:
-                continue
             body = (page["title"] + " " + page["text"]).lower()
             if any(t in body for t in settings["exclude"]):
                 continue
             if not current():
                 return None
             if deleted and deleted(page["url"]):
+                continue
+            posted = prefer_posted(old.get("posted") if old else "", page.get("posted", ""))
+            day = posting_day(posted, period.clock)
+            if day:
+                observed.add(day)
+                dated.add(key)
+            else:
+                unknown += 1
+                if not old:
+                    undated[key] = dict(s=site, title=page["title"], url=page["url"], posted=posted)
+            if not period.contains(day):
+                continue
+            if not old and not targets and count >= search_limit:
                 continue
             processed.add(key)
             change = None
@@ -368,15 +385,29 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                    f"・取得失敗{failures.total()}件{retry_details}"
                    f"・要約{summaries}件（失敗{summary_failures.total()}件）"
                    f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
+        scope = "配信" if targets else "検索結果"
+        details += (f"・投稿時刻不明{unknown}件・{period.coverage(observed)}"
+                    f"（{scope}と件数上限の範囲内。確認した日にも未取得の記事があり得ます）")
         errors = "、".join(filter(None, (reason, failure_report(summary_failures))))
         reports[site] = dict(stamp=stamp(), success=not failures and not stop_reason,
                              outcome=outcome, errors=errors, details=details)
         messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
+            for skipped in settings["sites"][index:]:
+                messages.append(f"{skipped} 中断のため指定期間は未確認です。")
             break
     elapsed = monotonic() - started
     totals = (f"取得{page_count}件・要約{summary_count}件・計{elapsed:.1f}秒"
               f"（取得等{elapsed - total_summary_time:.1f}秒・要約{total_summary_time:.1f}秒）")
-    return {"items": added, "changes": changes, "message": " / ".join([totals, *messages]),
+    past = 0
+    if period.historical:
+        past = sum(posting_day(item["posted"], period.clock) < period.closed for item in added)
+    kind = "新着確認" if new_only else "通常取得"
+    counts = f"{kind} 追加{len(added) - past}件"
+    if period.historical:
+        counts += f"・過去記事 追加{past}件"
+    totals = f"{counts}　{period.label}　" + totals
+    return {"items": added, "changes": changes, "undated": undated, "dated": sorted(dated),
+            "message": " / ".join([totals, *messages]),
             "stamp": stamp(), "stopReason": stop_reason, "sites": reports,
             "limitedSites": sorted(limited_sites), "failedFeeds": sorted(failed_feeds)}

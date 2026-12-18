@@ -1,0 +1,215 @@
+"""Posting windows with isolated storage, simulated feeds and recorded outbound calls."""
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import app
+import library
+from periods import collection_period, posting_day
+
+
+def url(name):
+    return "https://qiita.com/example/items/" + name
+
+
+def feed(rows):
+    entries = "".join(f"<entry><link href='{url(name)}'/><title>{name}</title>"
+                      f"<published>{posted}</published><updated>2026-12-19T06:00Z</updated></entry>"
+                      for name, posted in rows.items())
+    return "<feed>" + entries + "</feed>"
+
+
+class PostingPeriods(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.replace("app.HOME", Path(home.name))
+        self.clock = self.replace("periods.stamp", return_value="2026-12-19 08:10")
+        self.replace("app.time.time", return_value=datetime(2026, 12, 19, 8, 10, tzinfo=app.JST).timestamp())
+        self.rows = dict(early="2026-12-18T07:59:59+09:00", start="2026-12-17T23:00Z",
+                         end="2026-12-19T07:59+09:00", next="2026-12-19T08:00+09:00",
+                         naive="2026-12-18T19:00", missing="", day="2026-12-18")
+        self.body = {}
+        self.replace("feeds.preview", side_effect=self.preview)
+        self.sent = []
+        self.replace("collect.summarize", side_effect=self.summarize)
+        self.settings = dict(sites=["Qiita"], feeds=[dict(kind="qiitaTags", name="python", limit=10)],
+                             time="08:00", terms=[], exclude=[], expanded=True, publicTermsOnly=True)
+        self.pages = self.replace("feeds.qiita_items_page", return_value=[])
+        state = dict(items=[], removed=[], runs=[], settings=dict(daily=self.settings))
+        app.store("save", dict(state=state, version=0))
+
+    def replace(self, target, *args, **kwargs):
+        patcher = patch(target, *args, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def preview(self, link, **kwargs):
+        if kwargs.get("feed"):
+            return dict(xml=feed(self.rows))
+        name = link.rsplit("/", 1)[1]
+        return dict(url=link, title=name, fullText=True, text=self.body.get(name, name))
+
+    def summarize(self, text, before_send):
+        before_send()
+        self.sent.append(text)
+        return dict(summary="summary " + text, tags=[])
+
+    def saved(self):
+        return app.store("load", {})["state"]
+
+    def test_late_daily_and_next_hourly_partition_the_boundary(self):
+        due = app.due_settings()
+        self.assertEqual(due, (self.settings, "2026-12-19"))
+        app.store("daily", app.collect_due(*due))
+        self.assertCountEqual(self.sent, ["start", "end"])
+        saved = self.saved()
+        self.assertCountEqual([x["title"] for x in saved["items"]], ["start", "end"])
+        self.assertCountEqual([x["title"] for x in saved["undated"].values()], ["day", "naive", "missing"])
+        self.assertIn("2026-12-18 08:00", saved["runs"][0]["message"])
+        self.assertNotIn("text", next(iter(saved["undated"].values())))
+        self.sent.clear()
+        result = app.collect_saved(saved, self.settings, hourly=True, scheduled=True)
+        self.assertEqual(self.sent, ["next"])
+        self.assertEqual(result["items"][0]["title"], "next")
+
+    def test_resolved_candidates_do_not_linger_after_import_or_deletion(self):
+        app.store("daily", app.collect_due(*app.due_settings()))
+        snapshot = app.store("load", {})
+        state = snapshot["state"]
+        keys = {row["title"]: key for key, row in state["undated"].items()}
+        state["items"].append(dict(key=keys["day"], url=url("day")))
+        state["removed"].append(keys["naive"])
+        app.store("save", snapshot)
+        self.assertEqual(list(self.saved()["undated"]), [keys["missing"]])
+
+    def test_hourly_then_daily_and_manual_preserve_first_fetch_and_history(self):
+        self.clock.return_value = "2026-12-18 18:30"
+        self.rows = {"start": self.rows["start"]}
+        result = app.collect_saved(self.saved(), self.settings, hourly=True, scheduled=True)
+        app.store("daily", dict(settings=self.settings, today=None, hourly=True, result=result))
+        snapshot = app.store("load", {})
+        snapshot["state"]["items"][0].update(star=True, history=[dict(question="Q")], date="2026-12-18")
+        app.store("save", snapshot)
+        self.clock.return_value = "2026-12-19 08:10"
+        app.store("daily", app.collect_due(*app.due_settings()))
+        self.assertEqual(self.sent, ["start"])
+        self.body["start"] = "updated"
+        result = app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-18", last="2026-12-19")))
+        self.assertEqual((result["added"], result["updated"]), (0, 1))
+        item, = self.saved()["items"]
+        self.assertTrue(item["star"])
+        self.assertEqual(item["history"], [dict(question="Q")])
+        self.assertEqual(item["date"], "2026-12-18")
+        self.assertEqual(item["summary"], "summary updated")
+        self.assertEqual(self.sent, ["start", "updated"])
+
+    def test_earlier_month_pages_past_newer_posts_and_keeps_partial_results(self):
+        first_page = [dict(url=url(str(i)), title=str(i), text="text", posted=self.rows["next"]) for i in range(100)]
+        self.pages.side_effect = [first_page, [dict(url=url("past"), title="past", text="text",
+                                                    posted="2026-11-18T23:00Z")]]
+        self.rows = {}
+        request = dict(daily=self.settings, period=dict(first="2026-11-20", last="2026-12-18"))
+        app.api("collect", request)
+        self.assertEqual(self.sent, ["past"])
+        self.assertEqual(self.pages.call_count, 2)
+        self.assertIn("未確認の日 2026-11-21〜2026-12-18", self.saved()["runs"][0]["message"])
+        self.assertIn("過去記事 追加1件", self.saved()["runs"][0]["message"])
+        self.pages.side_effect = ValueError("配信エラー")
+        self.rows["other"] = "2026-12-04T12:00+09:00"
+        app.api("collect", request)
+        self.assertEqual(self.sent, ["past", "other"])
+        site = self.saved()["siteStatus"]["Qiita"]
+        self.assertFalse(site["success"])
+        self.assertIn("未確認", site["details"])
+        self.assertIn("配信エラー", site["errors"])
+
+    def test_public_results_are_checked_locally_even_when_search_ignores_dates(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(feeds=[], terms=["Python"])
+        app.store("save", snapshot)
+        hits = [dict(url=url(k)) for k in self.rows]
+        search = self.replace("collect.search", return_value=hits)
+
+        def preview(link):
+            name = link.split("/")[-1]
+            return dict(self.preview(link), posted=self.rows[name])
+
+        self.replace("collect.preview", side_effect=preview)
+        app.api("collect", dict(daily=settings, period=dict(first="2026-12-18", last="2026-12-19")))
+        search.assert_called_once_with("Python after:2026-12-16 before:2026-12-20", "Qiita")
+        self.assertCountEqual(self.sent, ["early", "start", "end"])
+        self.assertIn("通常取得 追加2件・過去記事 追加1件", self.saved()["runs"][0]["message"])
+        self.assertEqual(len(self.saved()["undated"]), 3)
+
+    def test_optional_history_uses_creation_time_and_excludes_current_window(self):
+        snapshot = app.store("load", {})
+        snapshot["state"]["settings"]["daily"]["backfill"] = True
+        snapshot["state"]["settings"]["daily"]["feeds"][0]["limit"] = 100
+        app.store("save", snapshot)
+        self.rows = {"start": self.rows["start"]}
+        history = self.replace("backfill.qiita_items_page", return_value=[
+            dict(url=url("old"), posted="2026-12-01T12:00Z"),
+            dict(url=url("future"), posted="2026-12-19T08:01+09:00"),
+            dict(url=url("unknown"), posted="2026-12-14")])
+        self.replace("backfill.preview", side_effect=self.preview)
+        summarize = self.replace("backfill.summarize", return_value=dict(summary="old", tags=[]))
+        app.store("daily", app.collect_due(*app.due_settings()))
+        history.assert_called_once_with("python", 1, 100)
+        summarize.assert_called_once_with("old")
+        self.assertEqual(self.sent, ["start"])
+        saved = self.saved()
+        self.assertCountEqual([x["title"] for x in saved["items"]], ["start", "old"])
+        self.assertIn("通常取得 追加1件", saved["runs"][0]["message"])
+        self.assertIn("過去記事「python」 追加1件", saved["runs"][0]["message"])
+        self.assertEqual([x["title"] for x in saved["undated"].values()], ["unknown"])
+
+    def test_invalid_range_stops_before_access(self):
+        for first, last in [("2026-12-20", "2026-12-19"), ("2026-12-19", "2026-12-21")]:
+            with self.assertRaises(ValueError):
+                app.api("collect", dict(daily=self.settings, period=dict(first=first, last=last)))
+        self.assertEqual(self.sent, [])
+        self.pages.assert_not_called()
+
+    def test_saved_dates_digest_and_question_do_not_rewrite_items(self):
+        snapshot = app.store("load", {})
+        entries = [dict(date="2026-12-18", posted=value, key=name, title=name, url=url(name), s="Qiita",
+                        text=name, tags=[], history=[], summary=name, summaryFailed=name=="end")
+                   for name, value in self.rows.items()]
+        snapshot["state"]["items"] = entries
+        version = app.store("save", snapshot)["version"]
+        digest = self.replace("app.daily_digest", return_value="digest")
+        app.api("digest", dict(version=version, date="2026-12-19", basis="posted"))
+        self.assertEqual(digest.call_args.args[0], ["start"])
+        app.api("digest", dict(version=version, date="2026-12-18", basis="acquired"))
+        self.assertCountEqual(digest.call_args.args[0], ["start", "early", "next", "naive", "missing", "day"])
+        confirmed = digest.call_args.args[0]
+        app.api("digest", dict(version=version, date="2026-12-18"))
+        self.assertEqual(digest.call_args.args[0], confirmed)
+        digest.reset_mock()
+        with self.assertRaises(ValueError):
+            app.api("digest", dict(version=version, date="2026-12-19", basis="posted", keys=["other"]))
+        digest.assert_not_called()
+        with patch.object(library, "answer_points", return_value=[]) as answer:
+            app.api("answer", dict(version=version, question="記事は？", scan=True, basis="posted",
+                                   groups=[dict(keys=["start", "end"], label="対象")]))
+        rows = answer.call_args.args[0]
+        self.assertEqual([(r["keys"], r["ref"]["date"]) for r in rows],
+                         [(["start"], "2026-12-19"), (["end"], "2026-12-19")])
+        with patch.object(library, "answer_points", return_value=[]) as answer:
+            app.api("answer", dict(version=version, question="旧画面", scan=True,
+                                   groups=[dict(keys=["start"], label="対象")]))
+        self.assertEqual(answer.call_args.args[0][0]["ref"]["date"], "2026-12-18")
+        self.assertEqual(self.saved()["items"], entries)
+
+    def test_custom_cutoff_and_year_change(self):
+        self.assertEqual(posting_day("2026-12-31T23:29:59Z", "08:30"), "2027-01-01")
+        self.assertEqual(posting_day("2026-12-31T23:30:00Z", "08:30"), "2027-01-02")
+        self.assertEqual(posting_day("2026-12-18T08:00:00.1+0900", "08:00"), "2026-12-19")
+        self.assertEqual(collection_period({}).clock, "08:00")
+        self.assertEqual(collection_period(dict(daily=dict(time="08:30")), hourly=True).first, "2026-12-19")
+        for posted in ("2026-12-19", "2026-12-19T08:00", "2026-02-29T01:00Z", "2026-01-01T12:00+01:60"):
+            self.assertEqual(posting_day(posted, "08:00"), "")
