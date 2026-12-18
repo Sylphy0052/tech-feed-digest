@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import time
+from datetime import datetime, timedelta
 from threading import Lock, Thread
 from backfill import collect_past
 from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before
@@ -11,7 +12,7 @@ from pathlib import Path
 from discovery import (OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
                        investigate, search, summarize)
 from feeds import SOURCES
-from reader import prefer_posted, preview, stamp
+from reader import JST, prefer_posted, preview
 from notebook import destination, draft
 from library import answer
 
@@ -25,6 +26,7 @@ DIGEST_LOCK = Lock()
 ANSWER_LOCK = Lock()
 PROGRESS_LOCK = Lock()
 _active_collection = None
+_schedule_cache = (None, None)
 
 
 def publish_progress(snapshot):
@@ -34,15 +36,28 @@ def publish_progress(snapshot):
 
 
 def collection_status(payload):
+    global _schedule_cache
     with PROGRESS_LOCK:
         active = _active_collection
     if active:
         active = dict(active, seconds=int(time.monotonic() - active["started"]))
     response = dict(active=active)
-    if "version" in payload and store("version", {})["version"] != payload["version"]:
+    if "version" not in payload:
+        return response
+    # The open dialog polls frequently. Keep only scheduling inputs between writes.
+    version = store("version", {})["version"]
+    key, inputs = _schedule_cache
+    if key != (HOME, version) or version != payload["version"]:
         saved = store("load", {})
         state = saved["state"] or {}
-        response.update(version=saved["version"], sites=state.get("siteStatus", {}), runs=state.get("runs", []))
+        inputs = {k: state[k] for k in ("settings", "lastDaily", "lastFeedCheck") if k in state}
+        _schedule_cache = (HOME, saved["version"]), inputs
+        if saved["version"] != payload["version"]:
+            response.update(version=saved["version"], sites=state.get("siteStatus", {}), runs=state.get("runs", []))
+    if active or COLLECTION_LOCK.locked():
+        response["schedule"] = dict(state="running")
+    else:
+        response["schedule"] = next_collection(inputs, time.time())
     return response
 
 
@@ -302,22 +317,41 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False)
 
 def feed_sites(settings):
     kinds = {feed["kind"] for feed in settings.get("feeds", [])}
-    return [site for site in settings["sites"]
+    return [site for site in settings.get("sites", [])
             if any(kind in kinds for kind, _, _ in SOURCES.get(site, ()))]
 
 
-def due_settings():
-    state = store("load", {})["state"]
-    settings = state and state["settings"].get("daily")
+def next_collection(state, now):
+    prefs = state.get("settings", {})
+    settings = prefs.get("daily")
     if not settings:
-        return None
-    today, clock = stamp().split()
-    if clock >= settings["time"] and state.get("lastDaily") != today:
-        if daily_terms(state["settings"]) or settings.get("feeds"):
-            return settings, today
-    if (settings.get("expanded") is True and feed_sites(settings)
-            and time.time() - state.get("lastFeedCheck", 0) >= 3600):
-        return settings, None
+        return dict(state="disabled")
+    feeds = feed_sites(settings)
+    if not settings.get("sites") or not (feeds or daily_terms(prefs)):
+        return dict(state="paused")
+
+    current = datetime.fromtimestamp(now, JST)
+    hour, minute = map(int, settings["time"].split(":"))
+    daily = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if state.get("lastDaily") == current.date().isoformat():
+        daily += timedelta(days=1)
+    kind, due = "daily", daily.timestamp()
+    # Daily takes priority on a tie and whenever both jobs are overdue.
+    if now < due and settings.get("expanded") is True and feeds:
+        last = state.get("lastFeedCheck")
+        if not last:
+            return dict(state="waiting", kind="feed", at=None)
+        if last + 3600 < due:
+            kind, due = "feed", last + 3600
+    return dict(state="waiting" if now >= due else "scheduled", kind=kind,
+                at=datetime.fromtimestamp(due, JST).strftime("%Y-%m-%d %H:%M"))
+
+
+def due_settings():
+    state = store("load", {})["state"] or {}
+    plan = next_collection(state, time.time())
+    if plan["state"] == "waiting":
+        return state["settings"]["daily"], plan["at"][:10] if plan["kind"] == "daily" else None
     return None
 
 
