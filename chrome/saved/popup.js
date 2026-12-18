@@ -102,8 +102,12 @@ async function start(){
    let rows
    if(useApi)rows=await stocks()
    else{
-    const [page]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:titles,args:[origin]})
-    rows=page?.result||[]
+    try{
+     const [page]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:titles,args:[origin]})
+     rows=page?.result||[]
+    }catch{
+     throw Error('保存一覧を読み取れません。タブを開き直して拡張機能を押してください。')
+    }
    }
    const links=candidates(rows,origin)
    if(!links.length)throw Error(useApi?'このページには記事がありません。':'記事が見つかりません。保存一覧を開くか、手動の貼り付けをお試しください。')
@@ -115,7 +119,7 @@ async function start(){
     $('status').textContent='本人用画面に渡せません。WSLでTech Digestを起動し、127.0.0.1:8765を開けることを確認してください。'
    }
   }catch(error){
-   $('status').textContent=useApi?error.message:'保存一覧を読み取れません。タブを開き直して拡張機能を押してください。'
+   $('status').textContent=error.message
   }finally{
    $('extract').disabled=$('stocks').disabled=$('kind').disabled=false
   }
