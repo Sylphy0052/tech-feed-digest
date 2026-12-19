@@ -254,6 +254,14 @@ dialog:has(#run-log){width:760px;max-height:84vh}
 #daily-grid td.missing{color:var(--muted);text-align:center}
 #daily-info:not(:empty){margin:10px 0;padding:10px 14px;background:#0c1626;border-radius:9px;overflow-wrap:anywhere}
 #daily-info p{font-size:13px}
+#modal:has(.rss-review){width:620px;max-height:86vh}
+.rss-review .notice{padding:10px 14px;background:var(--tint);border-radius:9px}
+.rss-review label{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.rss-review input[type=checkbox]{flex-shrink:0}
+.rss-review b{color:var(--blue)}
+.rss-review small{display:block;margin-top:3px}
+#modal .rss-review input[type=date]{width:auto}
+#modal .rss-review + .bottom{flex-wrap:wrap}
 dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 .danger,[role=alert]{color:#ffa9bc}
 #toast{box-shadow:0 12px 42px #040a18aa;background:#203851;border:1px solid #426077}
@@ -1580,10 +1588,13 @@ function preferenceGroups(settings,items){
  }
  return groups.filter(row=>row.length)
 }
+function rssSites(prefs){
+ return prefs?.officialRss?searchSites(prefs).filter(s=>['OpenAI','Google DeepMind','Mistral AI'].includes(s)):[]
+}
 function searchDescription(prefs,groups){
  const targets=searchSites(prefs)
  if(!targets.length)return 'フィードの直接取得に検索語は不要です。'
- const rss=prefs.officialRss&&groups.length?targets.filter(s=>['OpenAI','Google DeepMind','Mistral AI'].includes(s)):[]
+ const rss=groups.length?rssSites(prefs):[]
  const count=targets.length*groups.length
  const rows=groups.map((row,i)=>(i+1)+'行目　'+esc(row.join('、')))
  return '<b>公開検索の語</b>　最大'+count+'回（'+targets.length+'サイト × '+groups.length+'行）<br>'+
@@ -2378,6 +2389,74 @@ function showDailyTrend(history=[]){
  metric.onchange=draw
  draw()
 }
+let rssReview=null
+function chooseRssDay(){
+ const daily=state.settings.daily
+ const end=now().slice(11)>=daily.time?currentDay():shift(currentDay(),-1)
+ const day=rssReview?.day||end
+ box('公式RSSの未保存記事を探す','<div class="rss-review">'+
+  '<p>現在の日次設定の公開検索語で、'+rssSites(daily).map(esc).join('・')+'の公式RSSを照合します。</p>'+
+  '<div class="row"><label for="rss-day">日次取得の対象日</label><input id="rss-day" type="date" max="'+end+'" value="'+esc(day)+'"></div>'+
+  '<p>前日'+esc(daily.time)+'から当日同時刻の直前まで（日本時間）</p>'+
+  '<p class="notice">一覧の確認では公式RSSだけを読みます。記事の取得・要約・保存は行いません。</p>'+
+  '<small>配信から外れた記事、投稿時刻が不明な記事、保存済み・削除済みの記事は表示しません。</small></div>',
+  'rss-preview','未保存記事を探す')
+ modal.scrollTop=0
+}
+async function scanRss(){
+ const input=$('rss-day'),day=input.value
+ if(!day||!input.checkValidity())throw Error('終了した日次取得の対象日を指定してください。')
+ progress('公式RSSを照合中…')
+ input.disabled=true
+ try{
+  await writing
+  if(failed)throw Error('保存状態を確認できません。再読み込みしてください。')
+  const request={day,version}
+  const result=await api('rss-preview',request)
+  if(!input.isConnected||!modal.open)return
+  rssReview={...request,...result,selection:[]}
+  rssList()
+ }finally{input.disabled=false}
+}
+function rssList(){
+ const {entries,errors,period,selection}=rssReview
+ const warnings=Object.entries(errors).map(([site,reason])=>'<p class="danger">'+esc(site)+'は未確認です。'+esc(reason)+'</p>').join('')
+ const rows=entries.map((e,i)=>'<li><label><input type="checkbox" value="'+i+'"'+(selection.includes(e)?' checked':'')+'>'+
+  '<span><b>'+esc(e.site)+'</b>　'+esc(postedLabel(e.posted))+'<br>'+esc(e.title||'タイトルなし')+
+  '<small>'+esc(e.url)+'</small></span></label></li>').join('')
+ box('公式RSSの未保存記事','<div class="rss-review"><p>'+esc(period)+'</p>'+warnings+
+  (rows?'<p>候補'+entries.length+'件。取得する記事を各社10件まで選んでください。</p><ul id="rss-list" class="retry-list">'+rows+'</ul>':
+   '<p>'+(warnings?'確認できた範囲に候補はありません。':'該当する未保存記事はありません。')+'</p>')+
+  btn('rss-day','対象日を変更','','text')+'</div>',rows?'rss-review':'','選択した記事を確認')
+ modal.scrollTop=0
+}
+function confirmRss(){
+ const selected=Array.from($('rss-list').querySelectorAll(':checked'),input=>rssReview.entries[+input.value])
+ if(!selected.length)throw Error('取得する記事を選んでください。')
+ if(selected.some(e=>selected.filter(x=>x.site===e.site).length>10))throw Error('1回につき各社10件まで選べます。')
+ rssReview.selection=selected
+ box('選択した'+selected.length+'件を取得・要約','<div class="rss-review">'+
+  '<p class="notice">公式RSSを再確認し、以下の記事だけを開きます。日次設定の除外語に該当しない記事の公開本文をClaudeに送って要約し、成功した記事を保存します。</p>'+
+  '<ul class="retry-list">'+selected.map(e=>'<li>'+esc(e.title)+'<small>'+esc(e.url)+'</small></li>').join('')+
+  '</ul>'+btn('rss-list','選び直す','','text')+'</div>','rss-recover','確認して取得・要約')
+ modal.scrollTop=0
+}
+async function recoverRss(){
+ const {day,version:expected,selection}=rssReview
+ modal.close()
+ progress('選択した記事を取得・要約中…')
+ await writing
+ if(failed||version!==expected)throw Error('保存内容が変わりました。再読み込みしてください。')
+ const result=await api('rss-recover',{day,version:expected,selection})
+ await writing
+ loadState(await api('load'))
+ render()
+ rssReview=null
+ const skipped=result.skipped.map(e=>'<li>'+esc(e.title)+'<br><span class="reason">'+esc(e.reason)+'</span></li>').join('')
+ box('公式RSSからの取得結果','<p>'+result.recovered+'件を保存しました。'+esc(result.stopReason)+'</p>'+
+  (skipped?'<h3>保存しなかった記事</h3><ul class="retry-list">'+skipped+'</ul>':'')+
+  btn('rss-day','未保存記事をもう一度探す'))
+}
 function scheduleText(plan){
  if(plan.state==='disabled')return '定期取得はオフです。'
  if(plan.state==='paused')return '取得対象がないため、定期取得を休止しています。'
@@ -2389,7 +2468,10 @@ function scheduleText(plan){
 let logVersion,watchTimer,watchId=0
 function statusBox(){
  box('取得状況',(demo?'':'<p id="run-next" role="status" tabindex="-1" autofocus>次の定期取得を確認中です。</p>')+
-  '<div id="run-active" role="status"></div><div id="daily-trend"></div><div id="run-log">'+
+  '<div id="run-active" role="status"></div>'+
+  (!demo&&rssSites(state.settings.daily).length&&state.settings.daily.publicTermsOnly&&dailyGroups(state.settings.daily).length?
+   '<div class="row">'+btn('rss-start','公式RSSの未保存記事を探す…')+'</div>':'')+
+  '<div id="daily-trend"></div><div id="run-log">'+
   runLog(state.siteStatus||{},state.runs)+'</div>')
  if(!demo)showDailyTrend(state.dailyHistory)
  logVersion=version
@@ -2437,6 +2519,12 @@ async function action(act,x,b){
  case 'more-cards':cardLimit+=100;break
  case 'clear-summary-filter':$('summary-filter').value='';break
  case 'status':return statusBox()
+ case 'rss-start':rssReview=null;return chooseRssDay()
+ case 'rss-day':return chooseRssDay()
+ case 'rss-preview':return scanRss()
+ case 'rss-list':return rssList()
+ case 'rss-review':return confirmRss()
+ case 'rss-recover':return recoverRss()
  case 'ask-review':return confirmAsk()
  case 'send-ask':await sendAsk();break
  case 'new-chat':chatId='';$('ask-question').value='';$('ask-query').value='';break

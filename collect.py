@@ -170,9 +170,18 @@ def interleave(groups):
                 yield index, item
 
 
-def supplement_rss(site, groups, terms, period, stats):
+def official_entries(site, stats=None):
     xml = preview(OFFICIAL_RSS[site], feed=True)["xml"]
-    entries = list(parse_feed(site, xml, stats))
+    return list(parse_feed(site, xml, stats))
+
+
+def rss_group(entry, terms):
+    text = (entry["title"] + " " + entry["text"]).casefold()
+    return next((i for i, row in enumerate(terms) if any(t.casefold() in text for t in row)), None)
+
+
+def supplement_rss(site, groups, terms, period, stats):
+    entries = official_entries(site, stats)
     # A search hit may use a localized URL or match only in the article body.
     hits = {}
     for group in groups:
@@ -190,8 +199,7 @@ def supplement_rss(site, groups, terms, period, stats):
                     hit["posted"] = posted
                 hit["sources"] = ["公式RSS"]
             continue
-        text = (entry["title"] + " " + entry["text"]).casefold()
-        index = next((i for i, row in enumerate(terms) if any(t.casefold() in text for t in row)), None)
+        index = rss_group(entry, terms)
         if index is None:
             stats["RSS検索語不一致"] += 1
             continue
