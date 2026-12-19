@@ -821,7 +821,9 @@ function retryList(day){
  const row=entry=>'<li><b>'+esc(entry.site)+'</b>　'+esc(entry.stamp)+'（日本時間）<br>'+
   esc(entry.url)+'<br>'+((entry.sources||[]).length?entry.sources.map(esc).join('・')+'<br>':'')+
   '<span class="reason">'+esc(entry.reason)+'</span>　'+esc(entry.retry)+
-  (!articleDay(entry,'posted')?'<br>投稿時刻不明のため、取得対象の終了日に表示しています。':'')+
+  (articleDay(entry,'posted')?'':entry.dayFromRetry?
+   '<br>投稿時刻と元の取得期間が不明なため、再取得した日に表示しています。':
+   '<br>投稿時刻不明のため、取得対象の終了日に表示しています。')+
   '<br>'+btn('retry-review','この1件を再取得…','','btn','data-day="'+day+'" data-retry="'+esc(entry.key)+'"')+'</li>'
  box(day+'分の未解決記事',
   '<p>全取得元の未解決分です。各記事の直近の失敗を表示しています。</p>'+

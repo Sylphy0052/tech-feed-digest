@@ -370,7 +370,10 @@ test('本文取得の未解決分だけを日別に選べ、確認やキャン�
  assert.match(modal.innerHTML,/17分 0件 進行中 未解決2件/)
  await open('retry-list')
  assert.match(modal.innerHTML,/HTTP 503/)
- assert.match(modal.innerHTML,/投稿時刻不明/)
+ assert.match(modal.innerHTML,/投稿時刻不明のため、取得対象の終了日/)
+ ui.state.articleFailures.b.dayFromRetry=true
+ await open('retry-list')
+ assert.match(modal.innerHTML,/投稿時刻と元の取得期間が不明なため、再取得した日/)
  assert.doesNotMatch(modal.innerHTML,/items\/c/)
  await open('retry-review','a')
  assert.match(modal.innerHTML,/items\/a/)

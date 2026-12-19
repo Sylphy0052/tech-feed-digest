@@ -84,12 +84,19 @@ class ArticleRetry(unittest.TestCase):
             entry.pop("qiitaPublished", None)
             entry.update(posted="2026-10-31T12:00+09:00", day="2026-10-31")
         app.store("retry", snapshot)
-        self.read.side_effect = [dict(page("a"), text="元の本文"), page("b")]
-        self.assertEqual(self.retry("ab", day="2026-10-31")["recovered"], 1)
+        self.mock("retry_articles.stamp", return_value="2026-12-20 08:10")
+        self.read.side_effect = [dict(page("a"), text="元の本文"), page("b"), ValueError("HTTP 503"),
+                                 dict(page("b"), posted="2026-12-19T09:00+09:00")]
+        self.assertEqual(self.retry("abc", day="2026-10-31")["recovered"], 1)
         state = self.load()["state"]
         self.assertEqual([i["posted"] for i in state["items"]], ["2026-12-18T09:00+09:00"])
         self.assertEqual(state["articleFailures"][identify(url("b"))]["reason"], "投稿時刻不明")
+        for name in "bc":
+            entry = state["articleFailures"][identify(url(name))]
+            self.assertEqual((entry["posted"], entry["day"], entry["dayFromRetry"]), ("", "2026-12-20", True))
         self.summary.assert_not_called()
+        self.assertEqual(self.retry("b", day="2026-12-20")["recovered"], 1)
+        self.assertEqual(self.load()["state"]["items"][0]["posted"], "2026-12-19T09:00+09:00")
 
     def test_unchanged_body_does_not_trigger_summary(self):
         self.read.return_value = dict(page("a"), text="元の本文")
