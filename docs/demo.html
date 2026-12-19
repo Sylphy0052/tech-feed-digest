@@ -240,6 +240,20 @@ dialog:has(#run-log){width:760px;max-height:84vh}
 #run-log summary{line-height:1.7}
 #run-log .problem{color:#ffbc91}
 #run-log .ok{color:var(--blue)}
+#daily-trend .row{flex-wrap:wrap;justify-content:space-between;margin:18px 0 6px}
+#daily-trend h3{margin:0;font-size:15px}
+#daily-trend select{padding:5px 9px}
+#daily-grid{overflow:auto;margin:8px 0;font-size:13px;font-variant-numeric:tabular-nums}
+#daily-grid table{border-spacing:3px;white-space:nowrap}
+#daily-grid th:first-child{text-align:left;position:sticky;left:0;background:#111b2e;padding-right:10px;z-index:1}
+#daily-grid th[scope=col]{text-align:center;color:var(--muted);font-weight:400}
+#daily-grid button{width:100%;min-width:68px;padding:4px 6px;background:#192943;border-radius:5px}
+#daily-grid button.positive{color:var(--blue);background:var(--tint)}
+#daily-grid button.problem{color:#ffbc91;background:#392932}
+#daily-grid button:is(:hover,[aria-pressed=true]){box-shadow:inset 0 0 0 1px var(--blue)}
+#daily-grid td.missing{color:var(--muted);text-align:center}
+#daily-info:not(:empty){margin:10px 0;padding:10px 14px;background:#0c1626;border-radius:9px;overflow-wrap:anywhere}
+#daily-info p{font-size:13px}
 dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 .danger,[role=alert]{color:#ffa9bc}
 #toast{box-shadow:0 12px 42px #040a18aa;background:#203851;border:1px solid #426077}
@@ -2302,6 +2316,68 @@ function runLog(sites,runs){
  return (latest?'<h3>取得元ごとの最新結果（日本時間）</h3>'+latest:'')+
   (history?'<h3>実行履歴（直近30回）</h3>'+history:'<p>まだ取得結果はありません。</p>')
 }
+function dailyCell(record,metric){
+ if(record.fetched==null)return '未実行'
+ if(metric==='rate')return record.summaries?
+  Math.round(100*(record.summaries-record.summaryFailures)/record.summaries)+'%':'—'
+ return record[metric]??record.stats[metric]??'—'
+}
+function dailyDetail(run,site){
+ const r=run.sites[site]
+ const title='<strong>'+esc(run.day+' '+site)+'</strong>　'+esc(r.outcome)+
+  '　<small>前日'+esc(run.clock)+'から当日同時刻の直前まで（日本時間）</small>'
+ if(r.fetched==null)return title
+ const stats=Object.entries(r.stats).filter(([key,n])=>n||key==='検索候補'||key==='RSS候補')
+ const counts='取得'+r.fetched+'件・新着'+r.added+'件・更新'+r.updated+'件・取得失敗'+r.failures+
+  '件・要約'+(r.summaries?'成功'+(r.summaries-r.summaryFailures)+'件／'+r.summaries+'件':'未実施')
+ const details=[...stats,['重複',r.duplicates],['本文取得を省略',r.skippedBodies],['投稿時刻不明',r.unknown]]
+ return title+'<p>'+esc(counts)+'</p><small>'+esc(details.map(([key,n])=>key+n+'件').join('・'))+'</small>'
+}
+function showDailyTrend(history=[]){
+ const trend=$('daily-trend')
+ if(!history.length){
+  trend.innerHTML='<p>日次取得が完了すると、ここで取得元ごとの件数を比較できます。</p>'
+  return
+ }
+ const previous=$('daily-metric')?.value
+ const sites=[...new Set(history.flatMap(run=>Object.keys(run.sites)))]
+ trend.innerHTML='<div class="row"><h3>取得元別の日次推移（直近30回）</h3>'+
+  '<label>表示　<select id="daily-metric"><option value="added">新着</option><option value="fetched">取得</option>'+
+  '<option>検索候補</option><option>RSS候補</option><option value="rate">要約成功率</option></select></label></div>'+
+  '<small>実行日は日本時間です。表の値を選ぶと内訳が開きます。</small>'+
+  '<div id="daily-grid"></div><small>「—」は記録なし、「!」は取得失敗または中断。毎時の確認・手動取得・過去記事補充は含みません。</small>'+
+  '<div id="daily-info" role="status"></div>'
+ const metric=$('daily-metric'),grid=$('daily-grid'),info=$('daily-info')
+ if(previous)metric.value=previous
+ function draw(){
+  const dates=history.map(run=>'<th scope="col" title="'+esc(run.day)+'">'+esc(run.day.slice(5).replace('-','/'))+'</th>').join('')
+  const rows=sites.map((site,i)=>{
+   const cells=history.map((run,j)=>{
+    if(!Object.hasOwn(run.sites,site))return '<td class="missing">対象外</td>'
+    const r=run.sites[site],value=dailyCell(r,metric.value)
+    const failed=r.fetched!=null&&r.outcome!=='取得成功'
+    const cls=failed?'problem':parseFloat(value)>0?'positive':''
+    const label=run.day+' '+site+' '+r.outcome+' '+value
+    return '<td><button class="'+cls+'" data-site="'+i+'" data-run="'+j+'" aria-pressed="false" aria-label="'+
+     esc(label)+'">'+esc(value)+(failed?' !':'')+'</button></td>'
+   }).join('')
+   return '<tr><th scope="row">'+esc(site)+'</th>'+cells+'</tr>'
+  }).join('')
+  grid.innerHTML='<table aria-label="'+esc(metric.selectedOptions[0].text)+'"><thead><tr><th>取得元</th>'+
+   dates+'</tr></thead><tbody>'+rows+'</tbody></table>'
+  info.textContent=''
+ }
+ grid.onclick=e=>{
+  const cell=e.target.closest('button')
+  if(!cell)return
+  grid.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false')
+  cell.setAttribute('aria-pressed','true')
+  info.innerHTML=dailyDetail(history[cell.dataset.run],sites[cell.dataset.site])
+  info.scrollIntoView({block:'nearest'})
+ }
+ metric.onchange=draw
+ draw()
+}
 function scheduleText(plan){
  if(plan.state==='disabled')return '定期取得はオフです。'
  if(plan.state==='paused')return '取得対象がないため、定期取得を休止しています。'
@@ -2313,8 +2389,9 @@ function scheduleText(plan){
 let logVersion,watchTimer,watchId=0
 function statusBox(){
  box('取得状況',(demo?'':'<p id="run-next" role="status">次の定期取得を確認中です。</p>')+
-  '<div id="run-active" role="status"></div><div id="run-log">'+
+  '<div id="run-active" role="status"></div><div id="daily-trend"></div><div id="run-log">'+
   runLog(state.siteStatus||{},state.runs)+'</div>')
+ if(!demo)showDailyTrend(state.dailyHistory)
  logVersion=version
  updateStatus()
  if(!demo)watchCollection()
@@ -2332,6 +2409,7 @@ async function watchCollection(){
    if(next.textContent!==text)next.textContent=text
    if(status.runs){
     logVersion=status.version
+    showDailyTrend(status.dailyHistory)
     runLogElement.innerHTML=runLog(status.sites,status.runs)
    }
   }
