@@ -28,7 +28,7 @@ function feed(items){
   save=()=>calls.push('save')
   api=command=>calls.push(command)
   ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
-     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups})
+     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog})
  `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
@@ -484,4 +484,26 @@ test('PC内のおすすめでは9語目以降の追加語も使い、取込由�
  const local=ui.preferenceGroups(prefs,ui.state.items).flat()
  for(const term of ['音声生成','画像生成','動画生成','private'])assert.ok(local.includes(term))
  assert.deepEqual(structuredClone(ui.searchGroups().flat()),structuredClone(prefs.include))
+})
+
+test('公式RSSを有効にした選択先だけを表示し、公開検索回数を維持する',()=>{
+ const {searchDescription}=feed([])
+ const prefs={sites:['OpenAI','Mistral AI','note','Anthropic']}
+ const rows=[['code'],['voice'],['image']]
+ assert.doesNotMatch(searchDescription(prefs,rows),/公式RSS/)
+ prefs.officialRss=true
+ const html=searchDescription(prefs,rows)
+ assert.match(html,/最大12回/)
+ assert.match(html,/公式RSS<\/b>　OpenAI・Mistral AI（各1回）/)
+ assert.doesNotMatch(searchDescription(prefs,[]),/公式RSS/)
+ prefs.sites=['Google DeepMind']
+ assert.match(searchDescription(prefs,rows),/公式RSS<\/b>　Google DeepMind（各1回）/)
+})
+
+test('取得元の最新結果と履歴に候補の内訳を表示し、古い履歴を維持する',()=>{
+ const {runLog}=feed([])
+ const details='検索候補3件・RSS候補2件・対象外URL1件・期間外2件'
+ const html=runLog({OpenAI:{success:true,details}},[{message:details},{message:'取得0件'}])
+ assert.equal(html.split(details).length,3)
+ assert.match(html,/取得0件/)
 })
