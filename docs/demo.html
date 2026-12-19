@@ -254,6 +254,9 @@ dialog:has(#run-log){width:760px;max-height:84vh}
 #daily-grid td.missing{color:var(--muted);text-align:center}
 #daily-info:not(:empty){margin:10px 0;padding:10px 14px;background:#0c1626;border-radius:9px;overflow-wrap:anywhere}
 #daily-info p{font-size:13px}
+#daily-info .reasons{display:grid;grid-template-columns:minmax(0,auto) minmax(36px,1fr) auto;gap:5px 12px;align-items:center;font-size:13px;margin:8px 0;font-variant-numeric:tabular-nums}
+#daily-info .reasons i{height:6px;background:#ffbc91;border-radius:3px}
+#daily-info .reasons span:nth-child(3n){text-align:right}
 #modal:has(.rss-review){width:620px;max-height:86vh}
 .rss-review .notice{padding:10px 14px;background:var(--tint);border-radius:9px}
 .rss-review label{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
@@ -2329,6 +2332,14 @@ function runLog(sites,runs){
 }
 function dailyCell(record,metric){
  if(record.fetched==null)return '未実行'
+ if(metric==='rssMissing'){
+  const check=record.rssCheck
+  if(check===undefined)return '—'
+  if(check===null)return '照合失敗'
+  if(!check.total)return '該当なし'
+  const rate=100*check.missing/check.total
+  return rate>0&&rate<0.1?'0.1%未満':Math.round(rate*10)/10+'%'
+ }
  if(metric==='rate')return record.summaries?
   Math.round(100*(record.summaries-record.summaryFailures)/record.summaries)+'%':'—'
  return record[metric]??record.stats[metric]??'—'
@@ -2338,11 +2349,22 @@ function dailyDetail(run,site){
  const title='<strong>'+esc(run.day+' '+site)+'</strong>　'+esc(record.outcome)+
   '　<small>前日'+esc(run.clock)+'から当日同時刻の直前まで（日本時間）</small>'
  if(record.fetched==null)return title
- const stats=Object.entries(record.stats).filter(([key,n])=>n||key==='検索候補'||key==='RSS候補')
+ const check=record.rssCheck
+ let rss=''
+ if(check===null)rss='<p>公式RSSを取得できなかったため、未保存率は分かりません。</p>'
+ else if(check)rss='<p><strong>公式RSS　'+(check.total?
+  '未保存'+esc(check.missing)+'件／対象'+esc(check.total)+'件（'+esc(dailyCell(record,'rssMissing'))+'）':
+  '照合対象の記事なし')+'</strong></p>'
+ const candidates=['検索候補','RSS候補']
+ const stats=Object.entries(record.stats).filter(([key,n])=>n||candidates.includes(key))
  const counts='取得'+record.fetched+'件・新着'+record.added+'件・更新'+record.updated+'件・取得失敗'+record.failures+
   '件・要約'+(record.summaries?'成功'+(record.summaries-record.summaryFailures)+'件／'+record.summaries+'件':'未実施')
- const details=[...stats,['重複',record.duplicates],['本文取得を省略',record.skippedBodies],['投稿時刻不明',record.unknown]]
- return title+'<p>'+esc(counts)+'</p><small>'+esc(details.map(([key,n])=>key+n+'件').join('・'))+'</small>'
+ const reasons=stats.filter(([key,n])=>n>0&&!candidates.includes(key)).sort((a,b)=>b[1]-a[1])
+ const bars=reasons.length>1?'<p>除外・見送り（公開検索を含む取得元全体）</p><div class="reasons">'+reasons.map(([key,n])=>
+  '<span>'+esc(key)+'</span><i aria-hidden="true" style="width:'+100*n/reasons[0][1]+'%"></i><span>'+esc(n)+'件</span>').join('')+'</div>':''
+ const details=[...stats.filter(([key])=>!bars||candidates.includes(key)),['保存済み記事との重複',record.duplicates],
+  ['本文取得を省略',record.skippedBodies],['投稿時刻不明',record.unknown]]
+ return title+rss+'<p>'+esc(counts)+'</p><small>'+esc(details.map(([key,n])=>key+n+'件').join('・'))+'</small>'+bars
 }
 function showDailyTrend(history=[]){
  const trend=$('daily-trend')
@@ -2354,20 +2376,24 @@ function showDailyTrend(history=[]){
  const sites=[...new Set(history.flatMap(run=>Object.keys(run.sites)))]
  trend.innerHTML='<div class="row"><h3>取得元別の日次推移（直近30回）</h3>'+
   '<label>表示　<select id="daily-metric"><option value="added">新着</option><option value="fetched">取得</option>'+
-  '<option>検索候補</option><option>RSS候補</option><option value="rate">要約成功率</option></select></label></div>'+
+  '<option>検索候補</option><option>RSS候補</option><option value="rssMissing">公式RSS未保存率</option><option value="rate">要約成功率</option></select></label></div>'+
   '<small>実行日は日本時間です。表の値を選ぶと内訳が開きます。</small>'+
+  '<p id="rss-metric-note" hidden>対象期間に公開され、検索語に一致した公式RSSの記事のうち、日次取得後も未保存だった割合です。重複は1件にまとめ、削除済みと投稿時刻が不明な記事は除きます。除外語で見送った記事も未保存に含みます。</p>'+
   '<div id="daily-grid"></div><small>「—」は記録なし、「!」は取得失敗または中断。毎時の確認・手動取得・過去記事補充は含みません。</small>'+
   '<div id="daily-info" role="status"></div>'
  const metric=$('daily-metric'),grid=$('daily-grid'),info=$('daily-info')
  if(previous)metric.value=previous
  function draw(){
+  const note=$('rss-metric-note')
+  if(note)note.hidden=metric.value!=='rssMissing'
   const dates=history.map(run=>'<th scope="col" title="'+esc(run.day)+'">'+esc(run.day.slice(5).replace('-','/'))+'</th>').join('')
   const rows=sites.map((site,siteIndex)=>{
    const cells=history.map((run,runIndex)=>{
     if(!Object.hasOwn(run.sites,site))return '<td class="missing">対象外</td>'
     const record=run.sites[site],value=dailyCell(record,metric.value)
     const failed=record.fetched!=null&&record.outcome!=='取得成功'
-    const cls=failed?'problem':parseFloat(value)>0?'positive':''
+    const problem=failed||(metric.value==='rssMissing'&&record.rssCheck?.missing>0)
+    const cls=problem?'problem':parseFloat(value)>0?'positive':''
     const label=run.day+' '+site+' '+record.outcome+' '+value
     return '<td><button class="'+cls+'" data-site="'+siteIndex+'" data-run="'+runIndex+'" aria-pressed="false" aria-label="'+
      esc(label)+'">'+esc(value)+(failed?' !':'')+'</button></td>'

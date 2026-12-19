@@ -3,8 +3,8 @@ from collections import Counter
 from datetime import date as calendar_date
 from urllib.parse import urlsplit
 
-from collect import (failure_reason, identify, known_keys, official_entries, publication, retry_url,
-                     revision, rss_group, search_queries, seen_before, update_kind)
+from collect import (failure_reason, identify, known_keys, matching_rss, official_entries, publication,
+                     retry_url, revision, search_queries, seen_before, update_kind)
 from discovery import UsageLimitError, summarize
 from periods import collection_period, posting_day
 from reader import OFFICIAL_RSS, RateLimited, prefer_posted, preview, stamp
@@ -40,11 +40,9 @@ def missing_rss(state, day, check_version, *, selected_sites=None):
         except ValueError as exc:
             errors[site] = failure_reason(exc)
             continue
-        for entry in entries:
+        for entry in matching_rss(site, entries, terms, period):
             url = entry["url"]
-            if (not period.contains(posting_day(entry["posted"], period.clock))
-                    or rss_group(entry, terms) is None or seen_before(url, known)
-                    or retry_url(site, url) != url):
+            if seen_before(url, known):
                 continue
             key = identify(url)
             candidates.setdefault(key, dict(key=key, site=site, url=url, title=entry["title"], posted=entry["posted"]))

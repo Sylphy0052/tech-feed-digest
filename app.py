@@ -151,6 +151,15 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
         state["lastDaily"] = today
         if "metrics" in result:
             entry = dict(day=today, clock=result["calendar"]["clock"], sites=result["metrics"])
+            if result.get("rssMatches"):
+                known, removed = known_keys(state), set(state["removed"])
+                for site, urls in result["rssMatches"].items():
+                    if urls is None:
+                        entry["sites"][site]["rssCheck"] = None
+                        continue
+                    eligible = [url for url in urls if not seen_before(url, removed)]
+                    missing = sum(not seen_before(url, known) for url in eligible)
+                    entry["sites"][site]["rssCheck"] = dict(total=len(eligible), missing=missing)
             state["dailyHistory"] = [entry] + state.get("dailyHistory", [])[:29]
         if "qiitaHistory" in result:
             state["qiitaHistory"] = result["qiitaHistory"]
@@ -345,11 +354,14 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
             store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
                                      checked_version=checked_version))
 
+    rss_matches = {} if scheduled and daily else None
     try:
         result = collect(query, state, current, deleted, publish_progress, new_only=hourly, period=period,
                          check_updates=check_updates,
                          checkpoint=checkpoint if scheduled else None,
-                         can_send=can_send if scheduled else None)
+                         can_send=can_send if scheduled else None, rss_matches=rss_matches)
+        if result and rss_matches:
+            result["rssMatches"] = rss_matches
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
             collect_past(state, settings, result, current, deleted, publish_progress, period)
         return result

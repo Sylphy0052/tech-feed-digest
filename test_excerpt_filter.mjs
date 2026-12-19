@@ -522,6 +522,39 @@ test('日次の比較で新着0件、未実行、記録なし、要約の試行�
  assert.equal(dailyCell({outcome:'中断のため未実行'},'added'),'未実行')
 })
 
+test('公式RSSの未保存率は全件保存と該当なし、照合失敗、履歴なし、未実行を区別する',()=>{
+ const {dailyCell}=feed([])
+ const cell=rssCheck=>dailyCell({fetched:0,stats:{RSS候補:12},rssCheck},'rssMissing')
+ assert.equal(cell({total:4,missing:1}),'25%')
+ assert.equal(cell({total:3,missing:1}),'33.3%')
+ assert.equal(cell({total:3000,missing:1}),'0.1%未満')
+ assert.equal(cell({total:4,missing:0}),'0%')
+ assert.equal(cell({total:0,missing:0}),'該当なし')
+ assert.equal(cell(null),'照合失敗')
+ assert.equal(cell(undefined),'—')
+ assert.equal(dailyCell({outcome:'中断のため未実行'},'rssMissing'),'未実行')
+})
+
+test('未保存率から対象件数と取得元全体の除外理由を開き、表示を切り替える',()=>{
+ const {elements,showDailyTrend}=feed([])
+ elements['daily-trend']={}
+ const grid=elements['daily-grid']={querySelector:()=>null}
+ const info=elements['daily-info']={scrollIntoView(){}}
+ const note=elements['rss-metric-note']={}
+ const metric=elements['daily-metric']={value:'rssMissing',selectedOptions:[{text:'公式RSS未保存率'}]}
+ const record={outcome:'取得成功',fetched:7,added:3,updated:0,failures:0,summaries:3,summaryFailures:0,
+  duplicates:0,skippedBodies:0,unknown:0,stats:{RSS候補:12,除外語:1,期間外:6},rssCheck:{total:4,missing:1}}
+ showDailyTrend([{day:'2026-12-19',clock:'08:00',sites:{OpenAI:record}}])
+ assert.equal(note.hidden,false)
+ assert.match(grid.innerHTML,/class="problem".*>25%<\/button>/)
+ grid.onclick({target:{closest:()=>({dataset:{run:'0',site:'0'},setAttribute(){}})}})
+ assert.match(info.innerHTML,/未保存1件／対象4件（25%）.*RSS候補12件.*取得元全体.*期間外.*6件.*除外語.*1件/)
+ metric.value='rate'
+ metric.onchange()
+ assert.equal(note.hidden,true)
+ assert.match(grid.innerHTML,/>100%<\/button>/)
+})
+
 test('取得状況の更新で日次履歴が届き、選んだ日の内訳を開ける',async()=>{
  const {elements,showDailyTrend,pollStatus}=feed([])
  const trend=elements['daily-trend']={}
