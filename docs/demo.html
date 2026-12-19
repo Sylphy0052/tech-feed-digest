@@ -866,7 +866,7 @@ function calendar(month){
   const status=(until?'<span class="result">'+esc(until)+'まで</span>':'')+(result?'<span class="result '+result.color+'">'+result.label+'</span>':'')+
    (pending?'<span class="result bad">未解決'+pending+'</span>':'')
   cells.push(btn(picking?'pick-day':'jump',Number(day.slice(-2))+'<small>'+n+'件</small>'+status,'',(n?'filled ':'')+(current?'current':''),
-   'data-day="'+day+'" aria-label="'+label+'" aria-pressed="'+selected+'" '+(day>limit?'disabled':'')))
+   'data-day="'+day+'" aria-label="'+esc(label)+'" aria-pressed="'+selected+'" '+(day>limit?'disabled':'')))
  }
  const scope=(source||'全取得元')+(mode==='feed'&&$('summary-filter').value?'・'+$('summary-filter').selectedOptions[0].textContent:'')
  const actions=picking?

@@ -306,6 +306,16 @@ test('取得結果と記事数を分け、未確認の日や時刻設定の違�
  assert.deepEqual(ui.calls,[])
 })
 
+test('取得時刻の引用符を読み上げ用の属性に閉じ込める',async()=>{
+ const ui=feed([])
+ const clock='08:00" data-extra="unexpected'
+ ui.state.settings.daily.time=clock
+ ui.state.collectionHistory=[{first:ui.today,last:ui.today,clock,legacy:'以前の履歴'}]
+ await ui.action('days')
+ assert.match(ui.elements.modal.innerHTML,/08:00&quot; data-extra=&quot;unexpectedまで/)
+ assert.doesNotMatch(ui.elements.modal.innerHTML,/data-extra="unexpected/)
+})
+
 test('日付指定の履歴は定期取得の時刻を変えても暦日の範囲で表示する',async()=>{
  const ui=feed([{key:'late',posted:'2026-12-16T23:59:59+09:00'}])
  ui.state.settings.daily.time='09:30'
