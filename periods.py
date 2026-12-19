@@ -1,7 +1,7 @@
 """Japan time: calendar dates for articles, exclusive end dates for scheduled windows."""
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from reader import posting_time, stamp
 
@@ -92,6 +92,16 @@ class Period:
 
     def contains(self, day):
         return self.first <= day <= self.last
+
+    def in_lookback(self, posted, hours):
+        """Only timestamps with a known offset can precede a scheduled window by a known duration."""
+        if not hours or not self.clock:
+            return False
+        value = posting_time(posted or "")
+        if not value.endswith("+09:00"):
+            return False
+        start = datetime.fromisoformat(f"{self.first}T{self.clock}+09:00") - DAY
+        return start - timedelta(hours=hours) <= datetime.fromisoformat(value) < start
 
     @property
     def label(self):

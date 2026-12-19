@@ -125,6 +125,120 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual(self.sent, ["next"])
         self.assertEqual(result["items"][0]["title"], "next")
 
+    def zenn_settings(self, topics, *, clock="08:00", limit=10):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["Zenn"], time=clock, feeds=[
+            dict(kind="zennTopics", name=name, limit=limit) for name in topics])
+        app.store("save", snapshot)
+        return daily
+
+    def zenn_feed(self, rows):
+        return dict(xml=feed(rows).replace("qiita.com/example/items/", "zenn.dev/dev/articles/"))
+
+    def test_hourly_zenn_catches_late_posts_once_and_preserves_daily_history(self):
+        daily = self.zenn_settings(["python", "codex"])
+        self.read.side_effect = lambda link, **kw: self.zenn_feed({}) if kw.get("feed") else self.preview(link)
+        app.store("daily", app.collect_due(daily, "2026-12-19"))
+        before = self.saved()
+        self.clock.return_value = "2026-12-20 06:30"
+        rows = dict(too_old="2026-12-18T19:59:59+09:00", start="2026-12-18T11:00:00Z",
+                    late="2026-12-19T07:59:59+09:00", current="2026-12-19T08:00:00+09:00")
+        self.read.side_effect = lambda link, **kw: self.zenn_feed(rows) if kw.get("feed") else self.preview(link)
+        self.read.reset_mock()
+        for _ in range(2):
+            result = app.collect_saved(self.saved(), daily, hourly=True, scheduled=True)
+            app.store("daily", dict(settings=daily, result=result, today=None, hourly=True))
+        saved = self.saved()
+        self.assertEqual([x["title"] for x in saved["items"]], ["current", "start", "late"])
+        self.assertCountEqual(self.sent, ["current", "start", "late"])
+        self.assertEqual(self.read.call_count, 7)  # Four feeds and three article pages.
+        self.assertEqual(saved["items"][1]["posted"], "2026-12-18T20:00:00+09:00")
+        self.assertEqual(len(saved["items"][1]["sources"]), 2)
+        self.assertIn("期間開始前12時間の補完2件", saved["runs"][1]["message"])
+        self.assertIn("補完0件", saved["runs"][0]["message"])
+        for field in ("lastDaily", "dailyHistory", "collectionHistory"):
+            self.assertEqual(saved[field], before[field])
+
+    def test_zenn_uses_remaining_feed_slots_and_reads_current_posts_first(self):
+        daily = self.zenn_settings(["python", "codex"], limit=2)
+        late = "2026-12-19T07:00+09:00"
+        current = "2026-12-19T08:00+09:00"
+
+        def read(link, **kw):
+            if not kw.get("feed"):
+                return self.preview(link)
+            if "/python/" in link:
+                return self.zenn_feed(dict(older=late, extra=late, first=current))
+            return self.zenn_feed(dict(first=late, second=current, third=current))
+
+        self.read.side_effect = read
+        result = app.collect_saved(self.saved(), daily, hourly=True, scheduled=True)
+        self.assertEqual([c.args[0].split("/")[-1] for c in self.read.call_args_list[2:]],
+                         ["first", "second", "third", "older"])
+        self.assertEqual([x["title"] for x in result["items"]], ["first", "second", "third", "older"])
+        self.assertIn("補完1件", result["message"])
+
+    def test_zenn_late_copy_cannot_override_current_post_or_expand_qiita(self):
+        daily = self.zenn_settings(["a", "b"])
+        snapshot = app.store("load", {})
+        daily["sites"].append("Qiita")
+        daily["feeds"].extend(self.settings["feeds"])
+        snapshot["state"]["settings"]["daily"] = daily
+        app.store("save", snapshot)
+        current = "2026-12-19T08:01+09:00"
+        late = "2026-12-19T07:59:59+09:00"
+
+        def read(link, **kw):
+            if not kw.get("feed"):
+                return self.preview(link)
+            if "qiita.com" in link:
+                return dict(xml=feed(dict(skipped=late)))
+            if "/a/" in link:
+                return self.zenn_feed(dict(one=current, two=late))
+            return self.zenn_feed(dict(one=late, two=current))
+
+        self.read.side_effect = read
+        result = app.collect_saved(self.saved(), daily, hourly=True, scheduled=True)
+        self.assertCountEqual(self.sent, ["one", "two"])
+        self.assertEqual([x["posted"] for x in result["items"]], [current, current])
+        self.assertIn("補完0件", result["message"])
+        self.assertEqual(self.read.call_count, 5)
+
+    def test_zenn_rechecks_body_time_and_respects_removals_and_exclusions(self):
+        daily = self.zenn_settings(["python"], clock="07:45")
+        snapshot = app.store("load", {})
+        daily["exclude"] = ["hidden"]
+        snapshot["state"]["settings"]["daily"] = daily
+        snapshot["state"]["removed"].append(app.identify("https://zenn.dev/dev/articles/deleted"))
+        app.store("save", snapshot)
+        rows = dict(deleted="2026-12-19T07:30+09:00", hidden="2026-12-19T07:30+09:00",
+                    unknown="", recovered="", corrected="2026-12-19T07:00+09:00")
+        times = dict(recovered="2026-12-18T19:45:00+09:00", corrected="2026-12-18T19:44:59+09:00")
+
+        def read(link, **kw):
+            if kw.get("feed"):
+                return self.zenn_feed(rows)
+            page = self.preview(link)
+            return dict(page, posted=times.get(page["title"], ""))
+
+        self.read.side_effect = read
+        result = app.collect_saved(self.saved(), daily, hourly=True, scheduled=True)
+        self.assertEqual(self.sent, ["recovered"])
+        self.assertEqual([x["title"] for x in result["undated"].values()], ["unknown"])
+        self.assertEqual(self.read.call_count, 5)
+        self.assertIn("補完1件", result["message"])
+
+    def test_zenn_manual_and_daily_do_not_extend_the_start_of_the_window(self):
+        daily = self.zenn_settings(["python"])
+        self.read.return_value = self.zenn_feed(dict(old="2026-12-18T07:59:59+09:00"))
+        self.read.side_effect = None
+        app.api("collect", dict(daily=daily))
+        app.store("daily", app.collect_due(daily, "2026-12-19"))
+        self.assertEqual(self.read.call_count, 2)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.saved()["items"], [])
+
     def test_resolved_candidates_do_not_linger_after_import_or_deletion(self):
         app.store("daily", app.collect_due(*app.due_settings()))
         snapshot = app.store("load", {})

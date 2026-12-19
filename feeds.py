@@ -153,7 +153,7 @@ def qiita_items_page(encoded_tag, page, limit):
     return preview(api, qiita=True)["items"]
 
 
-def feed_entries(site, url, limit, expanded, current, period, observed):
+def feed_entries(site, url, limit, expanded, current, period, observed, lookback_hours=0):
     xml = preview(url, feed=True)["xml"]
     seen = set()
     outside_period = set()
@@ -169,13 +169,24 @@ def feed_entries(site, url, limit, expanded, current, period, observed):
         seen.add(entry["url"])
         return True
 
+    # Defer late arrivals so they cannot displace current entries in an unsorted feed.
+    late = {}
     for entry in parse_feed(site, xml):
+        if period.in_lookback(entry["posted"], lookback_hours):
+            late.setdefault(entry["url"], entry)
+            continue
         if eligible(entry):
             yield entry
         elif entry["url"] not in seen:
             outside_period.add(entry["url"])
         if len(seen) >= limit:
             return
+    for link, entry in late.items():
+        if link not in seen:
+            seen.add(link)
+            yield entry
+            if len(seen) >= limit:
+                return
     prefix = "https://qiita.com/tags/"
     if not expanded or not url.startswith(prefix):
         return
@@ -211,9 +222,19 @@ def feed_entries(site, url, limit, expanded, current, period, observed):
 
 
 def feed_pages(site, targets, identify, removed, failures, current, *, period, observed, expanded=False,
-               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None, on_failure=None, skip_body=None):
+               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None, on_failure=None, skip_body=None,
+               lookback_hours=0):
     def is_removed(page):
         return page["key"] in removed or (deleted and deleted(page["url"]))
+
+    def merge_posted(previous, candidate):
+        # Keep a current timestamp when another topic lists the same URL as a late arrival.
+        if lookback_hours and previous != candidate:
+            was_current = period.contains(posting_day(previous, period.clock))
+            is_current = period.contains(posting_day(candidate, period.clock))
+            if was_current != is_current:
+                return candidate if is_current else previous
+        return prefer_posted(previous, candidate)
 
     articles = {}
     if limited_sites is None:
@@ -224,7 +245,7 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
         if not current():
             return
         try:
-            entries = feed_entries(site, url, limit, expanded, current, period, observed)
+            entries = feed_entries(site, url, limit, expanded, current, period, observed, lookback_hours)
             date, clock = stamp().split()
             for entry in entries:
                 key = identify(entry["url"])
@@ -233,7 +254,7 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
                 page = articles.setdefault(key, dict(entry, key=key, sources=[], date=date, time=clock))
                 page["text"] = page["text"] or entry["text"]
                 page["title"] = page["title"] or entry["title"]
-                page["posted"] = prefer_posted(page["posted"], entry["posted"])
+                page["posted"] = merge_posted(page["posted"], entry["posted"])
                 if label not in page["sources"]:
                     page["sources"].append(label)
         except ValueError as exc:
@@ -243,7 +264,10 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
             if isinstance(exc, RateLimited):
                 limited_sites.add(site)
                 break
-    for page in articles.values():
+    pages = articles.values()
+    if lookback_hours:
+        pages = sorted(pages, key=lambda page: period.in_lookback(page["posted"], lookback_hours))
+    for page in pages:
         if not current():
             return
         if is_removed(page) or (skip_body and skip_body(page)):
