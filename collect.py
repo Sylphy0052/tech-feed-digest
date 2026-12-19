@@ -591,6 +591,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
 
         if not current():
             return None
+        lookback_hours = 0
         search_groups = None
         note_feeds = None
         try:
@@ -602,10 +603,12 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             pages = ()
         else:
             if targets:
+                if new_only and site == "Zenn":
+                    lookback_hours = 12
                 pages = feed_pages(site, targets, identify, feed_skip, failures, current, deleted=deleted,
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
                                    retry_counts=retry_counts, period=period, observed=observed,
-                                   on_failure=on_failure, skip_body=skip_body)
+                                   on_failure=on_failure, skip_body=skip_body, lookback_hours=lookback_hours)
             elif queries or note_feeds:
                 if record_search_groups and queries:
                     search_groups = [None] * len(queries)
@@ -687,7 +690,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 unknown += 1
                 if not old:
                     undated[key] = dict(s=site, title=page["title"], url=page["url"], posted=posted)
-            if not period.contains(day):
+            if not period.contains(day) and not period.in_lookback(posted, lookback_hours):
                 if day:
                     stats["期間外"] += 1
                 continue
@@ -743,6 +746,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                    f"・取得失敗{failures.total()}件{retry_details}"
                    f"・要約{summaries}件（失敗{summary_failures.total()}件）"
                    f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
+        if targets and lookback_hours:
+            late = sum(period.in_lookback(item["posted"], lookback_hours)
+                       for item in added if item["s"] == site)
+            details += f"・新着のうち期間開始前{lookback_hours}時間の補完{late}件"
         if not targets and stats:
             details += "・" + "・".join(f"{label}{n}件" for label, n in stats.items()
                                       if n or label in ("検索候補", "RSS候補"))
