@@ -137,5 +137,7 @@ def collect_past(state, settings, result, current, deleted, progress, period):
     dates = cursor.get("posted", {})
     cursor["posted"] = {url: dates[url] for url in pending if url in dates}
     result["stamp"] = stamp()
+    if errors and "calendar" in result:
+        result["calendar"]["problems"][label] = "、".join(errors)
     details = f"{label} 追加{count}件・投稿時刻不明{unknown}件・候補残り{len(pending)}件"
     result["message"] = result["message"] + " / " + "　".join([details, *errors])
