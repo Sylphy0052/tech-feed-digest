@@ -28,8 +28,9 @@ function feed(items){
   save=()=>calls.push('save')
   api=command=>calls.push(command)
   ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
-     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog})
- `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
+     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog,dailyCell,showDailyTrend,
+     pollStatus:status=>{api=async()=>status;return watchCollection()}})
+ `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true}),setTimeout(){},clearTimeout(){}})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
   posted:app.shift(app.today,-daysAgo)+'T07:30+09:00',
@@ -506,4 +507,40 @@ test('取得元の最新結果と履歴に候補の内訳を表示し、古い�
  const html=runLog({OpenAI:{success:true,details}},[{message:details},{message:'取得0件'}])
  assert.equal(html.split(details).length,3)
  assert.match(html,/取得0件/)
+})
+
+test('日次の比較で新着0件、未実行、記録なし、要約の試行なしを区別する',()=>{
+ const {dailyCell}=feed([])
+ const record={fetched:3,added:0,summaries:2,summaryFailures:1,stats:{検索候補:0,RSS候補:12}}
+ assert.equal(dailyCell(record,'added'),0)
+ assert.equal(dailyCell(record,'検索候補'),0)
+ assert.equal(dailyCell(record,'RSS候補'),12)
+ assert.equal(dailyCell({...record,stats:{}},'RSS候補'),'—')
+ assert.equal(dailyCell(record,'rate'),'50%')
+ assert.equal(dailyCell({...record,summaries:0,summaryFailures:0},'rate'),'—')
+ assert.equal(dailyCell({outcome:'中断のため未実行'},'added'),'未実行')
+})
+
+test('取得状況の更新で日次履歴が届き、選んだ日の内訳を開ける',async()=>{
+ const {elements,showDailyTrend,pollStatus}=feed([])
+ const trend=elements['daily-trend']={}
+ showDailyTrend()
+ assert.match(trend.innerHTML,/日次取得が完了すると/)
+ elements.modal.open=true
+ elements['run-log']={isConnected:true}
+ elements['run-next']={}
+ const grid=elements['daily-grid']={querySelector:()=>null}
+ const info=elements['daily-info']={scrollIntoView(){}}
+ const metric=elements['daily-metric']={value:'added',selectedOptions:[{text:'新着'}]}
+ const record={outcome:'取得失敗',fetched:3,added:2,updated:0,failures:1,summaries:2,summaryFailures:1,
+  duplicates:0,skippedBodies:0,unknown:0,stats:{検索候補:4,期間外:1}}
+ const dailyHistory=[{day:'2026-12-19',clock:'08:00',sites:{note:record}},
+  {day:'2026-12-18',clock:'08:00',sites:{OpenAI:{outcome:'中断のため未実行'}}}]
+ await pollStatus({active:null,version:2,schedule:{state:'disabled'},sites:{},runs:[],dailyHistory})
+ assert.match(grid.innerHTML,/12\/19.*note.*>2 !<.*対象外.*OpenAI.*未実行/)
+ metric.value='rate'
+ metric.onchange()
+ assert.match(grid.innerHTML,/>50% !</)
+ grid.onclick({target:{closest:()=>({dataset:{run:'0',site:'0'},setAttribute(){}})}})
+ assert.match(info.innerHTML,/2026-12-19 note.*取得失敗1件.*要約成功1件／2件.*検索候補4件・期間外1件/)
 })

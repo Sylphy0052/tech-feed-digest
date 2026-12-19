@@ -2323,14 +2323,14 @@ function dailyCell(record,metric){
  return record[metric]??record.stats[metric]??'—'
 }
 function dailyDetail(run,site){
- const r=run.sites[site]
- const title='<strong>'+esc(run.day+' '+site)+'</strong>　'+esc(r.outcome)+
+ const record=run.sites[site]
+ const title='<strong>'+esc(run.day+' '+site)+'</strong>　'+esc(record.outcome)+
   '　<small>前日'+esc(run.clock)+'から当日同時刻の直前まで（日本時間）</small>'
- if(r.fetched==null)return title
- const stats=Object.entries(r.stats).filter(([key,n])=>n||key==='検索候補'||key==='RSS候補')
- const counts='取得'+r.fetched+'件・新着'+r.added+'件・更新'+r.updated+'件・取得失敗'+r.failures+
-  '件・要約'+(r.summaries?'成功'+(r.summaries-r.summaryFailures)+'件／'+r.summaries+'件':'未実施')
- const details=[...stats,['重複',r.duplicates],['本文取得を省略',r.skippedBodies],['投稿時刻不明',r.unknown]]
+ if(record.fetched==null)return title
+ const stats=Object.entries(record.stats).filter(([key,n])=>n||key==='検索候補'||key==='RSS候補')
+ const counts='取得'+record.fetched+'件・新着'+record.added+'件・更新'+record.updated+'件・取得失敗'+record.failures+
+  '件・要約'+(record.summaries?'成功'+(record.summaries-record.summaryFailures)+'件／'+record.summaries+'件':'未実施')
+ const details=[...stats,['重複',record.duplicates],['本文取得を省略',record.skippedBodies],['投稿時刻不明',record.unknown]]
  return title+'<p>'+esc(counts)+'</p><small>'+esc(details.map(([key,n])=>key+n+'件').join('・'))+'</small>'
 }
 function showDailyTrend(history=[]){
@@ -2351,14 +2351,14 @@ function showDailyTrend(history=[]){
  if(previous)metric.value=previous
  function draw(){
   const dates=history.map(run=>'<th scope="col" title="'+esc(run.day)+'">'+esc(run.day.slice(5).replace('-','/'))+'</th>').join('')
-  const rows=sites.map((site,i)=>{
-   const cells=history.map((run,j)=>{
+  const rows=sites.map((site,siteIndex)=>{
+   const cells=history.map((run,runIndex)=>{
     if(!Object.hasOwn(run.sites,site))return '<td class="missing">対象外</td>'
-    const r=run.sites[site],value=dailyCell(r,metric.value)
-    const failed=r.fetched!=null&&r.outcome!=='取得成功'
+    const record=run.sites[site],value=dailyCell(record,metric.value)
+    const failed=record.fetched!=null&&record.outcome!=='取得成功'
     const cls=failed?'problem':parseFloat(value)>0?'positive':''
-    const label=run.day+' '+site+' '+r.outcome+' '+value
-    return '<td><button class="'+cls+'" data-site="'+i+'" data-run="'+j+'" aria-pressed="false" aria-label="'+
+    const label=run.day+' '+site+' '+record.outcome+' '+value
+    return '<td><button class="'+cls+'" data-site="'+siteIndex+'" data-run="'+runIndex+'" aria-pressed="false" aria-label="'+
      esc(label)+'">'+esc(value)+(failed?' !':'')+'</button></td>'
    }).join('')
    return '<tr><th scope="row">'+esc(site)+'</th>'+cells+'</tr>'
