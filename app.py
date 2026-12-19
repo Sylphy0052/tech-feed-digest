@@ -56,7 +56,8 @@ def collection_status(payload):
         inputs = {k: state[k] for k in ("settings", "lastDaily", "lastFeedCheck") if k in state}
         _schedule_cache = (HOME, saved["version"]), inputs
         if saved["version"] != payload["version"]:
-            response.update(version=saved["version"], sites=state.get("siteStatus", {}), runs=state.get("runs", []))
+            response.update(version=saved["version"], sites=state.get("siteStatus", {}),
+                            runs=state.get("runs", []), dailyHistory=state.get("dailyHistory", []))
     if active or COLLECTION_LOCK.locked():
         response["schedule"] = dict(state="running")
     else:
@@ -148,6 +149,9 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     state["runs"] = [report] + state["runs"][:29]
     if today:
         state["lastDaily"] = today
+        if "metrics" in result:
+            entry = dict(day=today, clock=result["calendar"]["clock"], sites=result["metrics"])
+            state["dailyHistory"] = [entry] + state.get("dailyHistory", [])[:29]
         if "qiitaHistory" in result:
             state["qiitaHistory"] = result["qiitaHistory"]
     return updated
@@ -250,11 +254,12 @@ def store(command, payload):
             if not isinstance(state, dict) or not isinstance(state.get("items"), list):
                 raise ValueError("保存形式が不正です。")
             previous = json.loads(body) if row else {"items": []}
-            # A browser snapshot cannot create or replace retry targets.
+            # Retry targets and daily results are owned by the scheduler/collector.
             if command == "save":
-                state.pop("articleFailures", None)
-                if previous.get("articleFailures"):
-                    state["articleFailures"] = previous["articleFailures"]
+                for field in ("articleFailures", "dailyHistory"):
+                    state.pop(field, None)
+                    if previous.get(field):
+                        state[field] = previous[field]
             existing = previous["items"]
             if "discard" in payload:
                 discard = set(payload["discard"])

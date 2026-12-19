@@ -414,6 +414,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     recovered = set()
     started = monotonic()
     reports = {}
+    metrics = {}
     confirmed = set()
     problems = {}
     total_summary_time = 0
@@ -500,6 +501,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                     pages = ()
             else:
                 problems[site] = "検索語がないため未実行"
+                metrics[site] = dict(outcome=problems[site])
                 messages.append(f"{site} 検索語なしのため指定期間は未確認です。")
                 continue
         save_article = checkpoint if targets else None
@@ -632,10 +634,15 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             problems[site] = errors or stop_reason
         reports[site] = dict(stamp=stamp(), success=not failures and not stop_reason,
                              outcome=outcome, errors=errors, details=details)
+        metrics[site] = dict(outcome=outcome, fetched=fetched, added=count, updated=updated,
+                             duplicates=duplicates, skippedBodies=skipped_bodies, unknown=unknown,
+                             failures=failures.total(), summaries=summaries,
+                             summaryFailures=summary_failures.total(), stats=dict(stats))
         messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
             for skipped in settings["sites"][index:]:
                 problems[skipped] = "中断のため未実行"
+                metrics[skipped] = dict(outcome=problems[skipped])
                 messages.append(f"{skipped} 中断のため指定期間は未確認です。")
             break
     elapsed = monotonic() - started
@@ -655,5 +662,5 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                              observed=sorted(confirmed), problems=problems, sources=settings["sites"],
                              fetched=page_count),
             "message": " / ".join([totals, *messages]),
-            "stamp": stamp(), "stopReason": stop_reason, "sites": reports,
+            "stamp": stamp(), "stopReason": stop_reason, "sites": reports, "metrics": metrics,
             "limitedSites": sorted(limited_sites), "failedFeeds": sorted(failed_feeds)}

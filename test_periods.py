@@ -61,6 +61,53 @@ class PostingPeriods(unittest.TestCase):
     def saved(self):
         return app.store("load", {})["state"]
 
+    def test_daily_history_retains_30_runs_across_hourly_manual_and_browser_saves(self):
+        self.rows = {}
+        days = [f"2026-10-{day:02}" for day in range(1, 32)]
+        for day in days:
+            app.store("daily", app.collect_due(self.settings, day))
+        self.assertIsNone(app.collect_due(self.settings, days[-1]))
+        hourly = app.collect_saved(self.saved(), self.settings, hourly=True, scheduled=True)
+        app.store("daily", dict(settings=self.settings, today=None, hourly=True, result=hourly))
+        app.api("collect", dict(daily=self.settings))
+        snapshot = app.store("load", {})
+        snapshot["state"].pop("dailyHistory")
+        app.store("save", snapshot)
+        saved = self.saved()
+        self.assertEqual([r["day"] for r in saved["dailyHistory"]], list(reversed(days[1:])))
+        self.assertEqual(len(saved["runs"]), 30)
+        self.assertTrue(saved["runs"][0]["message"].startswith("手動・定期条件"))
+        self.assertTrue(saved["runs"][1]["message"].startswith("フィード新着確認"))
+        self.assertEqual(self.sent, [])
+
+    def test_daily_status_distinguishes_skips_failures_and_partial_summaries(self):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily["sites"].append("note")
+        before = app.store("save", snapshot)
+        self.replace("collect.summarize", side_effect=[ValueError("失敗"), dict(summary="成功", tags=[])])
+        search = self.replace("collect.search", side_effect=[ValueError("接続失敗"), UsageLimitError("制限")])
+        app.store("daily", app.collect_due(*app.due_settings()))
+        status = app.collection_status(before)
+        run, = status["dailyHistory"]
+        self.assertEqual((run["day"], run["clock"]), ("2026-12-19", "08:00"))
+        self.assertEqual(run["sites"]["note"], {"outcome": "検索語がないため未実行"})
+        qiita = run["sites"]["Qiita"]
+        self.assertEqual((qiita["added"], qiita["summaries"], qiita["summaryFailures"]), (2, 2, 1))
+        search.assert_not_called()
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["note", "OpenAI", "DeepSeek"], terms=["AI"], feeds=[])
+        app.store("save", snapshot)
+        app.store("daily", app.collect_due(daily, "2026-12-20"))
+        latest, previous = self.saved()["dailyHistory"]
+        self.assertEqual(previous, run)
+        sites = latest["sites"]
+        self.assertEqual((sites["note"]["outcome"], sites["note"]["failures"]), ("取得失敗", 1))
+        self.assertEqual(sites["OpenAI"]["outcome"], "中断")
+        self.assertEqual(sites["DeepSeek"], {"outcome": "中断のため未実行"})
+        self.assertEqual([c.args[1] for c in search.call_args_list], ["note", "OpenAI"])
+
     def test_late_daily_and_next_hourly_partition_the_boundary(self):
         due = app.due_settings()
         self.assertEqual(due, (self.settings, "2026-12-19"))
@@ -313,6 +360,7 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual((item["url"], item["posted"]), (link, "2026-12-18T20:30:00+09:00"))
         self.assertIn("RSS候補1件", saved["siteStatus"]["OpenAI"]["details"])
         self.assertIn("RSS候補1件", saved["runs"][0]["message"])
+        self.assertEqual(saved["dailyHistory"][0]["sites"]["OpenAI"]["stats"]["RSS候補"], 1)
         app.collect_saved(saved, settings, hourly=True, scheduled=True)
         self.assertEqual(read.call_count, 2)
         app.api("collect", dict(daily=settings))
@@ -388,6 +436,7 @@ class PostingPeriods(unittest.TestCase):
         self.assertCountEqual([x["title"] for x in saved["items"]], ["start", "old"])
         self.assertIn("通常取得 追加1件", saved["runs"][0]["message"])
         self.assertIn("過去記事「python」 追加1件", saved["runs"][0]["message"])
+        self.assertEqual(saved["dailyHistory"][0]["sites"]["Qiita"]["added"], 1)
         self.assertEqual([x["title"] for x in saved["undated"].values()], ["unknown"])
 
     def test_calendar_selects_japan_midnight_to_midnight_and_keeps_one_row_per_url(self):
