@@ -53,6 +53,7 @@ EXCERPT_LENGTH = 6000
 MIN_SCORE = 4
 SUMMARY_ROUNDS = 3
 SUMMARY_FAILURES = 2
+FETCH_FAILURES = 2
 WINNING_COUNT = 6
 WINNING_MARGIN = 3
 LOW_COUNT = 3
@@ -152,7 +153,9 @@ def normalize(url: str) -> str:
 
 
 def one_line(text: str, limit: int = 200) -> str:
-    return re.sub(r"[\[\]<>`]", " ", " ".join(text.split()))[:limit].strip()
+    return re.sub(r"[\[\]<>`\x00-\x1f\x7f-\x9f]", " ", " ".join(text.split()))[
+        :limit
+    ].strip()
 
 
 def load_state() -> dict:
@@ -164,6 +167,7 @@ def load_state() -> dict:
         "used": [],
         "pool": {},
         "seen": [],
+        "unreachable": {},
         "days": [],
     }
 
@@ -408,9 +412,14 @@ def fetch_bodies(candidates: list[dict], state: dict, stats: Counter) -> list[di
         try:
             ready.append({**item, **read_article(item["url"])})
         except (TemporaryConnectionError, RateLimited):
-            # Not marked as seen, so another day can try again.
+            # Another day can try again, but a page that stays unreachable is given up.
+            count = state["unreachable"].get(item["key"], 0) + 1
+            state["unreachable"][item["key"]] = count
+            kind = "本文の一時失敗" if count < FETCH_FAILURES else "本文取得失敗"
             for method in item["methods"]:
-                stats[f"{method} 本文の一時失敗"] += 1
+                stats[f"{method} {kind}"] += 1
+            if count >= FETCH_FAILURES:
+                state["seen"].append(item["key"])
         except ValueError:
             for method in item["methods"]:
                 stats[f"{method} 本文取得失敗"] += 1
@@ -502,6 +511,7 @@ def choose(state: dict, failed: set[str]) -> list[dict]:
 def choose_summarized(state: dict, claude: Claude, stats: Counter) -> list[dict]:
     """Summarize the best articles and replace the ones whose summary fails."""
     failed: set[str] = set()
+    lost: set[str] = set()
     for _ in range(SUMMARY_ROUNDS):
         for item in choose(state, failed):
             entry = state["pool"][item["key"]]
@@ -515,6 +525,7 @@ def choose_summarized(state: dict, claude: Claude, stats: Counter) -> list[dict]
                 raise
             except ValueError:
                 stats["要約失敗"] += 1
+                lost.update(entry["methods"])
                 entry["failures"] = entry.get("failures", 0) + 1
                 if entry["failures"] >= SUMMARY_FAILURES:
                     # One unreadable article must not spoil every remaining day.
@@ -526,10 +537,8 @@ def choose_summarized(state: dict, claude: Claude, stats: Counter) -> list[dict]
         raise CollectionFailed("提示できる記事が1件もありません。")
     if any("summary" not in item for item in items):
         raise CollectionFailed("要約の失敗が続きました。")
-    for method in METHODS:
-        lost = any(method in state["pool"][key]["methods"] for key in failed)
-        if lost and sum(method in i["slots"] for i in items) < SLOTS_PER_METHOD:
-            raise CollectionFailed("要約に失敗し、枠を埋められませんでした。")
+    if any(sum(m in i["slots"] for i in items) < SLOTS_PER_METHOD for m in lost):
+        raise CollectionFailed("要約に失敗し、枠を埋められませんでした。")
     return items
 
 
@@ -632,11 +641,6 @@ def collect_day(state: dict, today: date, claude: Claude, stats: Counter) -> dic
     return {"items": items, "empty": empty}
 
 
-def is_finished(day: dict) -> bool:
-    """A failed day may be retried only while its searches are still unused."""
-    return "missed" not in day or bool(day["stats"].get("B 検索"))
-
-
 def collect_today() -> int:
     today = now().date()
     if now() < OPENS_AT:
@@ -646,33 +650,35 @@ def collect_today() -> int:
         print("試行期間は終わっています。")
         return 0
     state = load_state()
-    if any(d["date"] == today.isoformat() and is_finished(d) for d in state["days"]):
+    if any(d["date"] == today.isoformat() and d["begun"] for d in state["days"]):
         print("今日の分は実行済みです。")
         return 0
     if sum(is_rated(d) for d in state["days"]) >= TRIAL_DAYS:
         print(f"{TRIAL_DAYS}日分の評価がそろっています。reportで集計できます。")
         return 0
-    state["days"] = [d for d in state["days"] if d["date"] != today.isoformat()]
+    earlier = [d for d in state["days"] if d["date"] != today.isoformat()]
     stats: Counter = Counter()
     claude = Claude()
-    started = now()
+    day = {"date": today.isoformat(), "started": now().isoformat(), "begun": False}
     try:
         if not wait_for_daily(today):
             raise CollectionFailed("アプリの日次取得が時間内に終わりませんでした。")
+        # Saved first so that a killed run cannot repeat the searches on the same day.
+        day["begun"] = True
+        stopped = {**day, "missed": "途中で止まりました。", "stats": {}}
+        save_state({**state, "days": [*earlier, stopped]})
+        state["days"] = earlier
         result = collect_day(state, today, claude, stats)
-    except (
-        Exception
-    ) as error:  # An unattended run must leave the reason for a missing day.
+    except Exception as error:
+        # An unattended run must leave the reason for a missing day.
         traceback.print_exc()
-        result = {"missed": f"{type(error).__name__}: {error}"}
-    day = {
-        "date": today.isoformat(),
-        "started": started.isoformat(),
+        result = {"missed": one_line(f"{type(error).__name__}: {error}")}
+    day |= {
         "finished": now().isoformat(),
         **result,
         "stats": {**stats, "Claude呼び出し": claude.calls},
     }
-    state["days"].append(day)
+    state["days"] = [*earlier, day]
     save_state(state)
     if "missed" in day:
         print(f"今日は作成できませんでした。{day['missed']}", file=sys.stderr)
