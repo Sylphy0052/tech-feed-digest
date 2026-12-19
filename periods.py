@@ -23,7 +23,7 @@ def previous_collections(state):
                 first = (date.fromisoformat(start) + DAY).isoformat()
             except (ValueError, OverflowError):
                 continue
-            outcomes = re.findall(r" / [^ /　]+ (取得成功|取得失敗|中断)　", message)
+            outcomes = re.findall(r" / [^/　]+ (取得成功|取得失敗|中断)　", message)
             failed = any(outcome != "取得成功" for outcome in outcomes)
             history.append(dict(first=first, last=last, clock=clock, stamp=run["stamp"], kind=kind,
                                 legacy=message, failed=failed, partial=failed and "取得成功" in outcomes))

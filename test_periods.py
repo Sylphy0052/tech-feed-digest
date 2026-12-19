@@ -8,7 +8,7 @@ from unittest.mock import patch
 import app
 import library
 from discovery import UsageLimitError
-from periods import collection_period, posting_day
+from periods import collection_period, posting_day, previous_collections
 
 
 def url(name):
@@ -210,6 +210,15 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual(len(state["runs"]), 30)
         self.assertEqual(state["collectionHistory"], [record])
         self.assertEqual(state["trackedAfter"], "2026-12-19")
+
+    def test_legacy_calendar_recognizes_multiword_source_names(self):
+        header = "定期実行　通常取得 追加1件　2026-12-18 08:00以上〜2026-12-19 08:00未満（日本時間） / "
+        for details in ("Qiita 取得失敗　本文取得失敗 / Google DeepMind 取得成功　取得1件",
+                        "Qiita 取得成功　取得1件 / Mistral AI 取得失敗　検索失敗"):
+            with self.subTest(details=details):
+                run = dict(stamp="2026-12-19 08:05", message=header + details)
+                record, = previous_collections(dict(runs=[run]))
+                self.assertTrue(record["partial"])
 
     def test_calendar_reports_interrupted_summary_and_skipped_sources(self):
         snapshot = app.store("load", {})

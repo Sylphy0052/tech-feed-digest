@@ -765,7 +765,8 @@ function dayResult(day){
  const run=matches.find(r=>r.clock===cutoff())
  if(!run){
   if(day===currentDay())return {label:'進行中',color:'open'}
-  return {label:!matches.length&&day>state.trackedAfter?'未実行':'記録なし',color:''}
+  const tracked=state.trackedAfter&&day>state.trackedAfter
+  return {label:!matches.length&&tracked?'未実行':'記録なし',color:''}
  }
  if(run.legacy){
   if(run.partial)return {run,label:'一部失敗',color:'warn'}
