@@ -11,9 +11,9 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import article_url, feed_pages, subscriptions
+from feeds import article_url, feed_pages, parse_feed, subscriptions
 from periods import collection_period, posting_day
-from reader import RateLimited, TemporaryConnectionError, note_url, prefer_posted, preview, stamp
+from reader import OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, prefer_posted, preview, stamp
 
 
 def legacy_key(url):
@@ -159,7 +159,7 @@ def search_queries(terms, bounds, messages):
         elif len(selected) < len(group):
             messages.append(f"公開検索の上限により{index}行目の先頭{len(selected)}語を使用しました。")
         # Keep skipped rows in place so errors still refer to the preview's row numbers.
-        queries.append(" OR ".join(selected) + bounds if selected else None)
+        queries.append((" OR ".join(selected) + bounds, selected) if selected else None)
     return queries if any(queries) else []
 
 
@@ -170,22 +170,70 @@ def interleave(groups):
                 yield index, item
 
 
-def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None):
-    # Check usage limits before fetching any pages. Share deduplication across searches.
-    groups = []
-    for index, query in enumerate(queries, 1):
-        if query is None:
+def supplement_rss(site, groups, terms, period, stats):
+    xml = preview(OFFICIAL_RSS[site], feed=True)["xml"]
+    entries = list(parse_feed(site, xml, stats))
+    # A search hit may use a localized URL or match only in the article body.
+    hits = {}
+    for group in groups:
+        for hit in group:
+            hits.setdefault(identify(hit["url"]), []).append(hit)
+    additions = []
+    for entry in entries:
+        key = identify(entry["url"])
+        posted = publication(entry, site)
+        day = posting_day(posted, period.clock)
+        if key in hits:
+            stats["候補重複"] += 1
+            for hit in hits[key]:
+                if day:
+                    hit["posted"] = posted
+                hit["sources"] = ["公式RSS"]
             continue
+        text = (entry["title"] + " " + entry["text"]).casefold()
+        index = next((i for i, row in enumerate(terms) if any(t.casefold() in text for t in row)), None)
+        if index is None:
+            stats["RSS検索語不一致"] += 1
+            continue
+        if day and not period.contains(day):
+            stats["期間外"] += 1
+            continue
+        entry.update(posted=posted, sources=["公式RSS"])
+        additions.append((index, entry))
+        hits[key] = [entry]
+    # Read recent RSS articles before older search hits can exhaust the failure limit.
+    additions.sort(key=lambda pair: pair[1]["posted"])
+    for index, entry in additions:
+        entry["rssOnly"] = True
+        groups[index].insert(0, entry)
+
+
+def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None, *,
+               stats=None, rss_period=None):
+    # Check usage limits before fetching any pages. Share deduplication across searches.
+    groups, terms = [], []
+    for index, row in enumerate(queries, 1):
+        if row is None:
+            continue
+        query, selected = row
         if index > 1 and not current():
             return ()
+        terms.append(selected)
         try:
-            groups.append(search(query, site))
+            groups.append(search(query, site, stats=stats))
         except UsageLimitError:
             raise
         except ValueError as exc:
             stage = "検索" if len(queries) == 1 else f"検索{index}行目"
             failures[stage, str(exc)] += 1
-    return article_pages(site, groups, seen, failures, current, on_failure, skip_body)
+            groups.append([])
+    if rss_period and site in OFFICIAL_RSS and current():
+        try:
+            supplement_rss(site, groups, terms, rss_period, stats)
+        except ValueError as exc:
+            failures["公式RSS", str(exc)] += 1
+    return article_pages(site, groups, seen, failures, current, on_failure, skip_body,
+                         stats if stats is not None else Counter())
 
 
 def preview_note(url):
@@ -199,31 +247,47 @@ def preview_note(url):
     return page
 
 
-def article_pages(site, groups, seen, failures, current, on_failure=None, skip_body=None):
+def article_pages(site, groups, seen, failures, current, on_failure, skip_body, stats):
     pending = [[] for _ in groups]
     visited = set()
     resolved = set()
+    rss_reads = 0
     for index, item in interleave(groups):
-        if failures.total() >= 3:
+        if sum(n for (stage, _), n in failures.items() if stage == "本文取得") >= 3:
             break
         url = item["url"]
         if site == "note":
-            if not note_url(url):
-                continue
+            valid = note_url(url)
         elif site in OFFICIAL:
-            if not article_path(url, site):
-                continue
-        elif ARTICLE_PATHS[site] not in urlsplit(url).path:
+            valid = article_path(url, site)
+        else:
+            valid = ARTICLE_PATHS[site] in urlsplit(url).path
+        if not valid:
+            stats["対象外URL"] += 1
             continue
-        if seen_before(url, seen) or identify(url) in visited:
+        if seen_before(url, seen):
+            stats["削除済み"] += 1
+            continue
+        if identify(url) in visited:
+            stats["候補重複"] += 1
+            continue
+        if item.get("rssOnly") and rss_reads >= 10:
+            stats["RSS候補上限"] += 1
             continue
         if not current():
             return
         visited.add(identify(url))
         if skip_body and skip_body(item):
             continue
+        if item.get("rssOnly"):
+            rss_reads += 1
         try:
-            page = preview_note(url) if site == "note" else preview(url)
+            if item.get("sources") and site in OFFICIAL_RSS:
+                page = preview(retry_url(site, url) or official_url(url), same_article=True)
+                page["sources"] = item["sources"]
+                page["posted"] = prefer_posted(page.get("posted"), item.get("posted", ""))
+            else:
+                page = preview_note(url) if site == "note" else preview(url)
         except ValueError as exc:
             failures["本文取得", str(exc)] += 1
             if on_failure:
@@ -239,7 +303,11 @@ def article_pages(site, groups, seen, failures, current, on_failure=None, skip_b
                 on_failure(item, ValueError("転送先"), "公開検索では自動再試行なし")
             continue
         key = identify(target)
-        if seen_before(target, seen) or key in resolved:
+        if seen_before(target, seen):
+            stats["削除済み"] += 1
+            continue
+        if key in resolved:
+            stats["候補重複"] += 1
             continue
         resolved.add(key)
         visited.add(key)
@@ -262,7 +330,7 @@ def failure_report(failures):
 
 def fresh_articles(site, query, state):
     failures = Counter()
-    pages = candidates(site, [query], known_keys(state), failures, lambda: True)
+    pages = candidates(site, [(query, [])], known_keys(state), failures, lambda: True)
     results = [{k: p[k] for k in ("title", "url", "key", "posted")} for p in pages]
     return {"results": results, "failure": failure_report(failures)}
 
@@ -366,6 +434,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         notify("取得中")
         failures = Counter()
         retry_counts = Counter()
+        stats = Counter()
         observed = set()
         unknown = 0
 
@@ -380,6 +449,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             title = candidate.get("title") or old.get("title", "")
             body = (title + " " + old["text"]).lower()
             if any(t in body for t in settings["exclude"]):
+                stats["除外語"] += 1
                 return True
             # Keep new subscriptions and more precise timestamps without replacing saved text.
             posted = prefer_posted(old.get("posted"), candidate.get("posted", ""))
@@ -413,7 +483,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             elif queries:
                 try:
                     pages = candidates(site, queries, removed, failures, current,
-                                       on_failure, skip_body)
+                                       on_failure, skip_body, stats=stats,
+                                       rss_period=period if settings.get("officialRss") is True else None)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
@@ -463,14 +534,17 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             notify("取得中")
             key = page["key"]
             if key in processed:
+                stats["候補重複"] += 1
                 continue
             old = existing.get(key)
             body = (page["title"] + " " + page["text"]).lower()
             if any(t in body for t in settings["exclude"]):
+                stats["除外語"] += 1
                 continue
             if not current():
                 return None
             if deleted and deleted(page["url"]):
+                stats["削除済み"] += 1
                 continue
             posted = prefer_posted(old.get("posted") if old else "", page.get("posted", ""))
             day = posting_day(posted, period.clock)
@@ -482,8 +556,11 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 if not old:
                     undated[key] = dict(s=site, title=page["title"], url=page["url"], posted=posted)
             if not period.contains(day):
+                if day:
+                    stats["期間外"] += 1
                 continue
             if not old and not targets and count >= search_limit:
+                stats["登録上限"] += 1
                 continue
             if page["fullText"]:
                 recovered.add(key)
@@ -534,6 +611,9 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                    f"・取得失敗{failures.total()}件{retry_details}"
                    f"・要約{summaries}件（失敗{summary_failures.total()}件）"
                    f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
+        if not targets and stats:
+            details += "・" + "・".join(f"{label}{n}件" for label, n in stats.items()
+                                      if n or label in ("検索候補", "RSS候補"))
         scope = "配信" if targets else "検索結果"
         details += (f"・投稿時刻不明{unknown}件・{period.coverage(observed)}"
                     f"（{scope}と件数上限の範囲内。確認した日にも未取得の記事があり得ます）")

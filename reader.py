@@ -211,6 +211,11 @@ class ArticleBody(HTMLParser):
         return re.sub(r"\n(?:[ \t]*\n)+", "\n", "".join(self.parts)).strip("\n")
 
 
+OFFICIAL_RSS = {
+    "OpenAI": "https://openai.com/news/rss.xml",
+    "Google DeepMind": "https://deepmind.google/blog/rss.xml",
+    "Mistral AI": "https://mistral.ai/news/rss",
+}
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
 
@@ -250,9 +255,19 @@ def note_url(url):
     return ""
 
 
+def google_blog_redirect(source, destination):
+    # Only the original DeepMind permalink may redirect to a Google blog article.
+    target = urlsplit(destination)
+    return (re.fullmatch(r"https://deepmind\.google/blog/[\w-]+/?", source, re.ASCII)
+            and target.scheme == "https" and target.netloc == "blog.google"
+            and re.fullmatch(r"/(?:innovation-and-ai|technology|products)/(?:[a-z0-9-]+/)+[a-z0-9-]+/?",
+                             target.path))
+
+
 def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None, check_length=False,
               same_article=False):
     deadline = time.monotonic() + 15
+    original = url
     origin = urlsplit(url).hostname
     for _ in range(5):
         target = urlsplit(url)
@@ -266,7 +281,8 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
         if qiita and (target.scheme != "https" or target.netloc != "qiita.com"
                       or not re.fullmatch(r"/api/v2/tags/[^/]+/items", target.path)):
             raise ValueError("Qiita APIのURLを確認してください。")
-        if feed and (target.scheme != "https" or host != origin or host not in ("qiita.com", "zenn.dev")):
+        if feed and not (url == original and url in OFFICIAL_RSS.values()) and (
+                target.scheme != "https" or host != origin or host not in ("qiita.com", "zenn.dev")):
             raise ValueError("配信元のURLを確認してください。")
         # Check every redirect before DNS, including absolute names ending in a dot.
         hostname = (host or "").rstrip(".")
@@ -299,15 +315,19 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     raise ValueError("Qiita APIの転送先には接続できません。")
                 destination = urljoin(url, response.getheader("Location"))
                 if same_article and destination.rstrip("/") != url.rstrip("/"):
-                    raise ValueError("記事の転送先を確認できませんでした。")
+                    if not google_blog_redirect(url, destination):
+                        raise ValueError("記事の転送先を確認できませんでした。")
+                    destination = destination.split("#", 1)[0].split("?", 1)[0]
                 url = destination
                 continue
             if response.status == 429:
                 raise RateLimited(hostname)
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
-            if feed and response.headers.get_content_type() not in FEED_TYPES:
-                raise ValueError("RSSまたはAtomを取得できませんでした。")
+            if feed:
+                mime = response.headers.get_content_type()
+                if mime not in FEED_TYPES and not (url == OFFICIAL_RSS["Mistral AI"] and mime == "text/plain"):
+                    raise ValueError("RSSまたはAtomを取得できませんでした。")
             if qiita and response.headers.get_content_type() != "application/json":
                 raise ValueError("Qiita APIの応答形式が異なります。")
             if not feed and not qiita and response.headers.get_content_type() not in (
@@ -349,7 +369,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if len(text.strip()) < 30:
                 raise ValueError("公開本文が不足しています。")
             return {"title": " ".join(article.headline)[:200] or host,
-                    "text": text[:32000], "url": url, "fullText": full,
+                    "text": text[:32000], "url": original if same_article else url, "fullText": full,
                     "posted": published_date(article, "" if host == "note.com" else text)}
         finally:
             conn.close()

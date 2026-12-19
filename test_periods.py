@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import app
 import library
@@ -263,7 +263,7 @@ class PostingPeriods(unittest.TestCase):
 
         self.replace("collect.preview", side_effect=preview)
         app.api("collect", dict(daily=settings, period=dict(first="2026-12-18", last="2026-12-19")))
-        search.assert_called_once_with("Python after:2026-12-16 before:2026-12-20", "Qiita")
+        search.assert_called_once_with("Python after:2026-12-16 before:2026-12-20", "Qiita", stats=ANY)
         self.assertCountEqual(self.sent, ["early", "start", "end"])
         self.assertIn("通常取得 追加2件・過去記事 追加1件", self.saved()["runs"][0]["message"])
         self.assertEqual(len(self.saved()["undated"]), 3)
@@ -323,7 +323,7 @@ class PostingPeriods(unittest.TestCase):
         search = self.replace("collect.search", side_effect=ValueError("検索エラー"))
         app.api("collect", dict(current=prefs, terms=[["a" * 350], ["tts"]],
                                 period=dict(first="2026-12-17", last="2026-12-18", basis="posted")))
-        search.assert_called_once_with("tts after:2026-12-15 before:2026-12-19", "note")
+        search.assert_called_once_with("tts after:2026-12-15 before:2026-12-19", "note", stats=ANY)
         report = self.saved()["runs"][0]["message"]
         self.assertIn("1行目を検索しませんでした", report)
         self.assertIn("検索2行目失敗", report)
