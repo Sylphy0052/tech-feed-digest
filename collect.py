@@ -10,9 +10,9 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from discovery import (OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import feed_pages, subscriptions
+from feeds import article_url, feed_pages, subscriptions
 from periods import collection_period, posting_day
-from reader import prefer_posted, preview, stamp
+from reader import RateLimited, TemporaryConnectionError, prefer_posted, preview, stamp
 
 
 def legacy_key(url):
@@ -76,6 +76,57 @@ def seen_before(url, seen):
 ARTICLE_PATHS = {"Qiita": "/items/", "Zenn": "/articles/", "X": "/status/"}
 
 
+def retry_url(site, url):
+    """Only save public article addresses, without credentials or query parameters."""
+    if site not in SITES or not isinstance(url, str) or not url or len(url) > 3000:
+        return ""
+    try:
+        target = urlsplit(url)
+    except ValueError:
+        return ""
+    if target.scheme != "https" or target.netloc not in (SITES[site], "www." + SITES[site]):
+        return ""
+    if site in ("Qiita", "Zenn"):
+        return article_url(site, url)
+    if site == "X":
+        if not re.fullmatch(r"/(?:\w+|i/web)/status/\d+/?", target.path):
+            return ""
+    elif not article_path(url, site):
+        return ""
+    return f"https://{target.netloc}{target.path.rstrip('/')}"
+
+
+def failure_reason(exc):
+    if isinstance(exc, RateLimited):
+        return "HTTP 429（アクセス制限）"
+    if getattr(exc, "category", None):
+        label = {"SSLCertVerificationError": "証明書の検証に失敗", "SSLError": "TLS接続に失敗",
+                 "gaierror": "ホスト名の解決に失敗", "TimeoutError": "時間切れ",
+                 "ConnectionResetError": "接続が切断された", "ConnectionRefusedError": "接続を拒否された",
+                 "IncompleteRead": "本文の受信が途中で終了"}.get(exc.category, "通信エラー")
+        return f"{label}（{exc.category}）"
+    if isinstance(exc, TemporaryConnectionError):
+        return "通信の時間切れ"
+    status = re.search(r"HTTP \d{3}", str(exc))
+    if status:
+        return status[0]
+    for word, label in (("転送", "転送先の検証に失敗"), ("本文", "公開本文が不足"),
+                        ("形式", "応答形式のエラー"), ("文字コード", "文字コードのエラー")):
+        if word in str(exc):
+            return label
+    return "公開ページの読み取りに失敗"
+
+
+def article_failure(site, page, exc, retry, period):
+    url = retry_url(site, page["url"])
+    if not url:
+        return None
+    posted = page.get("posted", "")
+    day = posting_day(posted, period.clock)
+    return dict(url=url, site=site, sources=page.get("sources", []), stamp=stamp(), posted=posted,
+                day=day or period.last, reason=failure_reason(exc), retry=retry)
+
+
 def publication(page, site):
     posted = page.get("posted", "")
     if not posted and site == "DeepSeek":
@@ -88,7 +139,7 @@ def publication(page, site):
     return posted if posted[:10] <= stamp()[:10] else ""
 
 
-def candidates(site, query, seen, failures, current):
+def candidates(site, query, seen, failures, current, on_failure=None):
     try:
         hits = search(query, site)
     except UsageLimitError:
@@ -97,10 +148,10 @@ def candidates(site, query, seen, failures, current):
         failures["検索", str(exc)] += 1
         return ()
     # Report search limits before iterating over the lazy page fetches.
-    return article_pages(site, hits, seen, failures, current)
+    return article_pages(site, hits, seen, failures, current, on_failure)
 
 
-def article_pages(site, hits, seen, failures, current):
+def article_pages(site, hits, seen, failures, current, on_failure=None):
     pending = {}
     visited = set()
     resolved = set()
@@ -122,6 +173,8 @@ def article_pages(site, hits, seen, failures, current):
             page = preview(url)
         except ValueError as exc:
             failures["本文取得", str(exc)] += 1
+            if on_failure:
+                on_failure(item, exc, "公開検索では自動再試行なし")
             if "429" in str(exc):
                 break
             continue
@@ -129,6 +182,8 @@ def article_pages(site, hits, seen, failures, current):
         target = page["url"]
         if site in OFFICIAL and not article_path(target, site):
             failures["本文取得", "転送先が対象の公式記事ではありません。"] += 1
+            if on_failure:
+                on_failure(item, ValueError("転送先"), "公開検索では自動再試行なし")
             continue
         key = identify(target)
         if seen_before(target, seen) or key in resolved:
@@ -221,6 +276,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             checkpoint=None, can_send=None, period=None):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
+    article_failures = {}
+    recovered = set()
     started = monotonic()
     reports = {}
     confirmed = set()
@@ -259,6 +316,12 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         retry_counts = Counter()
         observed = set()
         unknown = 0
+
+        def on_failure(page, exc, retry):
+            entry = article_failure(site, page, exc, retry, period)
+            if entry:
+                article_failures[identify(entry["url"])] = entry
+
         if not current():
             return None
         try:
@@ -271,10 +334,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             if targets:
                 pages = feed_pages(site, targets, identify, removed, failures, current, deleted=deleted,
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
-                                   retry_counts=retry_counts, period=period, observed=observed)
+                                   retry_counts=retry_counts, period=period, observed=observed, on_failure=on_failure)
             elif terms:
                 try:
-                    pages = candidates(site, " OR ".join(terms) + bounds, removed, failures, current)
+                    pages = candidates(site, " OR ".join(terms) + bounds, removed, failures, current, on_failure)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
@@ -342,6 +405,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 continue
             if not old and not targets and count >= search_limit:
                 continue
+            if page["fullText"]:
+                recovered.add(key)
             processed.add(key)
             change = None
             if old:
@@ -415,6 +480,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         counts += f"・過去記事 追加{past}件"
     totals = f"{counts}　{period.label}　" + totals
     return {"items": added, "changes": changes, "undated": undated, "dated": sorted(dated),
+            "articleFailures": article_failures, "recovered": sorted(recovered),
             "calendar": dict(first=period.first, last=period.last, clock=period.clock, closed=period.closed,
                              observed=sorted(confirmed), problems=problems, sources=settings["sites"],
                              fetched=page_count),

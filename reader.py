@@ -239,7 +239,8 @@ def qiita_items(content):
     return {"items": items}
 
 
-def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None, check_length=False):
+def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None, check_length=False,
+              same_article=False):
     deadline = time.monotonic() + 15
     origin = urlsplit(url).hostname
     for _ in range(5):
@@ -285,7 +286,10 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if qiita:
                     raise ValueError("Qiita APIの転送先には接続できません。")
-                url = urljoin(url, response.getheader("Location"))
+                destination = urljoin(url, response.getheader("Location"))
+                if same_article and destination.rstrip("/") != url.rstrip("/"):
+                    raise ValueError("記事の転送先を確認できませんでした。")
+                url = destination
                 continue
             if response.status == 429:
                 raise RateLimited(hostname)
@@ -337,12 +341,15 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     raise ValueError("転送回数の上限に達しました。")
 
 
-def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None, check_length=False):
+def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visited=None, check_length=False,
+            same_article=False):
     # Include DNS, TLS and redirects in the same wall-clock limit.
     args = [sys.executable, "-I", __file__] + (["--feed"] if feed else [])
     request = {"url": url, "limited_hosts": list(limited_hosts), "qiita": qiita}
     if check_length:
         request["check_length"] = True
+    if same_article:
+        request["same_article"] = True
     with ExitStack() as stack:
         fds = ()
         if visited is not None:
@@ -367,9 +374,10 @@ def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visit
     if "limited_host" in result:
         raise RateLimited(result["limited_host"])
     if "error" in result:
-        if result.get("temporary"):
-            raise TemporaryConnectionError(result["error"])
-        raise ValueError(result["error"])
+        error = TemporaryConnectionError if result.get("temporary") else ValueError
+        exc = error(result["error"])
+        exc.category = result.get("category")
+        raise exc
     return result
 
 
@@ -383,7 +391,9 @@ def read_request(stream, *, feed):
     except (OSError, http.client.HTTPException) as error:
         temporary = (isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead))
                      or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
-        return {"error": "公開ページへの接続に失敗しました。", "temporary": temporary}
+        # Keep the class, never the exception text (it may contain addresses or headers).
+        return {"error": "公開ページへの接続に失敗しました。", "temporary": temporary,
+                "category": type(error).__name__}
     except ValueError as error:
         return {"error": str(error)[:120], "temporary": isinstance(error, TemporaryConnectionError)}
 

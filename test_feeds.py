@@ -166,6 +166,29 @@ class FeedRetry(unittest.TestCase):
                 self.assertEqual(self.sent, ["excerpt a"])
                 self.assertIn("取得失敗1件・再試行0件・うち回復0件", result["sites"]["Qiita"]["details"])
 
+    def test_article_diagnostics_retain_category_without_raw_exception_or_recovered_urls(self):
+        result = self.fetch(feed("abc"), ssl.SSLCertVerificationError("private details"),
+                            TimeoutError(), response(status=503), ConnectionResetError(), article())
+        failed = list(result["articleFailures"].values())
+        self.assertEqual([f["url"] for f in failed], ["https://qiita.com/example/items/a",
+                                                    "https://qiita.com/example/items/b"])
+        self.assertEqual(failed[0]["day"], "2026-01-02")
+        self.assertIn("SSLCertVerificationError", failed[0]["reason"])
+        self.assertIn("該当せず", failed[0]["retry"])
+        self.assertEqual(failed[1]["reason"], "HTTP 503")
+        self.assertIn("1回再試行", failed[1]["retry"])
+        self.assertNotIn("private details", str(result))
+        self.assertNotIn("excerpt", str(failed))
+
+    def test_manual_retry_blocks_redirect_before_second_connection(self):
+        with (patch("reader.subprocess.run", side_effect=run_reader),
+              patch("reader.address"), patch("reader.socket.create_connection"),
+              patch("reader.ssl.create_default_context"), patch("reader.http.client.HTTPConnection") as conn):
+            conn.return_value.getresponse.return_value = response(status=302, location="https://zenn.dev/")
+            with self.assertRaisesRegex(ValueError, "転送先"):
+                reader.preview("https://qiita.com/example/items/a", same_article=True)
+            self.assertEqual(conn.return_value.request.call_count, 1)
+
     def test_wrong_redirect_target_does_not_retry(self):
         result = self.fetch(feed("a"), response(status=302, location="/example/items/b"), article())
         self.assertEqual(self.events, ["/tags/python/feed", "/example/items/a", "/example/items/b"])

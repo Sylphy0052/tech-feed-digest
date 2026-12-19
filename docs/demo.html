@@ -137,6 +137,10 @@ dialog:has(.calendar){width:510px;padding:20px}
 .calendar-log{font-size:13px;line-height:1.65;overflow-wrap:anywhere;margin:10px 0}
 .calendar-log summary{cursor:pointer}
 .calendar-log p{margin:4px 0}
+.retry-list{list-style:none;padding:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.retry-list li{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}
+.retry-list .btn{margin-top:6px}
+.retry-list .reason{color:#ffbc72}
 @media(max-width:490px){
  #modal:has(.calendar){padding:12px;width:96vw;max-width:96vw}
  .calendar{gap:2px}
@@ -781,6 +785,54 @@ function dayResult(day){
  if(!run.observed.includes(day))return {run,label:'未確認',color:'warn'}
  return {run,label:'成功',color:'ok'}
 }
+function failureGroups(){
+ const groups=new Map()
+ for(const [key,entry] of Object.entries(state.articleFailures||{})){
+  const day=articleDay(entry,'posted')||entry.day
+  if(!groups.has(day))groups.set(day,[])
+  groups.get(day).push({key,...entry})
+ }
+ return groups
+}
+function retryList(day){
+ const entries=failureGroups().get(day)||[]
+ if(!entries.length)throw Error('再取得の対象がありません。')
+ const row=entry=>'<li><b>'+esc(entry.site)+'</b>　'+esc(entry.stamp)+'（日本時間）<br>'+
+  esc(entry.url)+'<br>'+((entry.sources||[]).length?entry.sources.map(esc).join('・')+'<br>':'')+
+  '<span class="reason">'+esc(entry.reason)+'</span>　'+esc(entry.retry)+
+  (!articleDay(entry,'posted')?'<br>投稿時刻不明のため、取得対象の終了日に表示しています。':'')+
+  '<br>'+btn('retry-review','この1件を再取得…','','btn','data-day="'+day+'" data-retry="'+esc(entry.key)+'"')+'</li>'
+ box(day+'分の未解決記事',
+  '<p>全取得元の未解決分です。各記事の直近の失敗を表示しています。</p>'+
+  btn('retry-review','この日の全'+entries.length+'件を再取得…','','btn primary','data-day="'+day+'"')+
+  '<ul class="retry-list">'+entries.map(row).join('')+'</ul>')
+}
+let pendingRetry=null
+function reviewRetry(day,key){
+ const entries=(failureGroups().get(day)||[]).filter(entry=>!key||key===entry.key)
+ if(!entries.length)throw Error('再取得の対象がありません。')
+ pendingRetry={day,version,keys:entries.map(entry=>entry.key)}
+ box('再取得する'+entries.length+'件を確認',
+  '<p>以下の記事だけを取得します。現在の除外語を適用し、新規記事や本文が変わった記事は公開本文をClaudeに送って要約します。記事は確認できた投稿時刻で振り分けます。</p>'+
+  '<ul class="retry-list">'+entries.map(entry=>'<li>'+esc(entry.url)+'</li>').join('')+'</ul>',
+  'retry-confirm','確認して再取得・要約')
+}
+async function retrySelected(){
+ const selection=pendingRetry
+ pendingRetry=null
+ modal.close()
+ progress('失敗記事を再取得中…')
+ await writing
+ if(failed||version!==selection.version)throw Error('保存内容が変わりました。再読み込みしてください。')
+ const result=await api('retry-articles',selection)
+ await writing
+ loadState(await api('load'))
+ render()
+ const remaining=failureGroups().get(selection.day)?.length||0
+ const report='再取得に成功した記事は'+result.recovered+'件です。この日の未解決は'+remaining+'件です。'
+ box('再取得の結果','<p>'+esc(result.stopReason||'')+report+'</p>'+
+  (remaining?btn('retry-list','未解決の記事を見る','','btn','data-day="'+selection.day+'"'):''))
+}
 function dayLog(day){
  const {run,label,color}=dayResult(day)
  if(!run)return ''
@@ -808,15 +860,19 @@ function calendar(month){
  for(let i=0;i<new Date(first).getUTCDay();i++)cells.push('<span></span>')
  const limit=maxDay()
  const posted=basis==='posted'
+ const failures=posted?failureGroups():new Map()
  const picking=posted&&calendarPick!==null
  const [firstPick,lastPick]=picking?calendarPick:[]
  for(let day=first;day<next;day=shift(day,1)){
   const n=counts.get(day)||0
   const current=basis==='posted'&&day===limit
   const result=posted&&day<=limit?dayResult(day):null
-  const label=day+'分 '+n+'件'+(current?' 進行中':'')+(result&&result.label!=='進行中'?' '+result.label:'')
+  const pending=failures.get(day)?.length||0
+  const label=day+'分 '+n+'件'+(current?' 進行中':'')+(result&&result.label!=='進行中'?' '+result.label:'')+
+   (pending?' 未解決'+pending+'件':'')
   const selected=picking?day>=firstPick&&day<=(lastPick||firstPick):date===day
-  const status=result?'<span class="result '+result.color+'">'+result.label+'</span>':''
+  const status=(result?'<span class="result '+result.color+'">'+result.label+'</span>':'')+
+   (pending?'<span class="result bad">未解決'+pending+'</span>':'')
   cells.push(btn(picking?'pick-day':'jump',Number(day.slice(-2))+'<small>'+n+'件</small>'+status,'',(n?'filled ':'')+(current?'current':''),
    'data-day="'+day+'" aria-label="'+label+'" aria-pressed="'+selected+'" '+(day>limit?'disabled':'')))
  }
@@ -835,6 +891,8 @@ function calendar(month){
   '<span class="fill"></span><input aria-label="表示月" type="month" id="month" value="'+month+'" max="'+limit.slice(0,7)+'"><span class="fill"></span>'+
   square('month-next','right','翌月','square',next>limit?'disabled':'')+'</div>'+
   '<div class="calendar">'+cells.join('')+'</div>'+
+  [...failures.keys()].filter(day=>day.startsWith(month)).sort().reverse().map(day=>
+   btn('retry-list',esc(day)+'分の未解決'+failures.get(day).length+'件を見る','','btn','data-day="'+esc(day)+'"')).join('')+
   actions+
   (posted?'<p class="note">破線は進行中。前日'+cutoff()+'から当日'+cutoff()+'の直前までを数えます。件数は絞り込み後の値です。取得結果は全取得元が対象で、毎時の新着確認は含みません。成功でも未取得の記事があり得ます。</p>':''))
  $('month').onchange=e=>{if(e.target.value&&e.target.checkValidity())calendar(e.target.value)}
@@ -1046,6 +1104,10 @@ function mergeImports(entries){
 function removeItem(x){
  state.chats=(state.chats||[]).filter(chat=>!chat.keys.includes(x.key))
  state.removed.push(x.key)
+ if(state.articleFailures){
+  delete state.articleFailures[x.key]
+  if(x.articleKey)delete state.articleFailures[x.articleKey]
+ }
  if(x.articleKey&&x.articleKey!==x.key)state.removed.push(x.articleKey)
  state.items=state.items.filter(y=>y.key!==x.key)
  results=results.filter(y=>y.key!==x.key)
@@ -2261,7 +2323,10 @@ async function action(act,x,b){
  case 'compose':return draftBox(x)
  case 'draft':return postDraft()
  case 'copy-draft':await navigator.clipboard.writeText($('draft-text').value);b.textContent='コピーしました';return
- case 'close':pendingAsk=null;return modal.close()
+ case 'retry-list':return retryList(b.dataset.day)
+ case 'retry-review':return reviewRetry(b.dataset.day,b.dataset.retry)
+ case 'retry-confirm':return retrySelected()
+ case 'close':pendingAsk=null;pendingRetry=null;return modal.close()
  case 'reset':return location.reload()
  case 'days':
   calendarPick=null
