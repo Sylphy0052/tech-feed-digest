@@ -1,5 +1,6 @@
 """Explicit subscriptions and official RSS feeds. Never accept arbitrary feed URLs."""
 import re
+import unicodedata
 from collections import Counter
 from email.utils import parsedate_to_datetime
 from time import sleep
@@ -8,7 +9,7 @@ from xml.etree import ElementTree
 
 from discovery import SITES, article_path
 from periods import posting_day
-from reader import (NOTE_TAG_FEED, OFFICIAL_RSS, RateLimited, TemporaryConnectionError,
+from reader import (NOTE_TAG_FEED, OFFICIAL_RSS, Article, RateLimited, TemporaryConnectionError,
                     note_url, posting_time, prefer_posted, preview, stamp)
 
 SOURCES = {
@@ -95,6 +96,38 @@ def parse_feed(site, xml, stats=None):
         yield dict(url=url, title=(entry.findtext("{*}title") or "").strip()[:200],
                    posted=posting_time(posted), text=excerpt[:32000], fullText=False,
                    user=urlsplit(url).path.split("/")[1])
+
+
+# Tags select feeds. Only the article's own words influence its priority.
+NOTE_TECH = re.compile(
+    r"claude|codex|gemini|ハーネス|python|aiコーディング|ai駆動開発|エージェント|mcp|llm|copilot|cursor|github|"
+    r"音声生成|音声合成|tts|音声モデル|読み上げ|ボイス|画像生成|動画生成|画像ai|動画ai|生成ai|comfyui|"
+    r"nanobanana|seedance|grok|midjourney|stablediffusion|flux|pixverse|sora|veo|kling|lora|gpu|attention|"
+    r"ワークフロー|プロンプト")
+NOTE_PRACTICE = re.compile(
+    r"手順|使い方|使ってみ|やり方|作り方|方法|設定|構築|実装|自動化|導入|入れてみ|連携|環境|対処|解決|"
+    r"エラー|原因|不具合|復旧|復活|消えた|できない|比較|検証|実測|測定|速度|高速|速い|性能|精度|"
+    r"ベンチマーク|試した|試して|解説|改善|最適化|チュートリアル")
+
+
+def note_priority(entry):
+    def normalize(text):
+        return "".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+    title = normalize(entry["title"])
+    technical = NOTE_TECH.search(title)
+    practical = NOTE_PRACTICE.search(title)
+    if technical and practical:
+        return 3
+    description = Article()
+    description.feed(entry["text"])
+    description.close()
+    excerpt = normalize(" ".join(description.body))
+    if technical and NOTE_PRACTICE.search(excerpt):
+        return 2
+    if NOTE_TECH.search(excerpt) and (practical or NOTE_PRACTICE.search(excerpt)):
+        return 1
+    return 0
 
 
 def note_tag_feeds(rows):

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import article_url, feed_pages, note_tag_feeds, parse_feed, subscriptions
+from feeds import article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, subscriptions
 from periods import collection_period, posting_day
 from reader import OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, prefer_posted, preview, stamp
 
@@ -268,11 +268,11 @@ def supplement_note(groups, feeds, period, stats, failures, current):
             if day and not period.contains(day):
                 stats["期間外"] += 1
                 continue
-            entry.update(posted=posted, sources=[label], rssOnly=True)
+            entry.update(posted=posted, sources=[label], rssOnly=True, priority=note_priority(entry))
             hits[key] = [entry]
             additions[index].append(entry)
     for group, extra in zip(groups, additions):
-        group[:0] = sorted(extra, key=lambda item: item["posted"], reverse=True)
+        group[:0] = sorted(extra, key=lambda item: (item["priority"], item["posted"]), reverse=True)
     return True
 
 
@@ -337,6 +337,7 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
     pending = [[] for _ in groups]
     visited = set()
     resolved = set()
+    note_priorities = {}
     rss_reads = 0
     body_failures = Counter()
     for index, item in interleave(groups):
@@ -382,6 +383,8 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
                 page["posted"] = prefer_posted(page.get("posted"), item.get("posted", ""))
             elif site == "note":
                 page = preview_note(url)
+                if item.get("rssOnly"):
+                    note_priorities[url] = item["priority"]
                 if item.get("sources"):
                     page["sources"] = item["sources"]
                     page["posted"] = prefer_posted(item.get("posted", ""), page.get("posted", ""))
@@ -422,6 +425,12 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
     # Keep the newest articles first within each field, even with a shared site limit.
     for group in pending:
         group.sort(key=lambda p: p["posted"], reverse=True)
+        # Reorder only RSS slots so search results keep their original positions.
+        if note_priorities:
+            slots = [i for i, page in enumerate(group) if page["url"] in note_priorities]
+            ranked = sorted((group[i] for i in slots), key=lambda p: note_priorities[p["url"]], reverse=True)
+            for i, page in zip(slots, ranked):
+                group[i] = page
     for _, page in interleave(pending):
         yield page
 

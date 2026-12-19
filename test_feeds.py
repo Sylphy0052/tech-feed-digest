@@ -259,6 +259,65 @@ class FeedRetry(unittest.TestCase):
             self.assertEqual(len(self.sent), limit)
             self.assertIn("RSS候補上限5件", result["message"])
 
+    def test_note_priority_applies_before_body_and_registration_limits(self):
+        # The oldest guides would miss even the body limit in chronological order.
+        rows = [("Ｇｅｍｉｎｉの性能比較", ""), ("画像生成の手順", ""),
+                ("Claude Code", "導入の記録"), ("今日の記録", "<b>Python</b>で自動化"),
+                ("買い物", '<a href="/python">設定</a>')] + [("日記", "")] * 7
+        xml = "".join(f"<item><link>https://note.com/dev/n/n{i:012d}</link><title>{title}</title>"
+                      f"<description><![CDATA[{text}]]></description>"
+                      f"<pubDate>Thu, 01 Jan 2026 10:{i:02d}:00 +0900</pubDate></item>"
+                      for i, (title, text) in enumerate(rows))
+        for expanded, limit in [(False, 2), (True, 10)]:
+            settings = dict(sites=["note"], terms=[], exclude=[], expanded=expanded, noteTags=[["Gemini"]])
+            rss = response("<rss><channel>" + xml + "</channel></rss>", mime="text/xml")
+            with patch("discovery.ask") as ask:
+                result = self.fetch(rss, *(response(f'<div id="note-body">{FULL_TEXT} {i}</div>')
+                                           for i in range(10)), settings=settings)
+            ask.assert_not_called()
+            expected = [1, 0, 2, 3, 11, 10, 9, 8, 7, 6]
+            self.assertEqual([int(path[-2:]) for path in self.events[1:]], expected)
+            self.assertEqual([int(p["url"][-2:]) for p in result["items"]], expected[:limit])
+            self.assertCountEqual(self.sent, [f"{FULL_TEXT} {i}" for i in range(limit)])
+            self.assertEqual(result["metrics"]["note"]["stats"]["RSS候補上限"], 2)
+
+    def test_note_rss_priority_preserves_search_position_and_duplicate_sources(self):
+        urls = [f"https://note.com/dev/n/n{i:012d}" for i in range(3)]
+        rss = self.rss((urls[0], "雑記", "Thu, 01 Jan 2026 12:00:00 +0900"),
+                       (urls[1], "検索にもある記事", "Thu, 01 Jan 2026 11:00:00 +0900"),
+                       (urls[2], "Geminiを比較", "Thu, 01 Jan 2026 10:00:00 +0900"))
+        settings = dict(sites=["note"], terms=["Gemini"], exclude=[], noteTags=[["Gemini"]])
+        with patch("collect.search", return_value=[dict(url=urls[1], title="検索結果")]):
+            result = self.fetch(rss, *(response(f'<div id="note-body">{FULL_TEXT} {i}</div>')
+                                       for i in range(3)), settings=settings)
+        self.assertEqual([i["url"] for i in result["items"]], [urls[2], urls[1]])
+        self.assertEqual(result["items"][1]["sources"], ["note タグ「Gemini」"])
+        self.assertEqual(self.events.count("/dev/n/n000000000001"), 1)
+        self.assertCountEqual(self.sent, [FULL_TEXT + " 0", FULL_TEXT + " 2"])
+
+    def test_note_hourly_ranks_within_each_row_and_keeps_unmatched_articles(self):
+        urls = [f"https://note.com/dev/n/n{i:012d}" for i in range(5)]
+        titles = ["雑記", "Geminiの比較", "Pythonの導入手順", "作品紹介", "画像生成の速度を実測"]
+
+        def rss(indices):
+            entries = "".join(f"<item><link>{urls[i]}</link><title>{titles[i]}</title>"
+                              f"<pubDate>Thu, 01 Jan 2026 10:{30-i:02d}:00 +0900</pubDate></item>"
+                              for i in indices)
+            return dict(xml=f"<rss><channel>{entries}</channel></rss>")
+
+        settings = dict(sites=["note"], terms=[], exclude=[], noteTags=[["Gemini", "Python"], ["画像生成"]])
+        state = dict(items=[dict(key=collect.identify(urls[1]), url=urls[1])], removed=[])
+        with (patch("periods.stamp", return_value="2026-01-01 11:00"),
+              patch("collect.preview", side_effect=[rss([0, 1]), rss([2]), rss([3, 4])]),
+              patch("collect.preview_note", side_effect=lambda url: dict(
+                  url=url, title="記事", text=FULL_TEXT, fullText=True, posted="")) as read,
+              patch("collect.summarize", return_value=dict(summary="done", tags=[])) as summarize):
+            result = collect.collect(settings, state, lambda: True, new_only=True)
+        expected = [urls[2], urls[4], urls[0], urls[3]]
+        self.assertEqual([call.args[0] for call in read.call_args_list], expected)
+        self.assertEqual([item["url"] for item in result["items"]], expected)
+        self.assertEqual(summarize.call_count, 4)
+
     def test_note_hourly_skips_deleted_and_saved_before_sharing_the_body_limit(self):
         urls = [f"https://note.com/dev/n/n{i:012d}" for i in range(21)]
         entries = [f"<item><link>{url}</link><pubDate>Thu, 01 Jan 2026 10:{30-i:02d}:00 +0900</pubDate></item>"
