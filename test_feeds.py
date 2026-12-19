@@ -281,6 +281,17 @@ class FeedRetry(unittest.TestCase):
             self.assertCountEqual(self.sent, [f"{FULL_TEXT} {i}" for i in range(limit)])
             self.assertEqual(result["metrics"]["note"]["stats"]["RSS候補上限"], 2)
 
+    def test_note_priority_distinguishes_short_names_from_ordinary_words(self):
+        titles = ["Floralアレンジの作り方", "LoRA trainingの手順", "SageAttentionの速度比較"]
+        entries = "".join(f"<item><link>https://note.com/dev/n/n{i:012d}</link><title>{title}</title>"
+                          f"<pubDate>Thu, 01 Jan 2026 10:{30-i:02d}:00 +0900</pubDate></item>"
+                          for i, title in enumerate(titles))
+        settings = dict(sites=["note"], terms=[], exclude=[], noteTags=[["画像生成"]])
+        rss = response(f"<rss><channel>{entries}</channel></rss>", mime="text/xml")
+        result = self.fetch(rss, *(response(f'<div id="note-body">{FULL_TEXT}</div>') for _ in titles),
+                            settings=settings)
+        self.assertEqual([p["url"][-1] for p in result["items"]], ["1", "2"])
+
     def test_note_rss_priority_preserves_search_position_and_duplicate_sources(self):
         urls = [f"https://note.com/dev/n/n{i:012d}" for i in range(3)]
         rss = self.rss((urls[0], "雑記", "Thu, 01 Jan 2026 12:00:00 +0900"),

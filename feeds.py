@@ -100,9 +100,10 @@ def parse_feed(site, xml, stats=None):
 
 # Tags select feeds. Only the article's own words influence its priority.
 NOTE_TECH = re.compile(
-    r"claude|codex|gemini|ハーネス|python|aiコーディング|ai駆動開発|エージェント|mcp|llm|copilot|cursor|github|"
-    r"音声生成|音声合成|tts|音声モデル|読み上げ|ボイス|画像生成|動画生成|画像ai|動画ai|生成ai|comfyui|"
-    r"nanobanana|seedance|grok|midjourney|stablediffusion|flux|pixverse|sora|veo|kling|lora|gpu|attention|"
+    r"(?<![a-z])(?:lora|sora|veo|flux|kling|tts|mcp|llm|gpu)(?![a-z])|"
+    r"claude|codex|gemini|ハーネス|python|ai ?コーディング|ai ?駆動開発|エージェント|copilot|cursor|github|"
+    r"音声生成|音声合成|音声モデル|読み上げ|ボイス|画像生成|動画生成|画像 ?ai|動画 ?ai|生成 ?ai|comfy ?ui|"
+    r"nano ?banana|seedance|grok|midjourney|stable ?diffusion|pixverse|attention|"
     r"ワークフロー|プロンプト")
 NOTE_PRACTICE = re.compile(
     r"手順|使い方|使ってみ|やり方|作り方|方法|設定|構築|実装|自動化|導入|入れてみ|連携|環境|対処|解決|"
@@ -112,7 +113,7 @@ NOTE_PRACTICE = re.compile(
 
 def note_priority(entry):
     def normalize(text):
-        return "".join(unicodedata.normalize("NFKC", text).casefold().split())
+        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
     title = normalize(entry["title"])
     technical = NOTE_TECH.search(title)
