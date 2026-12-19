@@ -13,7 +13,7 @@ from discovery import (ARTICLE_SITES, OFFICIAL, ResearchTimeout, UsageLimitError
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
-from retry_articles import retry_articles
+from retry_articles import missing_rss, retry_articles
 from notebook import destination, draft
 from library import answer
 from periods import article_day, collection_period, previous_collections
@@ -490,14 +490,15 @@ def api(command, payload):
         return draft(payload)
     if command == "collection-status":
         return collection_status(payload)
-    if command in ("collect", "retry-articles"):
+    if command in ("collect", "retry-articles", "rss-preview", "rss-recover"):
         if not COLLECTION_LOCK.acquire(blocking=False):
             raise ValueError("取得中です。完了後にもう一度実行してください。")
         try:
-            flush_pending_collection()
+            if command != "rss-preview":
+                flush_pending_collection()
             snapshot = store("load", {})
             state = snapshot["state"]
-            if command == "retry-articles":
+            if command in ("retry-articles", "rss-preview", "rss-recover"):
                 version = snapshot["version"]
                 if version != payload["version"] or not state:
                     raise ValueError("保存内容が変わりました。画面を再読み込みしてください。")
@@ -507,14 +508,25 @@ def api(command, payload):
                         raise ValueError("保存内容が変わりました。画面を再読み込みしてください。")
 
                 check_version()
-                result = retry_articles(state, payload["keys"], payload["day"], check_version)
+                if command == "rss-preview":
+                    return missing_rss(state, payload["day"], check_version)
+                if command == "rss-recover":
+                    if not payload.get("selection"):
+                        raise ValueError("取得する記事を選んでください。")
+                    result = missing_rss(state, payload["day"], check_version, selection=payload["selection"])
+                else:
+                    result = retry_articles(state, payload["keys"], payload["day"], check_version)
                 check_version()
                 updated = apply_articles(state, result)
                 for key in result["recovered"]:
-                    state["articleFailures"].pop(key)
+                    state.get("articleFailures", {}).pop(key, None)
                     state.get("undated", {}).pop(key, None)
-                store("retry", dict(version=version, state=state, discard=[]))
-                return dict(recovered=len(result["recovered"]), updated=updated, stopReason=result["stopReason"])
+                if command == "retry-articles" or result["recovered"]:
+                    store("retry", dict(version=version, state=state, discard=[]))
+                report = dict(recovered=len(result["recovered"]), updated=updated, stopReason=result["stopReason"])
+                if command == "rss-recover":
+                    report["skipped"] = result["skipped"]
+                return report
             immediate = "current" in payload
             check_updates = payload.get("checkUpdates") is True
             if not immediate and "daily" not in payload:

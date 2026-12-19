@@ -29,6 +29,7 @@ function feed(items){
   api=command=>calls.push(command)
   ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
      parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog,dailyCell,showDailyTrend,
+     showRss:result=>{rssReview={...result,selection:[]};rssList()},
      pollStatus:status=>{api=async()=>status;return watchCollection()}})
  `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true}),setTimeout(){},clearTimeout(){}})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
@@ -543,4 +544,24 @@ test('取得状況の更新で日次履歴が届き、選んだ日の内訳を�
  assert.match(grid.innerHTML,/>50% !</)
  grid.onclick({target:{closest:()=>({dataset:{run:'0',site:'0'},setAttribute(){}})}})
  assert.match(info.innerHTML,/2026-12-19 note.*取得失敗1件.*要約成功1件／2件.*検索候補4件・期間外1件/)
+})
+
+test('公式RSSの候補と選択内容を確認するだけでは取得を始めない',async()=>{
+ const {elements,showRss,action,calls}=feed([])
+ const site='OpenAI',posted='2026-12-18T09:00+09:00'
+ const entries=['first','second'].map(key=>({key,title:'<b>'+key+'</b>',site,posted,url:'https://openai.com/index/'+key}))
+ showRss({entries,errors:{'Mistral AI':'HTTP 503'},period:'前日8時から'})
+ assert.match(elements.modal.innerHTML,/Mistral AIは未確認.*HTTP 503/)
+ assert.match(elements.modal.innerHTML,/&lt;b&gt;first&lt;\/b&gt;/)
+ assert.doesNotMatch(elements.modal.innerHTML,/ checked/)
+ elements['rss-list']={querySelectorAll:()=>[]}
+ await assert.rejects(action('rss-review'),/選んで/)
+ elements['rss-list'].querySelectorAll=()=>[{value:'1'}]
+ await action('rss-review')
+ assert.match(elements.modal.innerHTML,/Claude.*second.*確認して取得・要約/)
+ assert.doesNotMatch(elements.modal.innerHTML,/first/)
+ await action('rss-list')
+ assert.match(elements.modal.innerHTML,/value="1" checked/)
+ assert.doesNotMatch(elements.modal.innerHTML,/value="0" checked/)
+ assert.deepEqual(calls,[])
 })

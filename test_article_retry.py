@@ -247,3 +247,130 @@ class ArticleRetry(unittest.TestCase):
             self.assertEqual(self.retry("a")["recovered"], 1)
             app.flush_pending_collection()
             self.assertNotIn(identify(url("a")), self.load()["state"]["articleFailures"])
+
+
+class OfficialRssRecovery(unittest.TestCase):
+    base = "https://openai.com/index/"
+    day = "2026-12-19"
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.mock("app.HOME", new=Path(home.name))
+        self.mock("retry_articles.stamp", return_value="2026-12-19 08:00")
+        self.mock("collect.stamp", return_value="2026-12-19 08:00")
+        self.feed = self.mock("collect.preview")
+        self.search = self.mock("collect.search")
+        self.read = self.mock("retry_articles.preview", side_effect=lambda url, **kw: dict(page("x"), url=url))
+        self.summary = self.mock("retry_articles.summarize", return_value=dict(summary="要約", tags=[]))
+        daily = dict(sites=["OpenAI", "note"], terms=[["code"], ["voice"]], exclude=["広告"],
+                     officialRss=True, time="08:00", publicTermsOnly=True)
+        old = self.base + "saved"
+        state = dict(settings=dict(daily=daily), items=[dict(url=old, key=identify(old))],
+                     removed=[identify(self.base + "deleted")], runs=[])
+        app.store("save", dict(version=0, state=state))
+        result = dict(items=[], stamp=self.day + " 08:00", message="新着0件", metrics={},
+                      calendar=dict(first=self.day, last=self.day, closed=self.day, clock="08:00"))
+        self.request = dict(app.store("daily", dict(settings=daily, today=self.day, result=result)), day=self.day)
+        self.feed.return_value = self.xml(self.entry("a"), self.entry("b"))
+
+    def mock(self, name, **kwargs):
+        p = patch(name, **kwargs)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def entry(self, slug, posted="2026-12-17T23:00:00Z", title="Voice"):
+        return (f"<item><link>{self.base}{slug}</link><title>{title}</title>"
+                f"<pubDate>{posted}</pubDate></item>")
+
+    def xml(self, *rows):
+        return dict(xml="<rss><channel>" + "".join(rows) + "</channel></rss>")
+
+    def preview(self):
+        return app.api("rss-preview", self.request)["entries"]
+
+    def recover(self, entries):
+        return app.api("rss-recover", dict(self.request, selection=entries))
+
+    def test_preview_window_and_selection_are_read_only_until_confirmation(self):
+        self.feed.return_value = self.xml(
+            self.entry("a"), self.entry("a?src=rss"), self.entry("saved"), self.entry("deleted"),
+            self.entry("b", "2026-12-19T07:59+09:00", "Code"), self.entry("no", title="Other"),
+            self.entry("unknown", "2026-12-19"), self.entry("late", "2026-12-19T08:00+09:00"),
+            self.entry("early", "2026-12-18T07:59+09:00"))
+        before = app.store("load", {})
+        entries = self.preview()
+        self.assertEqual([e["url"] for e in entries], [self.base + "b", self.base + "a"])
+        self.assertEqual(before, app.store("load", {}))
+        self.feed.assert_called_once_with("https://openai.com/news/rss.xml", feed=True)
+        self.read.assert_not_called()
+        self.summary.assert_not_called()
+        result = self.recover(entries[1:])
+        self.assertEqual((result["recovered"], result["skipped"]), (1, []))
+        self.read.assert_called_once_with(self.base + "a", check_length=True, same_article=True)
+        self.summary.assert_called_once()
+        saved = app.store("load", {})
+        item, old = saved["state"]["items"]
+        self.assertEqual((item["url"], item["posted"], item["summary"], item["sources"]),
+                         (self.base + "a", "2026-12-18T08:00:00+09:00", "要約", ["公式RSS"]))
+        self.assertEqual([old], before["state"]["items"])
+        for field in ("settings", "lastDaily", "dailyHistory", "runs", "removed"):
+            self.assertEqual(saved["state"][field], before["state"][field])
+        self.request["version"] = saved["version"]
+        self.assertEqual(self.preview(), entries[:1])
+        self.search.assert_not_called()
+
+    def test_revalidation_rejects_changed_selection_before_any_body_read(self):
+        rows = self.preview()
+        for selection in ([], rows * 2, [rows[0], dict(rows[1], url="https://example.org")],
+                          [dict(rows[0], site="note")], [dict(rows[0], title="changed")]):
+            with self.assertRaises(ValueError):
+                self.recover(selection)
+        self.feed.return_value = self.xml(self.entry("a"))
+        with self.assertRaisesRegex(ValueError, "候補"):
+            self.recover(rows)
+        snapshot = app.store("load", {})
+        snapshot["state"]["settings"]["daily"]["officialRss"] = False
+        app.store("save", snapshot)
+        with self.assertRaisesRegex(ValueError, "保存内容"):
+            self.recover(rows)
+        self.read.assert_not_called()
+        self.summary.assert_not_called()
+
+    def test_incomplete_window_disabled_source_and_limit(self):
+        for day in ("2026-12-20", "2026-02-30", "", None):
+            with self.assertRaises(ValueError):
+                app.api("rss-preview", dict(self.request, day=day))
+        with self.assertRaisesRegex(ValueError, "10件"):
+            self.recover([dict(site="OpenAI", key=str(i)) for i in range(11)])
+        snapshot = app.store("load", {})
+        snapshot["state"]["settings"]["daily"]["sites"] = ["note"]
+        self.request.update(app.store("save", snapshot))
+        with self.assertRaises(ValueError):
+            self.preview()
+        self.feed.assert_not_called()
+
+    def test_failed_feed_and_body_limit_do_not_hide_other_results(self):
+        snapshot = app.store("load", {})
+        snapshot["state"]["settings"]["daily"]["sites"].append("Mistral AI")
+        self.request.update(app.store("save", snapshot))
+        self.feed.side_effect = [self.feed.return_value, ValueError("HTTP 503"), self.feed.return_value]
+        result = app.api("rss-preview", self.request)
+        self.assertEqual(result["errors"], {"Mistral AI": "HTTP 503"})
+        self.read.side_effect = RateLimited("openai.com")
+        outcome = self.recover(result["entries"])
+        self.assertEqual(self.read.call_count, 1)
+        self.assertEqual(outcome["recovered"], 0)
+        self.assertEqual(len(outcome["skipped"]), 2)
+        self.summary.assert_not_called()
+
+    def test_exclusions_and_failed_summaries_do_not_save_or_change_retry_targets(self):
+        before = app.store("load", {})
+        rows = self.preview()
+        self.read.side_effect = [dict(page("x"), url=rows[0]["url"], text="広告"),
+                                 dict(page("y"), url=rows[1]["url"])]
+        self.summary.side_effect = ValueError("失敗")
+        result = self.recover(rows)
+        self.assertEqual([e["reason"] for e in result["skipped"]], ["現在の除外語に該当", "本文取得後の要約に失敗"])
+        self.summary.assert_called_once()
+        self.assertEqual(app.store("load", {}), before)

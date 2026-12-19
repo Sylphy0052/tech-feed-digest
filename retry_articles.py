@@ -1,11 +1,76 @@
-"""Retry only the public articles selected from the server's unresolved failures."""
+"""Fetch selected public articles from verified failures or official feeds."""
+from collections import Counter
+from datetime import date as calendar_date
 from urllib.parse import urlsplit
 
-from collect import (failure_reason, identify, publication, retry_url, revision, seen_before,
-                     update_kind)
+from collect import (failure_reason, identify, known_keys, publication, retry_url, revision,
+                     search_queries, seen_before, supplement_rss, update_kind)
 from discovery import UsageLimitError, summarize
-from periods import posting_day
-from reader import RateLimited, prefer_posted, preview, stamp
+from periods import collection_period, posting_day
+from reader import OFFICIAL_RSS, RateLimited, prefer_posted, preview, stamp
+
+
+def missing_rss(state, day, check_version, *, selection=None):
+    daily = state["settings"].get("daily") or {}
+    sites = [s for s in OFFICIAL_RSS if s in daily.get("sites", [])]
+    if not sites or daily.get("officialRss") is not True or daily.get("publicTermsOnly") is not True:
+        raise ValueError("日次取得の設定で公式RSSと取得元を選んでください。")
+    queries = search_queries(daily["terms"], "", [])
+    if not queries:
+        raise ValueError("日次取得の公開検索語を設定してください。")
+    try:
+        canonical = calendar_date.fromisoformat(day).isoformat()
+    except (TypeError, ValueError):
+        raise ValueError("日次取得の対象日を確認してください。") from None
+    period = collection_period(state["settings"], daily=day)
+    if canonical != day or day < "0001-01-02" or day + " " + period.clock > stamp():
+        raise ValueError("終了した日次取得の対象日を指定してください。")
+    if selection is not None:
+        if (not isinstance(selection, list) or not selection
+                or not all(isinstance(e, dict) and e.get("site") in sites
+                           and isinstance(e.get("key"), str) for e in selection)
+                or len({e["key"] for e in selection}) != len(selection)):
+            raise ValueError("取得する記事を選び直してください。")
+        counts = Counter(e["site"] for e in selection)
+        if max(counts.values()) > 10:
+            raise ValueError("1回につき各社10件まで選べます。")
+        sites = list(counts)
+
+    terms = [query[1] for query in queries if query]
+    known = known_keys(state)
+    candidates, errors = {}, {}
+    for site in sites:
+        check_version()
+        groups = [[] for _ in terms]
+        try:
+            supplement_rss(site, groups, terms, period, Counter())
+        except ValueError as exc:
+            errors[site] = failure_reason(exc)
+            continue
+        for group in groups:
+            for entry in group:
+                url = entry["url"]
+                if (not posting_day(entry["posted"]) or seen_before(url, known)
+                        or retry_url(site, url) != url):
+                    continue
+                key = identify(url)
+                candidates[key] = dict(key=key, site=site, url=url, title=entry["title"], posted=entry["posted"])
+    check_version()
+    if selection is None:
+        rows = sorted(candidates.values(), key=lambda e: e["posted"], reverse=True)
+        return dict(entries=rows, errors=errors, period=period.label)
+    if errors:
+        raise ValueError("公式RSSを再確認できませんでした。" +
+                         "、".join(f"{site}（{reason}）" for site, reason in errors.items()))
+    if any(candidates.get(e["key"]) != e for e in selection):
+        raise ValueError("候補が変わりました。未保存記事を探し直してください。")
+
+    # Use only the server's freshly resolved URLs, never the submitted article data.
+    pending = {e["key"]: dict(candidates[e["key"]], sources=["公式RSS"]) for e in selection}
+    result = fetch_selected(state, pending, list(pending), check_version, rss=True)
+    result["skipped"] = [dict(title=e["title"] or e["url"], reason=e.get("reason", "中断のため未実行"))
+                         for key, e in pending.items() if key not in result["recovered"]]
+    return result
 
 
 def failure_day(entry):
@@ -25,6 +90,11 @@ def retry_articles(state, keys, day, check_version):
                 or failure_day(entry) != day):
             raise ValueError("対象が変わりました。画面を再読み込みしてください。")
 
+    return fetch_selected(state, pending, keys, check_version)
+
+
+def fetch_selected(state, pending, keys, check_version, *, rss=False):
+    prefs = state["settings"]["daily"] if rss else state["settings"]
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
     result = dict(items=[], changes=[], recovered=[], stopReason="")
     limited = set()
@@ -32,6 +102,8 @@ def retry_articles(state, keys, day, check_version):
         entry = pending[key]
         site, url = entry["site"], entry["url"]
         if site in limited:
+            if rss:
+                entry["reason"] = "アクセス制限のため未実行"
             continue
         check_version()
         try:
@@ -47,13 +119,13 @@ def retry_articles(state, keys, day, check_version):
             continue
 
         old = existing.get(key)
-        posted = prefer_posted(entry["posted"], publication(page, site))
+        posted = entry["posted"] if rss else prefer_posted(entry["posted"], publication(page, site))
         posted = prefer_posted(old.get("posted") if old else "", posted)
         if not posting_day(posted):
             entry.update(stamp=stamp(), reason="投稿時刻不明", retry="登録・要約を見送り")
             continue
         text = (page["title"] + " " + page["text"]).lower()
-        if any(term in text for term in state["settings"].get("exclude", [])):
+        if any(term in text for term in prefs.get("exclude", [])):
             entry.update(stamp=stamp(), reason="現在の除外語に該当", retry="登録・要約を見送り")
             continue
         date, time = stamp().split()
