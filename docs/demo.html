@@ -2449,6 +2449,10 @@ function dailyDetail(run,site){
  else if(check)rss='<p><strong>公式RSS　'+(check.total?
   '未保存'+esc(check.missing)+'件／対象'+esc(check.total)+'件（'+esc(dailyCell(record,'rssMissing'))+'）':
   '照合対象の記事なし')+'</strong></p>'
+ const groups=record.searchGroups?'<p><strong>公開検索の内訳</strong>（取得時の設定順）<br>'+
+  record.searchGroups.map((row,i)=>(i+1)+'行目　'+(row?
+   '候補'+esc(row.candidates)+'件・選別後'+esc(row.selected)+'件':'記録なし（検索失敗・未実行）')).join('<br>')+
+  '<br><small>選別後は対象外URLと行内の重複を除いた最大10件です。RSSの追加や本文取得の前に数えます。</small></p>':''
  const candidates=['検索候補','RSS候補']
  const stats=Object.entries(record.stats).filter(([key,n])=>n||candidates.includes(key))
  const counts='取得'+record.fetched+'件・新着'+record.added+'件・更新'+record.updated+'件・取得失敗'+record.failures+
@@ -2458,7 +2462,7 @@ function dailyDetail(run,site){
   '<span>'+esc(key)+'</span><i aria-hidden="true" style="width:'+100*n/reasons[0][1]+'%"></i><span>'+esc(n)+'件</span>').join('')+'</div>':''
  const details=[...stats.filter(([key])=>!bars||candidates.includes(key)),['保存済み記事との重複',record.duplicates],
   ['本文取得を省略',record.skippedBodies],['投稿時刻不明',record.unknown]]
- return title+rss+'<p>'+esc(counts)+'</p><small>'+esc(details.map(([key,n])=>key+n+'件').join('・'))+'</small>'+bars
+ return title+rss+groups+'<p>'+esc(counts)+'</p><small>'+esc(details.map(([key,n])=>key+n+'件').join('・'))+'</small>'+bars
 }
 function showDailyTrend(history=[]){
  const trend=$('daily-trend')

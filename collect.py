@@ -277,7 +277,7 @@ def supplement_note(groups, feeds, period, stats, failures, current):
 
 
 def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None, *,
-               stats=None, rss_period=None, rss_matches=None, note_feeds=None):
+               stats=None, rss_period=None, rss_matches=None, note_feeds=None, search_groups=None):
     # Check usage limits before fetching any pages. Share deduplication across searches.
     groups, terms = [], []
     for index, row in enumerate(queries, 1):
@@ -288,7 +288,14 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
             return ()
         terms.append(selected)
         try:
-            groups.append(search(query, site, stats=stats))
+            counts = Counter()
+            hits = search(query, site, stats=counts)
+            if stats is not None:
+                stats.update(counts)
+            if search_groups is not None:
+                # Count before RSS additions and cross-row deduplication change the groups.
+                search_groups[index - 1] = dict(candidates=counts["検索候補"], selected=len(hits))
+            groups.append(hits)
         except UsageLimitError:
             raise
         except ValueError as exc:
@@ -509,7 +516,7 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
-            checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None):
+            checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None, record_search_groups=False):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
     article_failures = {}
@@ -584,6 +591,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
 
         if not current():
             return None
+        search_groups = None
         note_feeds = None
         try:
             targets = subscriptions(settings, site)
@@ -599,12 +607,14 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                                    retry_counts=retry_counts, period=period, observed=observed,
                                    on_failure=on_failure, skip_body=skip_body)
             elif queries or note_feeds:
+                if record_search_groups and queries:
+                    search_groups = [None] * len(queries)
                 try:
                     pages = candidates(site, queries, removed, failures, current,
                                        on_failure, skip_body, stats=stats,
                                        rss_period=period if note_feeds or settings.get("officialRss") is True else None,
                                        note_feeds=note_feeds,
-                                       rss_matches=rss_matches)
+                                       rss_matches=rss_matches, search_groups=search_groups)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
@@ -751,6 +761,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                              duplicates=duplicates, skippedBodies=skipped_bodies, unknown=unknown,
                              failures=failures.total(), summaries=summaries,
                              summaryFailures=summary_failures.total(), stats=dict(stats))
+        if search_groups is not None:
+            metrics[site]["searchGroups"] = search_groups
         messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
             for skipped in settings["sites"][index:]:
