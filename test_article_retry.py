@@ -102,6 +102,28 @@ class ArticleRetry(unittest.TestCase):
         self.assertEqual(saved["items"][0]["url"], link)
         self.assertNotIn(key, saved["articleFailures"])
 
+    def test_note_daily_search_retry_and_skip_saved_article(self):
+        snapshot = self.load()
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["note"], feeds=[], terms=["AI"])
+        app.store("save", snapshot)
+        self.assertEqual(app.feed_sites(settings), [])
+        link = "https://note.com/info/n/n0123456789ab"
+        self.mock("collect.search", return_value=[dict(url=link + "?from=test#top")])
+        read = self.mock("collect.preview", side_effect=ValueError("HTTP 503"))
+        app.api("collect", dict(daily=settings))
+        snapshot = self.load()
+        key = identify(link)
+        self.assertEqual(snapshot["state"]["articleFailures"][key]["url"], link)
+        self.read.return_value = dict(page("note"), url=link, posted="2026-12-18T09:00+09:00")
+        app.api("retry-articles", dict(keys=[key], day="2026-12-19", version=snapshot["version"]))
+        saved = self.load()["state"]["items"][0]
+        self.assertEqual((saved["s"], saved["url"], saved["posted"]), ("note", link, "2026-12-18T09:00+09:00"))
+        self.summary.assert_called_once()
+        app.api("collect", dict(daily=settings))
+        self.assertEqual(app.api("search", dict(site="note", query="AI"))["results"], [])
+        read.assert_called_once_with(link, same_article=True)
+
     def test_hourly_failures_survive_until_a_later_full_read(self):
         xml = ("<feed><entry><link href='" + url("next") + "'/>"
                "<published>2026-12-19T09:00+09:00</published></entry></feed>")

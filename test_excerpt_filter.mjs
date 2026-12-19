@@ -27,8 +27,8 @@ function feed(items){
  const app=runInNewContext(script+`
   save=()=>calls.push('save')
   api=command=>calls.push(command)
-  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates})
- `,{document,calls,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
+  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL})
+ `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
   posted:app.shift(app.today,-daysAgo)+'T07:30+09:00',
@@ -412,4 +412,20 @@ test('質問で開始日だけ指定したときは進行中の期間までを�
  assert.deepEqual(Array.from(ui.askGroups()[0].keys),['open'])
  ui.elements['ask-from'].value=''
  assert.deepEqual(Array.from(ui.askGroups()[0].keys),['open','later','unknown'])
+})
+
+test('noteを選んだ時だけ公開検索し、選択解除後も保存した記事を絞り込める',async()=>{
+ const ui=feed([{key:'note1',s:'note'},{key:'other'}])
+ const prefs=ui.state.settings
+ assert.match(ui.sourceChoices(prefs,ui.community),/title="note.com"[^>]*><input[^>]* >note</)
+ assert.ok(!ui.searchSites(prefs).includes('note'))
+ prefs.sites.push('note')
+ assert.ok(ui.searchSites(prefs).includes('note'))
+ const u=ui.publicURL('https://note.com/dev/n/n0123456789ab/?referrer=feed#section')
+ assert.equal(u.href,'https://note.com/dev/n/n0123456789ab')
+ assert.equal(ui.provider(u),'note')
+ prefs.sites.pop()
+ assert.ok(!ui.searchSites(prefs).includes('note'))
+ await ui.site('note')
+ assert.deepEqual(ui.cards(),['note1'])
 })

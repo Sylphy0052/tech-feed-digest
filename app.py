@@ -6,10 +6,10 @@ import time
 from datetime import datetime, timedelta
 from threading import Lock, Thread
 from backfill import collect_past
-from collect import collect, fresh_articles, identify, known_keys, publication, revision, seen_before
+from collect import collect, fresh_articles, identify, known_keys, preview_note, publication, revision, seen_before
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import (OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
+from discovery import (ARTICLE_SITES, OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
@@ -534,13 +534,13 @@ def api(command, payload):
         removed = set(state["removed"]) if state else set()
         if seen_before(payload["url"], removed):
             raise ValueError("この項目は削除済みです。")
-        page = preview(payload["url"])
+        site = payload.get("site")
+        page = preview_note(payload["url"]) if site == "note" else preview(payload["url"])
         if seen_before(page["url"], removed):
             raise ValueError("この項目は削除済みです。")
-        site = payload.get("site")
         if site in OFFICIAL and not article_path(page["url"], site):
             raise ValueError("転送先が対象の公式記事ではありません。")
-        if site in OFFICIAL:
+        if site in ARTICLE_SITES:
             page["posted"] = publication(page, site)
         page["key"] = identify(page["url"])
         return page
@@ -560,7 +560,7 @@ def api(command, payload):
         return investigate(payload)
     if command == "search":
         try:
-            if payload["site"] in OFFICIAL:
+            if payload["site"] in ARTICLE_SITES:
                 state = store("load", {})["state"] or dict(items=[], removed=[])
                 return fresh_articles(payload["site"], payload["query"], state)
             return {"results": search(payload["query"], payload["site"])}

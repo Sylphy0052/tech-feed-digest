@@ -7,10 +7,11 @@ from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 
 from cli_sandbox import run_claude
+from reader import note_url
 from search_guard import matches_query
 
 SITES = {
-    "Zenn": "zenn.dev", "Qiita": "qiita.com", "X": "x.com",
+    "Zenn": "zenn.dev", "Qiita": "qiita.com", "X": "x.com", "note": "note.com",
     "Anthropic": "anthropic.com", "OpenAI": "openai.com",
     "Google DeepMind": "deepmind.google", "Mistral AI": "mistral.ai",
     "Meta AI": "ai.meta.com", "DeepSeek": "api-docs.deepseek.com",
@@ -24,6 +25,7 @@ OFFICIAL = {
     "Meta AI": ("blog",),
     "DeepSeek": ("news",),
 }
+ARTICLE_SITES = OFFICIAL.keys() | {"note"}
 SLOTS = BoundedSemaphore(3)
 QUERY_LIMIT = 350
 SUMMARY_LIMIT = 18000
@@ -235,12 +237,12 @@ def search(query, site=None, *, before_send=None, research=None):
                  + json.dumps(term, ensure_ascii=False), search_term=term,
                  before_send=before_send, research=research)
     hits = search_links(events, term)
-    if site in OFFICIAL:
+    if site in ARTICLE_SITES:
         unique = {}
         for hit in hits:
-            path = article_path(hit["url"], site)
-            if path:
-                unique.setdefault(path, hit)
+            key = note_url(hit["url"]) if site == "note" else article_path(hit["url"], site)
+            if key:
+                unique.setdefault(key, dict(hit, url=key) if site == "note" else hit)
         hits = list(unique.values())
     elif domain:
         hits = [x for x in hits if matches_site(x["url"], site)]

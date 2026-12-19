@@ -158,9 +158,10 @@ class ArticleBody(HTMLParser):
     BLOCKS = {"p", "div", "li", "br", "tr", "td", "th", "blockquote", "hr",
               "h1", "h2", "h3", "h4", "h5", "h6", "pre"}
 
-    def __init__(self, marker):
+    def __init__(self, marker, *, by_id=False):
         super().__init__()
         self.marker = marker
+        self.by_id = by_id
         self.depth = 0
         self.done = False
         self.pre = False
@@ -171,8 +172,10 @@ class ArticleBody(HTMLParser):
         if self.done or self.ignored:
             return
         if tag == "div":
-            classes = (dict(attrs).get("class") or "").split()
-            if self.depth or self.marker in classes:
+            props = dict(attrs)
+            matches = (props.get("id") == self.marker if self.by_id
+                       else self.marker in (props.get("class") or "").split())
+            if self.depth or matches:
                 self.depth += 1
         if not self.depth:
             return
@@ -237,6 +240,14 @@ def qiita_items(content):
         items.append(dict(url=row["url"], title=row["title"][:200],
                           posted=row["created_at"], text=row["body"][:2000]))
     return {"items": items}
+
+
+def note_url(url):
+    target = urlsplit(url)
+    if (target.scheme == "https" and target.netloc == "note.com"
+            and re.fullmatch(r"/[a-zA-Z0-9_]+/n/n[0-9a-f]{12}/?", target.path)):
+        return "https://note.com" + target.path.rstrip("/")
+    return ""
 
 
 def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visit_fd=None, check_length=False,
@@ -323,9 +334,13 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             article.feed(html)
             text = "\n".join(article.body) or article.description
             full = bool(article.body)
+            body = None
             marker = {"qiita.com": "mdContent-inner", "zenn.dev": "znc"}.get(host)
             if marker and re.fullmatch(r"/[^/]+/(items|articles)/[^/]+/?", target.path):
                 body = ArticleBody(marker)
+            elif host == "note.com" and note_url(url):
+                body = ArticleBody("note-body", by_id=True)
+            if body:
                 body.feed(html)
                 text = body.text()
                 full = bool(text.strip())
@@ -335,7 +350,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 raise ValueError("公開本文が不足しています。")
             return {"title": " ".join(article.headline)[:200] or host,
                     "text": text[:32000], "url": url, "fullText": full,
-                    "posted": published_date(article, text)}
+                    "posted": published_date(article, "" if host == "note.com" else text)}
         finally:
             conn.close()
     raise ValueError("転送回数の上限に達しました。")

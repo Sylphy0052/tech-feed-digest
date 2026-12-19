@@ -648,7 +648,7 @@ const data=[
 ]
 
 const demo=document.documentElement.dataset.mode==='demo'
-const community={'zenn.dev':'Zenn','qiita.com':'Qiita','x.com':'X'}
+const community={'zenn.dev':'Zenn','qiita.com':'Qiita','x.com':'X','note.com':'note'}
 const official={
  'anthropic.com':'Anthropic','openai.com':'OpenAI','deepmind.google':'Google DeepMind',
  'mistral.ai':'Mistral AI','ai.meta.com':'Meta AI','api-docs.deepseek.com':'DeepSeek'
@@ -1000,6 +1000,10 @@ function publicURL(value){
  if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.port||!u.hostname.includes('.'))
   throw Error('公開記事のHTTPまたはHTTPSのURLを入力してください。')
  u.hash=''
+ if(u.origin==='https://note.com'&&/^\/[a-zA-Z0-9_]+\/n\/n[0-9a-f]{12}\/?$/.test(u.pathname)){
+  u.search=''
+  u.pathname=u.pathname.replace(/\/$/,'')
+ }
  for(const k of [...u.searchParams.keys()]){
    if(k.startsWith('utm_')||['s','t','ref'].includes(k))u.searchParams.delete(k)
  }
