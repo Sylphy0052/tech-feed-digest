@@ -8,7 +8,8 @@ from xml.etree import ElementTree
 
 from discovery import SITES, article_path
 from periods import posting_day
-from reader import OFFICIAL_RSS, RateLimited, TemporaryConnectionError, posting_time, prefer_posted, preview, stamp
+from reader import (NOTE_TAG_FEED, OFFICIAL_RSS, RateLimited, TemporaryConnectionError,
+                    note_url, posting_time, prefer_posted, preview, stamp)
 
 SOURCES = {
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
@@ -68,7 +69,9 @@ def parse_feed(site, xml, stats=None):
         link = next((e for e in entry.findall("{*}link") if e.get("rel", "alternate") == "alternate"), None)
         raw = (link.get("href") or link.text or "").strip() if link is not None else ""
         try:
-            if site in OFFICIAL_RSS:
+            if site == "note":
+                url = note_url(raw)
+            elif site in OFFICIAL_RSS:
                 target = urlsplit(raw)
                 path = article_path(raw, site)
                 url = ("https://" + target.netloc + path if path and target.scheme == "https"
@@ -92,6 +95,21 @@ def parse_feed(site, xml, stats=None):
         yield dict(url=url, title=(entry.findtext("{*}title") or "").strip()[:200],
                    posted=posting_time(posted), text=excerpt[:32000], fullText=False,
                    user=urlsplit(url).path.split("/")[1])
+
+
+def note_tag_feeds(rows):
+    if not isinstance(rows, list) or len(rows) > 3:
+        raise ValueError("noteのタグは3行までです。")
+    feeds = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, list) or not 1 <= len(row) <= 8:
+            raise ValueError("noteのタグは1行1〜8個で指定してください。")
+        for tag in row:
+            url = f"https://note.com/hashtag/{tag}/rss"
+            if not isinstance(tag, str) or not NOTE_TAG_FEED.fullmatch(url):
+                raise ValueError("noteのタグ名を確認してください。")
+            feeds.setdefault(url, (index, tag))
+    return feeds
 
 
 def qiita_items_page(encoded_tag, page, limit):

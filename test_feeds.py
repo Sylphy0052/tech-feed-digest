@@ -186,6 +186,66 @@ class FeedRetry(unittest.TestCase):
         self.assertIn("除外語1件", result["message"])
         self.assertIn("登録上限1件", result["message"])
 
+    def test_note_tags_merge_with_search_and_respect_daily_window(self):
+        url = "https://note.com/dev/n/n000000000001"
+        start, end = "Thu, 01 Jan 2026 08:00:00 +0900", "Fri, 02 Jan 2026 08:00:00 +0900"
+        first = self.rss((url + "?source=rss", "", start), (url[:-1] + "2", "", end),
+                         ("https://other.example/dev/n/n000000000003", "", start))
+        second = self.rss((url + "/", "", start), (url[:-1] + "4", "", start))
+        settings = dict(sites=["note"], terms=[["python"]], exclude=[], noteTags=[["Python"], ["音声"]])
+        with patch("discovery.ask") as ask, patch("discovery.search_links", return_value=[
+                dict(url=url + "#source", title="hit")]):
+            result = self.fetch(first, second, response('<div id="note-body">' + FULL_TEXT + '</div>'),
+                                response('<div id="note-body">' + FULL_TEXT + ' 2</div>'), settings=settings)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(self.events, ["/hashtag/Python/rss", "/hashtag/%E9%9F%B3%E5%A3%B0/rss",
+                                       "/dev/n/n000000000001", "/dev/n/n000000000004"])
+        self.assertEqual(self.sent, [FULL_TEXT, FULL_TEXT + " 2"])
+        self.assertEqual([p["posted"] for p in result["items"]], ["2026-01-01T08:00:00+09:00"] * 2)
+        self.assertEqual(result["items"][0]["sources"], ["note タグ「Python」", "note タグ「音声」"])
+        stats = result["metrics"]["note"]["stats"]
+        self.assertEqual((stats["RSS候補"], stats["期間外"], stats["対象外URL"], stats["候補重複"]), (5, 1, 1, 2))
+
+    def test_note_tags_interleave_newest_first_with_shared_limits(self):
+        def group(start):
+            return self.rss(*[(f"https://note.com/dev/n/n{i:012d}", "", f"Thu, 01 Jan 2026 12:{i:02d}:00 +0900")
+                              for i in range(start, start + 5)])
+
+        for expanded, limit in [(False, 2), (True, 10)]:
+            settings = dict(sites=["note"], terms=[], exclude=[], expanded=expanded, noteTags=[["A"], ["B"], ["C"]])
+            with patch("discovery.ask") as ask:
+                result = self.fetch(group(0), group(10), group(20),
+                                    *(response('<div id="note-body">' + FULL_TEXT + '</div>') for _ in range(10)),
+                                    settings=settings)
+            ask.assert_not_called()
+            self.assertEqual([int(path[-2:]) for path in self.events[3:]], [4, 14, 24, 3, 13, 23, 2, 12, 22, 1])
+            self.assertEqual(len(result["items"]), limit)
+            self.assertEqual(len(self.sent), limit)
+            self.assertIn("RSS候補上限5件", result["message"])
+
+    def test_note_feed_failure_isolated_but_429_stops_note(self):
+        url = "https://note.com/dev/n/n000000000001"
+        settings = dict(sites=["note"], terms=[], exclude=[], noteTags=[["A", "B", "C"]])
+        rss = self.rss((url, "", "Thu, 01 Jan 2026 10:00:00 +0900"))
+        result = self.fetch(response(status=302, location="https://note.com/other/rss"), rss, self.rss(),
+                            response('<div id="note-body">' + FULL_TEXT + '</div>'), settings=settings)
+        self.assertEqual(self.events, ["/hashtag/A/rss", "/hashtag/B/rss", "/hashtag/C/rss", "/dev/n/n000000000001"])
+        self.assertEqual(result["metrics"]["note"]["failures"], 1)
+        self.assertEqual(self.sent, [FULL_TEXT])
+        settings["terms"] = ["python"]
+        with patch("collect.search", return_value=[dict(url=url, title="hit")]):
+            result = self.fetch(self.rss(), response(status=429), settings=settings)
+        self.assertEqual(self.events, ["/hashtag/A/rss", "/hashtag/B/rss"])
+        self.assertIn("HTTP 429", result["message"])
+        self.assertFalse(self.sent)
+
+    def test_note_invalid_tag_list_never_opens_a_connection(self):
+        for rows in [["Python"], [["A"], ["../other"]], [["a"] * 9], [["A"]] * 4, [["x?y"]]]:
+            settings = dict(sites=["note"], terms=[], exclude=[], noteTags=rows)
+            result = self.fetch(settings=settings)
+            self.assertEqual(self.events, [])
+            self.assertEqual(result["metrics"]["note"]["failures"], 1)
+
     def test_note_filters_before_limit_and_reads_only_one_public_body(self):
         url = "https://note.com/dev_team/n/n012345abcdef"
         hits = ["https://note.com/dev_team", "https://note.com/hashtag/python",
