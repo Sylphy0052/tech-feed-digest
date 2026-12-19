@@ -2006,8 +2006,8 @@ function picksView(picks){
   btn('show','<span>'+esc(x.title)+'</span><small>'+esc(term)+'・'+esc(purpose)+'</small>','','pick',
    'data-pick="'+esc(x.key)+'" aria-pressed="'+(active===x.key)+'" title="'+esc(x.title)+'"')).join('')+'</div>'
 }
-const names={all:'全件',public:'公開記事のみ'}
-const fields=[
+const digestScopes={all:'全件',public:'公開記事のみ'}
+const digestCategories=[
  ['AIコーディング・Python',/claude\s*code|codex|gemini|ハーネス|python|ai(?:コーディング|駆動開発)/i],
  ['音声生成',/音声(?:生成|合成)|読み上げ|\btts\b|text.to.speech/i],
  ['画像・動画生成',/(?:画像|動画|映像)生成|comfyui|nano banana|seedance|stable diffusion|text.to.(?:image|video)/i]
@@ -2016,7 +2016,7 @@ function digestSections(items){
  const isOfficial=x=>Object.values(official).includes(x.s)
  const rank=x=>(isOfficial(x)?2:0)+(x.purposes?.some(t=>practicalPurposes.has(t))?1:0)
  const ranked=[...items].sort((a,b)=>rank(b)-rank(a)||postedLabel(b.posted).localeCompare(postedLabel(a.posted)))
- const groups=fields.map(([label,test])=>[label,ranked.filter(x=>test.test([x.title,...x.tags,x.summary].join(' '))).slice(0,3)])
+ const groups=digestCategories.map(([label,test])=>[label,ranked.filter(x=>test.test([x.title,...x.tags,x.summary].join(' '))).slice(0,3)])
  return [['重要記事',ranked.slice(0,5)],...groups,['公式発表',ranked.filter(isOfficial)],['すべての出典',items]]
 }
 function digestSource(x){
@@ -2026,7 +2026,7 @@ function digestSource(x){
 function savedDigest(scope,ready){
  const row=archive.records[[date,basis,scope].join('/')]
  if(!row)return ''
- const heading='<div class="row"><b>'+esc(date)+'　'+(basis==='posted'?'投稿日':'初回取得日')+'・'+names[scope]+'</b>'+
+ const heading='<div class="row"><b>'+esc(date)+'　'+(basis==='posted'?'投稿日':'初回取得日')+'・'+digestScopes[scope]+'</b>'+
   (row.partial?btn('status','一部の取得元で失敗・取得履歴','','text'):'')+
   (row.status?'<small>'+esc(row.status)+'</small>':'')+'</div>'
  const excluded=Object.entries(row.excluded||{}).map(([k,v])=>esc(k)+v+'件').join('・')
@@ -2061,11 +2061,11 @@ function digestBox(scope){
  const {ready,excluded,signature}=digestInput(date)
  const targets=ready.filter(x=>scope==='all'||x.publicSummary)
  if(!targets.length)return
- pendingDigest={date,basis,scope,signature,keys:targets.map(x=>x.key)}
+ pendingDigest={date,basis,scope,signature,previous:archive.records[[date,basis,scope].join('/')]?.id,keys:targets.map(x=>x.key)}
  const counts=[['要約失敗','failed'],['入力不足','missing'],['未要約','unsummarized']].map(([name,status])=>
   name+excluded.filter(x=>x.status===status).length+'件')
  if(scope==='public')counts.push('公開由来を確認できない'+(ready.length-targets.length)+'件')
- box('日別ダイジェストを作成','<p>'+esc(periodLabel(date))+'・'+names[scope]+'　対象'+targets.length+'件</p>'+
+ box('日別ダイジェストを作成','<p>'+esc(periodLabel(date))+'・'+digestScopes[scope]+'　対象'+targets.length+'件</p>'+
   '<p>対象外　'+counts.join('・')+'</p>'+
   (demo?'<p>デモでは外部に送信せず、この画面だけに表示します。</p>':
    '<p>絞り込みに関係なく、個別要約をClaudeに送ります。本文や調査履歴は送りません。分割した場合は統合結果も送ります。'+
@@ -2084,7 +2084,7 @@ async function makeDigest(){
   const summary=digestInput(date).ready.map(x=>x.summary.split('。')[0]+'。').join('\n')
   archive.records[[date,basis,scope].join('/')]={summary,keys,created:now()}
  }else{
-  try{archive=await api('digest-create',{date,basis,scope,keys,version})}
+  try{archive=await api('digest-create',{date,basis,scope,keys,version,previous:request.previous})}
   catch(error){archive=await api('digest-state');render();throw error}
  }
  toast(dateLabel(request.date)+'のダイジェストを作成しました')
@@ -2092,7 +2092,7 @@ async function makeDigest(){
 function confirmDigestDeletion(scope){
  const id=archive.records[[date,basis,scope].join('/')].id
  pendingDigest={date,basis,scope,id}
- box('ダイジェストを削除しますか？','<p>'+esc(periodLabel(date))+'・'+names[scope]+
+ box('ダイジェストを削除しますか？','<p>'+esc(periodLabel(date))+'・'+digestScopes[scope]+
   'の結果だけを削除します。作成中の結果も破棄します。元記事と個別要約は残ります。</p>','remove-digest','削除する')
 }
 let chatId='',pendingAsk=null

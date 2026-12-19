@@ -455,7 +455,7 @@ def start_digest(restart=False):
     def work():
         try:
             digests.create(path, name, daily_digest)
-        except (ValueError, OSError, sqlite3.Error) as error:
+        except Exception as error:  # Keep CLI details out of the worker traceback.
             print("日別ダイジェストの作成を中断しました。", type(error).__name__, flush=True)
         finally:
             DIGEST_LOCK.release()

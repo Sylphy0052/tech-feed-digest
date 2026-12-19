@@ -65,7 +65,8 @@ class DailyDigest(unittest.TestCase):
     def manual(self, scope="public"):
         snapshot = app.api("load", {})
         keys = [x["key"] for x in snapshot["state"]["items"] if scope == "all" or x.get("publicSummary")]
-        return app.api("digest-create", dict(date=DAY, basis="posted", scope=scope,
+        previous = snapshot["digests"]["records"].get(DAY+"/posted/"+scope, {}).get("id")
+        return app.api("digest-create", dict(date=DAY, basis="posted", scope=scope, previous=previous,
                                               keys=keys, version=snapshot["version"]))
 
     def records(self):
@@ -112,7 +113,7 @@ class DailyDigest(unittest.TestCase):
         self.auto()
         self.assertEqual(self.sent, [["要約復旧"]])
 
-    def test_zero_and_interruption_precede_partial_success(self):
+    def test_interruption_precedes_partial_success(self):
         self.setup_feed()
         self.collect([page("記事")], stop="利用上限")
         self.auto()
@@ -194,3 +195,102 @@ class DailyDigest(unittest.TestCase):
             raw, = db.execute("SELECT body FROM digests").fetchone()
         self.assertNotIn("統合", raw)
         self.assertNotIn(page("A")["key"], raw)
+
+    def test_manual_failure_after_queue_does_not_trigger_another_send(self):
+        self.setup_feed()
+        self.collect([page("A")])
+        self.hook = lambda: (_ for _ in ()).throw(ValueError("上限"))
+        with self.assertRaises(ValueError):
+            self.manual()
+        self.hook = None
+        self.auto()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_all_sites_failed(self):
+        self.setup_feed()
+        self.collect([page("A")], success=False)
+        self.auto()
+        self.assertIn("全取得元で失敗", self.records()[NAME]["status"])
+        self.assertEqual(self.sent, [])
+
+    def test_waiting_is_revoked_even_after_opt_in_again(self):
+        self.setup_feed()
+        self.collect([page("A")])
+        self.edit(digestConsent=False)
+        self.edit(digestConsent=digests.CONSENT)
+        self.auto()
+        self.assertFalse(self.sent)
+
+    def test_old_waiting_day_is_skipped(self):
+        self.setup_feed()
+        self.collect([page("A")])
+        self.assertIsNone(digests.waiting(self.db, "2026-01-03", restart=True))
+        self.assertFalse(self.sent)
+
+    def test_unexpected_failure_can_be_retried_without_restart(self):
+        self.setup_feed()
+        self.collect([page("A")])
+        self.hook = lambda: (_ for _ in ()).throw(RuntimeError("unexpected"))
+        with self.assertRaises(RuntimeError):
+            self.auto()
+        self.hook = None
+        self.manual()
+        self.assertEqual(self.records()[NAME]["summary"], "統合2")
+
+    def test_partial_versus_interrupted_site(self):
+        self.setup_feed()
+        result = dict(items=[page("A")], changes=[], message="取得", stamp=TODAY,
+                      calendar=dict(first=TODAY, last=TODAY, clock="08:00", closed=TODAY, problems={"Zenn":"失敗"}),
+                      sites=dict(Qiita=dict(success=True, stamp=TODAY),
+                                 Zenn=dict(success=False, stamp=TODAY, outcome="取得失敗")))
+        with patch("app.collect_saved", return_value=result):
+            app.store("daily", app.collect_due(self.daily, TODAY))
+        self.auto()
+        self.assertEqual(self.sent, [["要約A"]])
+        self.assertTrue(self.records()[NAME]["partial"])
+        result["sites"]["Zenn"]["outcome"] = "中断"
+        result["items"] = [page("B", TODAY+"T12:00+09:00")]
+        with patch("app.collect_saved", return_value=result):
+            app.store("daily", app.collect_due(self.daily, "2026-01-03"))
+        self.assertIsNone(digests.waiting(self.db, "2026-01-03"))
+        self.assertIn("中断", self.records()[TODAY+"/posted/public"]["status"])
+
+    def test_real_worker_releases_lock_and_keeps_feed_available(self):
+        from datetime import datetime
+        from threading import Event
+        self.setup_feed()
+        self.collect([page("A")])
+        started, finish = Event(), Event()
+
+        def pause():
+            started.set()
+            self.assertTrue(finish.wait(5))
+
+        self.hook = pause
+        with patch("app.datetime") as clock:
+            clock.now.return_value = datetime.fromisoformat(TODAY)
+            app.start_digest(restart=True)
+        try:
+            self.assertTrue(started.wait(5))
+            self.assertEqual(self.records()[NAME]["status"], "作成中")
+            self.assertFalse(app.COLLECTION_LOCK.locked())
+            with self.assertRaisesRegex(ValueError, "実行中"):
+                self.manual()
+        finally:
+            finish.set()
+            self.assertTrue(app.DIGEST_LOCK.acquire(timeout=5))
+            app.DIGEST_LOCK.release()
+        self.assertEqual(self.records()[NAME]["summary"], "統合1")
+
+    def test_old_confirmation_cannot_restore_deleted_result(self):
+        self.setup_feed()
+        self.collect([page("A")])
+        self.auto()
+        record = self.records()[NAME]
+        request = dict(date=DAY, basis="posted", scope="public", id=record["id"])
+        version = app.store("version", {})["version"]
+        app.api("digest-delete", request)
+        with self.assertRaises(ValueError):
+            app.api("digest-create", dict(request, previous=record["id"], version=version, keys=record["keys"]))
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotIn("summary", self.records()[NAME])

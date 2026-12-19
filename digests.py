@@ -179,8 +179,11 @@ def create(path, name, generate, manual=None):
         if "run" in row:
             raise ValueError("作成中です。")
         if manual is not None:
-            if version != manual["version"] or list(chosen) != manual["keys"] or not chosen:
+            if (version != manual["version"] or list(chosen) != manual["keys"] or not chosen
+                    or row.get("id") != manual.get("previous")):
                 raise ValueError(CHANGED)
+            # A confirmed manual attempt supersedes the unsent scheduled job.
+            row.pop("waiting", None)
         else:
             if not row.pop("waiting", False) or not book["consent"] or book["policy"] != CONSENT:
                 return
@@ -205,9 +208,12 @@ def create(path, name, generate, manual=None):
             row.update(summary=summary, inputs=row["pending"], excluded=excluded, created=stamp(), id=run)
             cancel(row, "")
             return snapshot(book)
-    except (ValueError, OSError, sqlite3.Error) as exc:
+    except Exception as exc:  # Release the claim even on an unexpected CLI failure, then propagate.
         with transaction(path) as (_, book):
             row = book["records"][name]
             if row.get("run") == run:
-                cancel(row, str(exc)[:150] if isinstance(exc, ValueError) else "作成結果を保存できませんでした")
+                message = "ダイジェストを作成できませんでした。手動で再試行してください。"
+                if isinstance(exc, (OSError, sqlite3.Error)):
+                    message = "作成結果を保存できませんでした"
+                cancel(row, str(exc)[:150] if isinstance(exc, ValueError) else message)
         raise
