@@ -300,7 +300,8 @@ def daily_terms(prefs):
     return [term for term in daily["terms"] if term in prefs.get("include", [])]
 
 
-def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False, daily=None, selection=None):
+def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False, daily=None, selection=None,
+                  check_updates=False):
     removed = set(state["removed"])
     checked_version = None
 
@@ -341,6 +342,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
 
     try:
         result = collect(query, state, current, deleted, publish_progress, new_only=hourly, period=period,
+                         check_updates=check_updates,
                          checkpoint=checkpoint if scheduled else None,
                          can_send=can_send if scheduled else None)
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
@@ -510,15 +512,17 @@ def api(command, payload):
                 store("retry", dict(version=version, state=state, discard=[]))
                 return dict(recovered=len(result["recovered"]), updated=updated, stopReason=result["stopReason"])
             immediate = "current" in payload
+            check_updates = payload.get("checkUpdates") is True
             if not immediate and "daily" not in payload:
                 return collect(payload, state, lambda: True,
+                               check_updates=check_updates,
                                period=collection_period(state["settings"], selection=payload.get("period")))
             prefs = state and state["settings"]
             settings = prefs if immediate else prefs and prefs.get("daily")
             if not settings or settings != payload["current" if immediate else "daily"]:
                 raise ValueError("取得設定が変わりました。再読み込みしてください。")
             result = collect_saved(state, settings, payload["terms"] if immediate else None,
-                                   selection=payload.get("period"))
+                                   selection=payload.get("period"), check_updates=check_updates)
             if result is None:
                 raise ValueError("設定が変更されたため調査を停止しました。")
             return store("manual", dict(settings=settings, today=None, result=result, immediate=immediate))
