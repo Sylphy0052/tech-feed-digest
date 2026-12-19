@@ -230,10 +230,11 @@ def supplement_rss(site, groups, terms, period, stats, rss_matches=None):
 
 
 def supplement_note(groups, feeds, period, stats, failures, current):
-    # article_pages visits duplicate search hits in round-robin order.
+    # RSS insertions can change which search row reaches a shared URL first.
     hits = {}
-    for _, hit in interleave(groups):
-        hits.setdefault(hit["url"], hit)
+    for group in groups:
+        for hit in group:
+            hits.setdefault(hit["url"], []).append(hit)
     while len(groups) <= max(index for index, _ in feeds.values()):
         groups.append([])
     additions = [[] for _ in groups]
@@ -255,17 +256,17 @@ def supplement_note(groups, feeds, period, stats, failures, current):
             day = posting_day(posted, period.clock)
             if key in hits:
                 stats["候補重複"] += 1
-                hit = hits[key]
-                hit["posted"] = prefer_posted(hit.get("posted", ""), posted)
-                sources = hit.setdefault("sources", [])
-                if label not in sources:
-                    sources.append(label)
+                for hit in hits[key]:
+                    hit["posted"] = prefer_posted(hit.get("posted", ""), posted)
+                    sources = hit.setdefault("sources", [])
+                    if label not in sources:
+                        sources.append(label)
                 continue
             if day and not period.contains(day):
                 stats["期間外"] += 1
                 continue
             entry.update(posted=posted, sources=[label], rssOnly=True)
-            hits[key] = entry
+            hits[key] = [entry]
             additions[index].append(entry)
     for group, extra in zip(groups, additions):
         group[:0] = sorted(extra, key=lambda item: item["posted"], reverse=True)
@@ -294,6 +295,16 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
     if note_feeds:
         if not supplement_note(groups, note_feeds, rss_period, stats, failures, current):
             return ()
+
+        # Share the body budget among rows that actually need to fetch an article.
+        def needs_body(item):
+            if seen_before(item["url"], seen):
+                stats["削除済み"] += 1
+                return False
+            return not skip_body or not skip_body(item)
+
+        groups = [[item for item in group if needs_body(item)] for group in groups]
+        skip_body = None
     if rss_period and site in OFFICIAL_RSS and current():
         try:
             supplement_rss(site, groups, terms, rss_period, stats, rss_matches)
@@ -377,7 +388,8 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
             body_failures[source] += 1
             failures["本文取得", str(exc)] += 1
             if on_failure:
-                on_failure(item, exc, "公開検索では自動再試行なし")
+                retry = "RSSでは自動再試行なし" if site == "note" and item.get("sources") else "公開検索では自動再試行なし"
+                on_failure(item, exc, retry)
             if "429" in str(exc):
                 break
             continue
@@ -560,6 +572,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
 
         if not current():
             return None
+        note_feeds = None
         try:
             targets = subscriptions(settings, site)
             note_feeds = note_tag_feeds(settings.get("noteTags", [])) if site == "note" else None
@@ -624,7 +637,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             if not targets and not page["fullText"]:
                 reason = "公開本文が不足しています。"
                 failures["本文取得", reason] += 1
-                on_failure(page, ValueError(reason), "公開検索では自動再試行なし")
+                retry = "RSSでは自動再試行なし" if note_feeds and page.get("sources") else "公開検索では自動再試行なし"
+                on_failure(page, ValueError(reason), retry)
             fetched += 1
             page_count += 1
             notify("取得中")
@@ -711,6 +725,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             details += "・" + "・".join(f"{label}{n}件" for label, n in stats.items()
                                       if n or label in ("検索候補", "RSS候補"))
         scope = "配信" if targets or new_only else "検索結果"
+        if note_feeds:
+            scope = "検索結果と配信" if queries else "配信"
         details += (f"・投稿時刻不明{unknown}件・{period.coverage(observed)}"
                     f"（{scope}と件数上限の範囲内。確認した日にも未取得の記事があり得ます）")
         errors = "、".join(filter(None, (reason, failure_report(summary_failures))))

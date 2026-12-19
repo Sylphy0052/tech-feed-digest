@@ -206,6 +206,21 @@ class FeedRetry(unittest.TestCase):
         stats = result["metrics"]["note"]["stats"]
         self.assertEqual((stats["RSS候補"], stats["期間外"], stats["対象外URL"], stats["候補重複"]), (5, 1, 1, 2))
 
+    def test_note_rss_date_survives_search_order_changed_by_rss_addition(self):
+        shared = "https://note.com/dev/n/n000000000001"
+        other = "https://note.com/dev/n/n000000000002"
+        stamp = "Thu, 01 Jan 2026 09:00:00 +0900"
+        rss = self.rss((other, "", stamp), (shared, "", stamp))
+        settings = dict(sites=["note"], terms=[["python"], ["tts"]], exclude=[], noteTags=[["Python"]])
+        html = '<div id="note-body">' + FULL_TEXT + '</div>'
+        with patch("collect.search", side_effect=lambda *a, **kw: [dict(url=shared, title="result")]):
+            result = self.fetch(rss, response(html), response(html), settings=settings)
+        self.assertEqual(self.events, ["/hashtag/Python/rss", "/dev/n/n000000000002", "/dev/n/n000000000001"])
+        self.assertEqual([p["url"] for p in result["items"]], [other, shared])
+        self.assertEqual(result["items"][1]["posted"], "2026-01-01T09:00:00+09:00")
+        self.assertEqual(result["items"][1]["sources"], ["note タグ「Python」"])
+        self.assertEqual(len(self.sent), 2)
+
     def test_note_tags_interleave_newest_first_with_shared_limits(self):
         def group(start):
             return self.rss(*[(f"https://note.com/dev/n/n{i:012d}", "", f"Thu, 01 Jan 2026 12:{i:02d}:00 +0900")
@@ -223,6 +238,27 @@ class FeedRetry(unittest.TestCase):
             self.assertEqual(len(self.sent), limit)
             self.assertIn("RSS候補上限5件", result["message"])
 
+    def test_note_hourly_skips_deleted_and_saved_before_sharing_the_body_limit(self):
+        urls = [f"https://note.com/dev/n/n{i:012d}" for i in range(21)]
+        entries = [f"<item><link>{url}</link><pubDate>Thu, 01 Jan 2026 10:{30-i:02d}:00 +0900</pubDate></item>"
+                   for i, url in enumerate(urls)]
+        def rss(rows):
+            return dict(xml="<rss><channel>" + "".join(rows) + "</channel></rss>")
+
+        settings = dict(sites=["note"], terms=[], exclude=[], noteTags=[["Python"], ["TTS"]])
+        state = dict(items=[dict(key=collect.identify(u), url=u) for u in urls[:5]],
+                     removed=[collect.identify(u) for u in urls[5:10]])
+        with (patch("periods.stamp", return_value="2026-01-01 11:00"),
+              patch("collect.preview", side_effect=[rss(entries[:11]), rss(entries[11:])]),
+              patch("collect.preview_note", side_effect=lambda url: dict(url=url, title="T", text=FULL_TEXT,
+                                                                         fullText=True, posted="")) as read,
+              patch("collect.summarize", return_value=dict(summary="done", tags=[]))):
+            result = collect.collect(settings, state, lambda: True, new_only=True)
+        self.assertEqual([c.args[0] for c in read.call_args_list], urls[10:20])
+        self.assertEqual([p["url"] for p in result["items"]], urls[10:20])
+        self.assertEqual(result["metrics"]["note"]["skippedBodies"], 5)
+        self.assertIn("削除済み5件", result["message"])
+
     def test_note_feed_failure_isolated_but_429_stops_note(self):
         url = "https://note.com/dev/n/n000000000001"
         settings = dict(sites=["note"], terms=[], exclude=[], noteTags=[["A", "B", "C"]])
@@ -232,11 +268,23 @@ class FeedRetry(unittest.TestCase):
         self.assertEqual(self.events, ["/hashtag/A/rss", "/hashtag/B/rss", "/hashtag/C/rss", "/dev/n/n000000000001"])
         self.assertEqual(result["metrics"]["note"]["failures"], 1)
         self.assertEqual(self.sent, [FULL_TEXT])
+        self.assertIn("配信と件数上限", result["message"])
         settings["terms"] = ["python"]
         with patch("collect.search", return_value=[dict(url=url, title="hit")]):
             result = self.fetch(self.rss(), response(status=429), settings=settings)
         self.assertEqual(self.events, ["/hashtag/A/rss", "/hashtag/B/rss"])
         self.assertIn("HTTP 429", result["message"])
+        self.assertFalse(self.sent)
+
+    def test_note_body_rate_limit_keeps_rss_date_and_stops_reads(self):
+        settings = dict(sites=["note"], terms=[], exclude=[], noteTags=[["Python"]])
+        date = "Thu, 01 Jan 2026 09:00:00 +0900"
+        rss = self.rss(*[(f"https://note.com/dev/n/n{i:012d}", "", date) for i in range(2)])
+        result = self.fetch(rss, response(status=429), settings=settings)
+        self.assertEqual(self.events, ["/hashtag/Python/rss", "/dev/n/n000000000000"])
+        failure, = result["articleFailures"].values()
+        self.assertEqual(failure["posted"], "2026-01-01T09:00:00+09:00")
+        self.assertEqual(failure["retry"], "RSSでは自動再試行なし")
         self.assertFalse(self.sent)
 
     def test_note_invalid_tag_list_never_opens_a_connection(self):
