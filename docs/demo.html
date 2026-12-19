@@ -852,7 +852,6 @@ function navigation(){
 for(const b of document.querySelectorAll('header .btn,footer button')){
  if(paths[b.dataset.act])b.insertAdjacentHTML('afterbegin',ico(b.dataset.act))
 }
-navigation()
 
 async function api(command,body={}){
  const response=await fetch('/'+command,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -2351,19 +2350,26 @@ function loadState(data){
  trendRoot=null
 }
 async function init(){
- if(!demo){
-  $('badge').textContent='LOCAL'
-  document.title='Tech Digest'
-  $('info').textContent='本人用・PCに保存'
-  document.querySelector('[data-act=reset]').remove()
-  loadState(await api('load'))
-  window.receiveSavedArticles=previewSavedArticles
-  watchCollection()
-  setInterval(refreshDaily,60000)
- }
+ if(demo)return render()
+ const panels=document.querySelectorAll('body > header, body > aside, body > main')
+ for(const panel of panels)panel.inert=true
+ $('toast').textContent='保存記事を読み込んでいます…'
+ $('badge').textContent='LOCAL'
+ document.title='Tech Digest'
+ $('info').textContent='本人用・PCに保存'
+ document.querySelector('[data-act=reset]').remove()
+ loadState(await api('load'))
  render()
+ for(const panel of panels)panel.inert=false
+ $('toast').textContent=''
+ window.receiveSavedArticles=previewSavedArticles
+ watchCollection()
+ setInterval(refreshDaily,60000)
 }
-init().catch(e=>{failed=true;toast(e.message)})
+init().catch(e=>{
+ failed=true
+ $('toast').textContent=e.message+'画面を再読み込みしてください。'
+})
 
 async function collect(scheduled,selection){
  const daily=state.settings.daily
