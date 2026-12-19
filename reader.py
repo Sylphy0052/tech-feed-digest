@@ -219,6 +219,7 @@ OFFICIAL_RSS = {
     "Google DeepMind": "https://deepmind.google/blog/rss.xml",
     "Mistral AI": "https://mistral.ai/news/rss",
 }
+NOTE_TAG_FEED = re.compile(r"https://note\.com/hashtag/[\w-]{1,80}/rss")
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
 
@@ -284,9 +285,11 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
         if qiita and (target.scheme != "https" or target.netloc != "qiita.com"
                       or not re.fullmatch(r"/api/v2/tags/[^/]+/items", target.path)):
             raise ValueError("Qiita APIのURLを確認してください。")
-        if feed and not (url == original and url in OFFICIAL_RSS.values()) and (
-                target.scheme != "https" or host != origin or host not in ("qiita.com", "zenn.dev")):
-            raise ValueError("配信元のURLを確認してください。")
+        if feed:
+            fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url))
+            direct = target.scheme == "https" and host == origin and host in ("qiita.com", "zenn.dev")
+            if not fixed and not direct:
+                raise ValueError("配信元のURLを確認してください。")
         # Check every redirect before DNS, including absolute names ending in a dot.
         hostname = (host or "").rstrip(".")
         if hostname in limited_hosts:

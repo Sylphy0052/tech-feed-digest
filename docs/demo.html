@@ -1594,15 +1594,41 @@ function preferenceGroups(settings,items){
 function rssSites(prefs){
  return prefs?.officialRss?searchSites(prefs).filter(s=>['OpenAI','Google DeepMind','Mistral AI'].includes(s)):[]
 }
+function parseNoteTags(value){
+ const seen=new Set(),rows=[]
+ for(const line of value.split('\n')){
+  const row=[]
+  for(const part of line.split(/[,、]/)){
+   const tag=part.trim()
+   if(!tag||seen.has(tag))continue
+   if(!/^[\p{L}\p{N}_-]{1,80}$/u.test(tag))throw Error('noteのタグは「#」を付けず、文字、数字、_、-で80文字以内にしてください。')
+   row.push(tag)
+   seen.add(tag)
+  }
+  if(row.length>8)throw Error('noteのタグは1行8個までです。')
+  if(row.length)rows.push(row)
+ }
+ if(rows.length>3)throw Error('noteのタグは3行までです。')
+ return rows
+}
+function activeNoteTags(prefs){
+ return prefs.sites.includes('note')?prefs.noteTags||[]:[]
+}
+function hasFeeds(prefs){
+ return activeFeeds(prefs).length>0||activeNoteTags(prefs).length>0
+}
 function searchDescription(prefs,groups){
  const targets=searchSites(prefs)
  if(!targets.length)return 'フィードの直接取得に検索語は不要です。'
+ const tags=activeNoteTags(prefs)
  const rss=groups.length?rssSites(prefs):[]
  const count=targets.length*groups.length
  const rows=groups.map((row,i)=>(i+1)+'行目　'+esc(row.join('、')))
  return '<b>公開検索の語</b>　最大'+count+'回（'+targets.length+'サイト × '+groups.length+'行）<br>'+
   esc(targets.join('・'))+'<br>'+(rows.join('<br>')||'検索語がないため公開検索しません。')+
-  (rss.length?'<br><b>公式RSS</b>　'+esc(rss.join('・'))+'（各1回）':'')
+  (rss.length?'<br><b>公式RSS</b>　'+esc(rss.join('・'))+'（各1回）':'')+
+  (tags.length?'<br><b>noteのタグ別RSS</b>　'+tags.flat().length+'タグ（各1回）<br>'+
+   tags.map((row,i)=>(i+1)+'行目　'+esc(row.join('、'))).join('<br>'):'')
 }
 function legacyTerms(settings,items){
  const inferred=settings.auto?interests(items).map(([term])=>term):[]
@@ -1678,6 +1704,7 @@ function validateFeeds(feeds){
 function readSettings(){
  const includeGroups=parseGroups($('include').value)
  return {feeds:readFeeds(),sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
+  noteTags:parseNoteTags($('note-tags').value),
   officialRss:$('official-rss').checked,expanded:$('expanded').checked,includeGroups,include:includeGroups.flat(),exclude:words($('exclude').value),
   persistVectors:!demo&&$('persist-vectors').checked}
 }
@@ -1699,6 +1726,9 @@ function settingsBox(){
  '<small>OpenAI、Google DeepMind、Mistral AIのうち選んだサイトが対象です。手動・日次取得で公開検索の語と照合し、記事や投稿日時を補います。要約する記事が増える場合があります。</small>'+
  '<label>技術記事・投稿</label>'+sourceChoices(prefs,community)+
  '<p class="note">ここで選んだ取得元を新着検索、手動取得、定期実行に使います。</p>'+
+ '<label>noteのタグ別RSS（空欄でオフ）<textarea id="note-tags" rows="3" placeholder="ClaudeCode, Codex, Gemini&#10;音声生成, TTS&#10;画像生成, 動画生成">'+
+ esc((prefs.noteTags||[]).map(row=>row.join(', ')).join('\n'))+'</textarea></label>'+
+ '<small>noteを選ぶと、入力したタグをnote.comに送ります。「#」を付けず、分野ごとに改行して最大3行、各行8個までカンマで区切ります。手動・日次取得では公開検索と併用し、タグだけでも取得できます。「毎日取得する」と「取得範囲を広げる」を両方選ぶと、1時間ごとにRSSの新着も確認してClaudeで要約します。</small>'+
  '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+'</div>'+
  '<p class="note">種類・名前・対象件数（1〜100件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。期間外と分かる記事を除き、保存済みの記事も件数に含めます。上のチェックを外すと、そのサイトの取得を休止します。</p>'+
  '<div id="subscriptions">'+(prefs.feeds||[]).map(feedRow).join('')+'</div>'+
@@ -1720,7 +1750,7 @@ function settingsBox(){
   $('check'+sites.indexOf(feedKinds[kind][0])).checked=true
   previewSettings()
  }
- for(const id of ['auto','exclude','daily','expanded','official-rss',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ for(const id of ['auto','exclude','daily','expanded','official-rss','note-tags',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
  $('include').oninput=()=>{
   modal.querySelector('[role=alert]')?.remove()
   previewSettings()
@@ -1753,7 +1783,7 @@ function showCollection(scheduled=false,selection=null){
  const prefs=scheduled?daily:state.settings
  const {exclude}=prefs
  const terms=scheduled?dailyGroups(daily):searchGroups()
- if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
+ if(!terms.length&&!hasFeeds(prefs))return settingsBox()
  const closed=shift(currentDay(),-1)
  const field=(id,label,value)=>'<label>'+label+'<input id="collect-'+id+'" type="date" value="'+esc(value||closed)+'" max="'+currentDay()+'"></label>'
  box(scheduled?'調査実行':'取得・要約',
@@ -1770,7 +1800,7 @@ function showCollection(scheduled=false,selection=null){
  (searchSites(prefs).length?'<div class="hint">'+searchDescription(prefs,terms)+'</div>'+
  (terms.length&&!demo?'<small>過去の記事を探すときは、指定期間の前後を含む日付条件も公開検索に送ります。</small>':''):'')+
  '<p>除外語　'+esc(exclude.join('、')||'なし')+'</p>'+
- '<p class="note">'+(demo?'デモはサンプルのみで、実際のフィードには接続しません。':(searchSites(prefs).length&&terms.length?'公開検索は各サイト新規'+(prefs.expanded?10:2)+'件までです。':'')+'公開記事の本文や抜粋をClaudeに送信し、新着と本文が変わった記事を要約します。非公開の情報は入力しないでください。')+'</p>',
+ '<p class="note">'+(demo?'デモはサンプルのみで、実際のフィードには接続しません。':(searchSites(prefs).length&&(terms.length||activeNoteTags(prefs).length)?'公開検索とRSSを合わせて各サイト新規'+(prefs.expanded?10:2)+'件までです。':'')+'公開記事の本文や抜粋をClaudeに送信し、新着と本文が変わった記事を要約します。非公開の情報は入力しないでください。')+'</p>',
  scheduled?'collect-daily':'collect',scheduled?'今すぐ調査する':'確認して取得・要約')
  $('collect-from').oninput=$('collect-to').oninput=updateRange
  updateRange()
@@ -2641,8 +2671,9 @@ async function action(act,x,b){
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
   if($('daily').checked){
    const terms=searchGroups(prefs)
-   if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
+   if((!terms.length&&!hasFeeds(prefs))||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
    prefs.daily={publicTermsOnly:true,officialRss:prefs.officialRss,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
+    noteTags:activeNoteTags(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
   }
   state.settings=prefs
@@ -2759,7 +2790,7 @@ async function collect(scheduled,selection,checkUpdates=false){
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
  const terms=scheduled?dailyGroups(daily):searchGroups()
- if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
+ if(!terms.length&&!hasFeeds(prefs))return settingsBox()
  let added=0,updated=0,report,stopReason
  if(demo){
   const {fresh}=await discover(terms.flat(),searchSites(prefs))
@@ -2833,7 +2864,7 @@ function dailyOptions(){
   '<label><input type="checkbox" id="backfill" '+(daily?.backfill?'checked':'')+'> 毎日の取得後にQiitaの過去記事も追加する</label>'+
   '<p class="note">Qiitaのタグを登録し、「取得範囲を広げる」と「毎日取得する」を選ぶと使えます。1日1タグずつ、最大5件を追加でClaudeに送って要約します。利用枠切れで中断したら、次に同じタグを調べる日に続きから再開します。</p>'+
   (daily&&daily.publicTermsOnly!==true&&terms.flat().length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
-  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(daily.feeds?.length?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(hasFeeds(daily)?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){

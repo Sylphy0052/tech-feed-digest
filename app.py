@@ -127,7 +127,7 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     if hourly:
         label = "フィード新着確認"
-    if (today or hourly) and settings.get("expanded") is True and settings.get("feeds"):
+    if (today or hourly) and settings.get("expanded") is True and feed_sites(settings):
         state["lastFeedCheck"] = time.time()
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
     if "calendar" in result:
@@ -372,7 +372,8 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
 def feed_sites(settings):
     kinds = {feed["kind"] for feed in settings.get("feeds", [])}
     return [site for site in settings.get("sites", [])
-            if any(kind in kinds for kind, _, _ in SOURCES.get(site, ()))]
+            if (site == "note" and settings.get("noteTags"))
+            or any(kind in kinds for kind, _, _ in SOURCES.get(site, ()))]
 
 
 def next_collection(state, now):

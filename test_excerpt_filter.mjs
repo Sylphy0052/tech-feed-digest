@@ -28,7 +28,7 @@ function feed(items){
   save=()=>calls.push('save')
   api=command=>calls.push(command)
   ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
-     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog,dailyCell,showDailyTrend,
+     parseGroups,parseNoteTags,hasFeeds,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog,dailyCell,showDailyTrend,
      showRss:result=>{rssReview={...result,selection:[]};rssList()},
      pollStatus:status=>{api=async()=>status;return watchCollection()}})
  `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true}),setTimeout(){},clearTimeout(){}})
@@ -433,6 +433,20 @@ test('noteを選んだ時だけ公開検索し、選択解除後も保存した�
  assert.ok(!ui.searchSites(prefs).includes('note'))
  await ui.site('note')
  assert.deepEqual(ui.cards(),['note1'])
+})
+
+test('noteのタグは公開検索と併用でき、選択を外すと休止する',()=>{
+ const ui=feed([])
+ const prefs={sites:['note'],noteTags:ui.parseNoteTags('ClaudeCode、 Python\nTTS, Python\n動画生成')}
+ assert.deepEqual(structuredClone(prefs.noteTags),[['ClaudeCode','Python'],['TTS'],['動画生成']])
+ assert.ok(ui.hasFeeds(prefs))
+ assert.match(ui.searchDescription(prefs,[]),/noteのタグ別RSS.*4タグ/)
+ assert.match(ui.searchDescription(prefs,[['Codex']]),/最大1回.*Codex.*ClaudeCode/)
+ prefs.sites=['X']
+ assert.equal(ui.hasFeeds(prefs),false)
+ assert.doesNotMatch(ui.searchDescription(prefs,[]),/ClaudeCode/)
+ for(const s of ['../x','a,b,c,d,e,f,g,h,i','a\nb\nc\nd','x'.repeat(81),'#タグ'])
+  assert.throws(()=>ui.parseNoteTags(s))
 })
 
 test('追加語を行ごとにまとめ、直接フィードを検索回数から除く',()=>{
