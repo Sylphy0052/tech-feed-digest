@@ -139,7 +139,7 @@ def publication(page, site):
     return posted if posted[:10] <= stamp()[:10] else ""
 
 
-def candidates(site, query, seen, failures, current, on_failure=None):
+def candidates(site, query, seen, failures, current, on_failure=None, skip_body=None):
     try:
         hits = search(query, site)
     except UsageLimitError:
@@ -148,10 +148,10 @@ def candidates(site, query, seen, failures, current, on_failure=None):
         failures["検索", str(exc)] += 1
         return ()
     # Report search limits before iterating over the lazy page fetches.
-    return article_pages(site, hits, seen, failures, current, on_failure)
+    return article_pages(site, hits, seen, failures, current, on_failure, skip_body)
 
 
-def article_pages(site, hits, seen, failures, current, on_failure=None):
+def article_pages(site, hits, seen, failures, current, on_failure=None, skip_body=None):
     pending = {}
     visited = set()
     resolved = set()
@@ -169,6 +169,8 @@ def article_pages(site, hits, seen, failures, current, on_failure=None):
         if not current():
             return
         visited.add(identify(url))
+        if skip_body and skip_body(item):
+            continue
         try:
             page = preview(url)
         except ValueError as exc:
@@ -273,7 +275,7 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
-            checkpoint=None, can_send=None, period=None):
+            checkpoint=None, can_send=None, period=None, check_updates=False):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
     article_failures = {}
@@ -302,7 +304,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         messages.append(f"検索文字数の上限により先頭{len(terms)}語を使用しました。")
     for index, site in enumerate(settings["sites"], 1):
         site_start = monotonic()
-        count = updated = duplicates = summaries = fetched = 0
+        count = updated = duplicates = summaries = fetched = skipped_bodies = 0
         summary_time = 0
         summary_failures = Counter()
 
@@ -316,6 +318,28 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         retry_counts = Counter()
         observed = set()
         unknown = 0
+
+        def skip_body(candidate):
+            nonlocal skipped_bodies
+            key = identify(candidate["url"])
+            old = existing.get(key)
+            if (check_updates or not old or not old.get("fullText") or old.get("excerpt")
+                    or not (old.get("text") or "").strip() or key in state.get("articleFailures", {})):
+                return False
+            skipped_bodies += 1
+            title = candidate.get("title") or old.get("title", "")
+            body = (title + " " + old["text"]).lower()
+            if any(t in body for t in settings["exclude"]):
+                return True
+            # Keep new subscriptions and more precise timestamps without replacing saved text.
+            posted = prefer_posted(old.get("posted"), candidate.get("posted", ""))
+            day = posting_day(posted, period.clock)
+            if period.contains(day):
+                observed.add(day)
+                dated.add(key)
+                if candidate.get("sources") or posted != old.get("posted"):
+                    changes.append(dict(key=old["key"], sources=candidate.get("sources", []), posted=posted))
+            return True
 
         def on_failure(page, exc, retry):
             entry = article_failure(site, page, exc, retry, period)
@@ -334,10 +358,12 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             if targets:
                 pages = feed_pages(site, targets, identify, removed, failures, current, deleted=deleted,
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
-                                   retry_counts=retry_counts, period=period, observed=observed, on_failure=on_failure)
+                                   retry_counts=retry_counts, period=period, observed=observed,
+                                   on_failure=on_failure, skip_body=skip_body)
             elif terms:
                 try:
-                    pages = candidates(site, " OR ".join(terms) + bounds, removed, failures, current, on_failure)
+                    pages = candidates(site, " OR ".join(terms) + bounds, removed, failures, current,
+                                       on_failure, skip_body)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
@@ -454,6 +480,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         retry_details = (f"・再試行{retry_counts['attempted']}件・うち回復{retry_counts['recovered']}件"
                          if targets else "")
         details = (f"取得{fetched}件（新着{count}件・更新{updated}件・重複{duplicates}件）"
+                   f"・本文取得を省略{skipped_bodies}件"
                    f"・取得失敗{failures.total()}件{retry_details}"
                    f"・要約{summaries}件（失敗{summary_failures.total()}件）"
                    f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")

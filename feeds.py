@@ -135,7 +135,7 @@ def feed_entries(site, url, limit, expanded, current, period, observed):
 
 
 def feed_pages(site, targets, identify, removed, failures, current, *, period, observed, expanded=False,
-               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None, on_failure=None):
+               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None, on_failure=None, skip_body=None):
     def is_removed(page):
         return page["key"] in removed or (deleted and deleted(page["url"]))
 
@@ -170,7 +170,7 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
     for page in articles.values():
         if not current():
             return
-        if is_removed(page):
+        if is_removed(page) or (skip_body and skip_body(page)):
             continue
         stage = "、".join(page["sources"]) + " 本文取得"
         if site in limited_sites:

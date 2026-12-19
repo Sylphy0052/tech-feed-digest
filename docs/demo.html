@@ -1686,6 +1686,8 @@ function showCollection(scheduled=false,selection=null){
  '<div class="row"><b>投稿期間（終了日で指定）</b><span class="fill"></span>'+btn('past-month','過去30日分','','text')+'</div>'+
  '<div class="period-input">'+field('from','開始日',selection?.first)+field('to','終了日',selection?.last)+'</div><p id="collection-range" class="hint"></p>'+
  (selection?'<p>一覧の絞り込みは取得対象に適用しません。以下の取得元と条件で実行します。</p>':'')+
+ (demo?'':'<label><input type="checkbox" id="check-updates"> 本文取得済みの記事も更新を確認する（今回のみ）</label>'+
+  '<small>通常は保存済みの記事ページを開きません。抜粋のみ、本文なし、本文取得に失敗した記事は再取得します。</small>')+
  '<p class="note">投稿時刻が分からない新規候補は登録・要約しません。配信や検索で確認できる範囲には限りがあります。</p>'+
  (prefs.daily?.backfill||prefs.backfill?'<p>毎日の自動巡回の続きは取得しません。</p>':'')+
  (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
@@ -2415,8 +2417,9 @@ async function action(act,x,b){
   return updateRange()
  case 'collect-daily':case 'collect':{
   const selection=collectionDates()
+  const checkUpdates=$('check-updates')?.checked===true
   modal.close()
-  await collect(act==='collect-daily',selection)
+  await collect(act==='collect-daily',selection,checkUpdates)
   break
  }
  case 'update':return showCollection()
@@ -2512,7 +2515,7 @@ init().catch(e=>{
  $('toast').textContent=e.message+'画面を再読み込みしてください。'
 })
 
-async function collect(scheduled,selection){
+async function collect(scheduled,selection,checkUpdates=false){
  const daily=state.settings.daily
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
@@ -2546,7 +2549,7 @@ async function collect(scheduled,selection){
   collecting=true
   watchCollection()
   try{
-   const result=await api('collect',{period:selection,...(scheduled?{daily}:{current:prefs,terms})})
+   const result=await api('collect',{period:selection,checkUpdates,...(scheduled?{daily}:{current:prefs,terms})})
    added=result.added
    updated=result.updated
    stopReason=result.stopReason

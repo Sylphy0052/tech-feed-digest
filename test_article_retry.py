@@ -41,7 +41,8 @@ class ArticleRetry(unittest.TestCase):
             f"<entry><link href='{url(name)}'/><published>2026-12-18T09:00+09:00</published></entry>"
             for name in "abc") + "</feed>"
         self.feed = self.mock("feeds.preview", side_effect=[dict(xml=xml)] + [ValueError("HTTP 404")] * 3)
-        app.api("collect", dict(daily=self.settings))
+        # A failed explicit update leaves the previously saved full text available.
+        app.api("collect", dict(daily=self.settings, checkUpdates=True))
         self.feed.reset_mock()
         self.read = self.mock("retry_articles.preview")
         self.summary = self.mock("retry_articles.summarize", return_value=dict(summary="新しい要約", tags=[]))

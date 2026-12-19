@@ -33,7 +33,7 @@ class PostingPeriods(unittest.TestCase):
                          end="2026-12-19T07:59+09:00", next="2026-12-19T08:00+09:00",
                          naive="2026-12-18T19:00", missing="", day="2026-12-18")
         self.body = {}
-        self.replace("feeds.preview", side_effect=self.preview)
+        self.read = self.replace("feeds.preview", side_effect=self.preview)
         self.sent = []
         self.replace("collect.summarize", side_effect=self.summarize)
         self.settings = dict(sites=["Qiita"], feeds=[dict(kind="qiitaTags", name="python", limit=10)],
@@ -98,7 +98,8 @@ class PostingPeriods(unittest.TestCase):
         app.store("daily", app.collect_due(*app.due_settings()))
         self.assertEqual(self.sent, ["start"])
         self.body["start"] = "updated"
-        result = app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-18", last="2026-12-19")))
+        result = app.api("collect", dict(daily=self.settings, checkUpdates=True,
+                                         period=dict(first="2026-12-18", last="2026-12-19")))
         self.assertEqual((result["added"], result["updated"]), (0, 1))
         item, = self.saved()["items"]
         self.assertTrue(item["star"])
@@ -106,6 +107,127 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual(item["date"], "2026-12-18")
         self.assertEqual(item["summary"], "summary updated")
         self.assertEqual(self.sent, ["start", "updated"])
+
+    def test_saved_body_is_skipped_before_connection_and_manual_check_is_one_shot(self):
+        self.rows = dict(start=self.rows["start"])
+        app.api("collect", dict(daily=self.settings))
+        self.read.reset_mock()
+        self.body["start"] = "revised"
+        app.store("daily", app.collect_due(*app.due_settings()))
+        self.assertEqual([call.args[0] for call in self.read.call_args_list],
+                         ["https://qiita.com/tags/python/feed"])
+        saved = self.saved()
+        self.assertIn("本文取得を省略1件", saved["runs"][0]["message"])
+        self.assertIn("取得0件", saved["runs"][0]["message"])
+        self.assertEqual(saved["items"][0]["text"], "start")
+        self.assertEqual(self.sent, ["start"])
+        for check in (True, True, False, "true"):
+            self.read.reset_mock()
+            app.api("collect", dict(daily=self.settings, checkUpdates=check))
+            bodies = [c.args[0] for c in self.read.call_args_list if not c.kwargs.get("feed")]
+            self.assertEqual(bodies, [url("start")] if check is True else [])
+        self.assertEqual(self.sent, ["start", "revised"])
+        self.assertEqual(self.saved()["items"][0]["text"], "revised")
+        self.assertNotIn("checkUpdates", self.saved()["settings"]["daily"])
+
+    def test_skip_preserves_new_feed_labels_but_respects_exclusions(self):
+        self.rows = dict(start=self.rows["start"])
+        app.api("collect", dict(daily=self.settings))
+        snapshot = app.store("load", {})
+        saved = snapshot["state"]
+        article, = saved["items"]
+        article.update(star=True, history=[dict(question="Q")], posted="2026-12-18")
+        settings = saved["settings"]["daily"]
+        settings["feeds"].append(dict(kind="qiitaTags", name="AI", limit=10))
+        settings["exclude"] = ["start"]
+        app.store("save", snapshot)
+        self.read.reset_mock()
+        app.api("collect", dict(daily=settings))
+        self.assertEqual(self.saved()["items"], [article])
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings["exclude"] = []
+        app.store("save", snapshot)
+        app.api("collect", dict(daily=settings))
+        self.assertTrue(all(c.kwargs.get("feed") for c in self.read.call_args_list))
+        updated, = self.saved()["items"]
+        self.assertEqual(updated["sources"], ["Qiita タグ「python」", "Qiita タグ「AI」"])
+        self.assertEqual(updated["posted"], "2026-12-18T08:00+09:00")
+        for field in ("date", "time", "star", "history", "summary", "text"):
+            self.assertEqual(updated[field], article[field])
+
+    def test_api_supplement_skips_same_qiita_id_under_different_author(self):
+        self.rows = dict(start=self.rows["start"])
+        app.api("collect", dict(daily=self.settings))
+        self.rows = {}
+        self.pages.return_value = [dict(url="https://qiita.com/other/items/start?utm_source=tag",
+                                        title="start", text="excerpt", posted="2026-12-18T09:00+09:00")]
+        self.read.reset_mock()
+        app.api("collect", dict(daily=self.settings))
+        self.assertEqual(self.read.call_count, 1)
+        self.assertTrue(self.read.call_args.kwargs["feed"])
+        self.assertEqual(len(self.saved()["items"]), 1)
+        self.assertEqual(self.sent, ["start"])
+
+    def test_public_search_skips_known_localized_url_and_reads_only_new_article(self):
+        snapshot = app.store("load", {})
+        prefs = snapshot["state"]["settings"]
+        prefs.update(sites=["OpenAI"], feeds=[], exclude=[])
+        app.store("save", snapshot)
+        existing = "https://openai.com/ja-JP/index/example/"
+        fresh = "https://openai.com/index/other/"
+        search = self.replace("collect.search", return_value=[dict(url=existing)])
+        read = self.replace("collect.preview", side_effect=lambda link: dict(
+            url=link, title="title", fullText=True, text=link, posted="2026-12-19T06:00+09:00"))
+        request = dict(current=prefs, terms=["AI"])
+        app.api("collect", request)
+        search.return_value = [dict(url="https://www.openai.com/index/example?utm_source=tag"), dict(url=fresh)]
+        read.reset_mock()
+        app.api("collect", request)
+        read.assert_called_once_with(fresh)
+        self.assertEqual(self.sent, [existing, fresh])
+        self.assertEqual(len(self.saved()["items"]), 2)
+        self.assertIn("本文取得を省略1件", self.saved()["runs"][0]["message"])
+
+    def test_excerpt_and_missing_text_still_fetch_bodies(self):
+        self.rows = dict(start=self.rows["start"], end=self.rows["end"])
+        app.api("collect", dict(daily=self.settings))
+        snapshot = app.store("load", {})
+        first, second = snapshot["state"]["items"]
+        first.update(excerpt=True, fullText=False, text="excerpt")
+        second.update(text="")
+        app.store("save", snapshot)
+        self.read.reset_mock()
+        self.sent.clear()
+        app.api("collect", dict(daily=self.settings))
+        self.assertCountEqual([c.args[0] for c in self.read.call_args_list if not c.kwargs.get("feed")],
+                              [url("start"), url("end")])
+        self.assertCountEqual(self.sent, ["start", "end"])
+        self.assertTrue(all(row["fullText"] and not row["excerpt"] for row in self.saved()["items"]))
+
+    def test_zenn_retry_then_skip_and_never_revisit_deleted_article(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["Zenn"], feeds=[dict(kind="zennTopics", name="python", limit=10)])
+        app.store("save", snapshot)
+        link = "https://zenn.dev/example/articles/start"
+        xml = feed(dict(start=self.rows["start"])).replace(url("start"), link)
+        body = dict(url=link, title="start", text="saved", fullText=True)
+        self.read.side_effect = [dict(xml=xml), body, dict(xml=xml), ValueError("HTTP 503"),
+                                 dict(xml=xml), body, dict(xml=xml), dict(xml=xml)]
+        app.api("collect", dict(daily=settings))
+        app.api("collect", dict(daily=settings, checkUpdates=True))
+        self.assertTrue(self.saved()["articleFailures"])
+        app.api("collect", dict(daily=settings))
+        self.assertFalse(self.saved()["articleFailures"])
+        app.api("collect", dict(daily=settings))
+        snapshot = app.store("load", {})
+        snapshot["state"]["removed"].append(snapshot["state"]["items"].pop()["key"])
+        app.store("save", snapshot)
+        app.api("collect", dict(daily=settings, checkUpdates=True))
+        self.assertEqual(self.saved()["items"], [])
+        self.assertEqual(self.sent, ["saved"])
+        self.assertEqual([c.args[0] for c in self.read.call_args_list if not c.kwargs.get("feed")], [link] * 3)
 
     def test_earlier_month_pages_past_newer_posts_and_keeps_partial_results(self):
         first_page = [dict(url=url(str(i)), title=str(i), text="text", posted=self.rows["next"]) for i in range(100)]
