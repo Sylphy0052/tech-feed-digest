@@ -3,14 +3,14 @@ from collections import Counter
 from datetime import date as calendar_date
 from urllib.parse import urlsplit
 
-from collect import (failure_reason, identify, known_keys, publication, retry_url, revision,
-                     search_queries, seen_before, supplement_rss, update_kind)
+from collect import (failure_reason, identify, known_keys, official_entries, publication, retry_url,
+                     revision, rss_group, search_queries, seen_before, update_kind)
 from discovery import UsageLimitError, summarize
 from periods import collection_period, posting_day
 from reader import OFFICIAL_RSS, RateLimited, prefer_posted, preview, stamp
 
 
-def missing_rss(state, day, check_version, *, selection=None):
+def missing_rss(state, day, check_version, *, selected_sites=None):
     daily = state["settings"].get("daily") or {}
     sites = [s for s in OFFICIAL_RSS if s in daily.get("sites", [])]
     if not sites or daily.get("officialRss") is not True or daily.get("publicTermsOnly") is not True:
@@ -25,43 +25,49 @@ def missing_rss(state, day, check_version, *, selection=None):
     period = collection_period(state["settings"], daily=day)
     if canonical != day or day < "0001-01-02" or day + " " + period.clock > stamp():
         raise ValueError("終了した日次取得の対象日を指定してください。")
-    if selection is not None:
-        if (not isinstance(selection, list) or not selection
-                or not all(isinstance(e, dict) and e.get("site") in sites
-                           and isinstance(e.get("key"), str) for e in selection)
-                or len({e["key"] for e in selection}) != len(selection)):
+    if selected_sites is not None:
+        if not selected_sites.issubset(sites):
             raise ValueError("取得する記事を選び直してください。")
-        counts = Counter(e["site"] for e in selection)
-        if max(counts.values()) > 10:
-            raise ValueError("1回につき各社10件まで選べます。")
-        sites = list(counts)
+        sites = [s for s in sites if s in selected_sites]
 
     terms = [query[1] for query in queries if query]
     known = known_keys(state)
     candidates, errors = {}, {}
     for site in sites:
         check_version()
-        groups = [[] for _ in terms]
         try:
-            supplement_rss(site, groups, terms, period, Counter())
+            entries = official_entries(site)
         except ValueError as exc:
             errors[site] = failure_reason(exc)
             continue
-        for group in groups:
-            for entry in group:
-                url = entry["url"]
-                if (not posting_day(entry["posted"]) or seen_before(url, known)
-                        or retry_url(site, url) != url):
-                    continue
-                key = identify(url)
-                candidates[key] = dict(key=key, site=site, url=url, title=entry["title"], posted=entry["posted"])
+        for entry in entries:
+            url = entry["url"]
+            if (not period.contains(posting_day(entry["posted"], period.clock))
+                    or rss_group(entry, terms) is None or seen_before(url, known)
+                    or retry_url(site, url) != url):
+                continue
+            key = identify(url)
+            candidates.setdefault(key, dict(key=key, site=site, url=url, title=entry["title"], posted=entry["posted"]))
     check_version()
-    if selection is None:
-        rows = sorted(candidates.values(), key=lambda e: e["posted"], reverse=True)
-        return dict(entries=rows, errors=errors, period=period.label)
+    rows = sorted(candidates.values(), key=lambda e: e["posted"], reverse=True)
+    return dict(entries=rows, errors=errors, period=period.label)
+
+
+def recover_rss(state, day, selection, check_version):
+    if (not isinstance(selection, list) or not selection
+            or not all(isinstance(e, dict) and isinstance(e.get("site"), str)
+                       and isinstance(e.get("key"), str) for e in selection)
+            or len({e["key"] for e in selection}) != len(selection)):
+        raise ValueError("取得する記事を選び直してください。")
+    counts = Counter(e["site"] for e in selection)
+    if max(counts.values()) > 10:
+        raise ValueError("1回につき各社10件まで選べます。")
+    scan = missing_rss(state, day, check_version, selected_sites=set(counts))
+    errors = scan["errors"]
     if errors:
         raise ValueError("公式RSSを再確認できませんでした。" +
                          "、".join(f"{site}（{reason}）" for site, reason in errors.items()))
+    candidates = {e["key"]: e for e in scan["entries"]}
     if any(candidates.get(e["key"]) != e for e in selection):
         raise ValueError("候補が変わりました。未保存記事を探し直してください。")
 

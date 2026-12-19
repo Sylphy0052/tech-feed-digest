@@ -294,7 +294,8 @@ class OfficialRssRecovery(unittest.TestCase):
 
     def test_preview_window_and_selection_are_read_only_until_confirmation(self):
         self.feed.return_value = self.xml(
-            self.entry("a"), self.entry("a?src=rss"), self.entry("saved"), self.entry("deleted"),
+            self.entry("a"), self.entry("a?src=rss"), self.entry("a?dup", "2026-12-19T08:00+09:00"),
+            self.entry("saved"), self.entry("deleted"),
             self.entry("b", "2026-12-19T07:59+09:00", "Code"), self.entry("no", title="Other"),
             self.entry("unknown", "2026-12-19"), self.entry("late", "2026-12-19T08:00+09:00"),
             self.entry("early", "2026-12-18T07:59+09:00"))

@@ -13,7 +13,7 @@ from discovery import (ARTICLE_SITES, OFFICIAL, ResearchTimeout, UsageLimitError
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
-from retry_articles import missing_rss, retry_articles
+from retry_articles import missing_rss, recover_rss, retry_articles
 from notebook import destination, draft
 from library import answer
 from periods import article_day, collection_period, previous_collections
@@ -511,9 +511,7 @@ def api(command, payload):
                 if command == "rss-preview":
                     return missing_rss(state, payload["day"], check_version)
                 if command == "rss-recover":
-                    if not payload.get("selection"):
-                        raise ValueError("取得する記事を選んでください。")
-                    result = missing_rss(state, payload["day"], check_version, selection=payload["selection"])
+                    result = recover_rss(state, payload["day"], payload.get("selection"), check_version)
                 else:
                     result = retry_articles(state, payload["keys"], payload["day"], check_version)
                 check_version()
