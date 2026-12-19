@@ -8,11 +8,11 @@ from threading import Event
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from discovery import (OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
+from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import article_url, feed_pages, subscriptions
 from periods import collection_period, posting_day
-from reader import RateLimited, TemporaryConnectionError, prefer_posted, preview, stamp
+from reader import RateLimited, TemporaryConnectionError, note_url, prefer_posted, preview, stamp
 
 
 def legacy_key(url):
@@ -45,7 +45,7 @@ def official_url(url):
 
 
 def identify(url):
-    return legacy_key(official_url(url) or url)
+    return legacy_key(note_url(url) or official_url(url) or url)
 
 
 def known_keys(state):
@@ -60,7 +60,7 @@ def known_keys(state):
 def seen_before(url, seen):
     if legacy_key(url) in seen:
         return True
-    canonical = official_url(url)
+    canonical = note_url(url) or official_url(url)
     if not canonical:
         return False
     # Old deletions kept only the hash. Check recoverable spellings without
@@ -86,6 +86,8 @@ def retry_url(site, url):
         return ""
     if target.scheme != "https" or target.netloc not in (SITES[site], "www." + SITES[site]):
         return ""
+    if site == "note":
+        return note_url(url)
     if site in ("Qiita", "Zenn"):
         return article_url(site, url)
     if site == "X":
@@ -151,6 +153,17 @@ def candidates(site, query, seen, failures, current, on_failure=None, skip_body=
     return article_pages(site, hits, seen, failures, current, on_failure, skip_body)
 
 
+def preview_note(url):
+    canonical = note_url(url)
+    if not canonical:
+        raise ValueError("noteの個別記事のURLを指定してください。")
+    page = preview(canonical, same_article=True)
+    if note_url(page["url"]) != canonical:
+        raise ValueError("記事の転送先を確認できませんでした。")
+    page["url"] = canonical
+    return page
+
+
 def article_pages(site, hits, seen, failures, current, on_failure=None, skip_body=None):
     pending = {}
     visited = set()
@@ -159,7 +172,10 @@ def article_pages(site, hits, seen, failures, current, on_failure=None, skip_bod
         if failures.total() >= 3:
             break
         url = item["url"]
-        if site in OFFICIAL:
+        if site == "note":
+            if not note_url(url):
+                continue
+        elif site in OFFICIAL:
             if not article_path(url, site):
                 continue
         elif ARTICLE_PATHS[site] not in urlsplit(url).path:
@@ -172,7 +188,7 @@ def article_pages(site, hits, seen, failures, current, on_failure=None, skip_bod
         if skip_body and skip_body(item):
             continue
         try:
-            page = preview(url)
+            page = preview_note(url) if site == "note" else preview(url)
         except ValueError as exc:
             failures["本文取得", str(exc)] += 1
             if on_failure:
@@ -193,7 +209,7 @@ def article_pages(site, hits, seen, failures, current, on_failure=None, skip_bod
         resolved.add(key)
         visited.add(key)
         page["key"] = key
-        if site not in OFFICIAL:
+        if site not in ARTICLE_SITES:
             yield page
             continue
         page["posted"] = publication(page, site)

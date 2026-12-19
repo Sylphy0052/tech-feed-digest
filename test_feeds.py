@@ -69,6 +69,49 @@ class FeedRetry(unittest.TestCase):
             conn.return_value.getresponse.side_effect = replies
             return collect.collect(settings, dict(items=[], removed=[]), current, deleted)
 
+    def test_note_filters_before_limit_and_reads_only_one_public_body(self):
+        url = "https://note.com/dev_team/n/n012345abcdef"
+        hits = ["https://note.com/dev_team", "https://note.com/hashtag/python",
+                url + "/edit", url.replace("note.com", "other.example"), url.replace("https:", "http:"),
+                url.replace("note.com", "user@note.com"), url.replace("note.com", "note.com:9000")]
+        hits += [url + f"/?source={i}#section" for i in range(12)] + [url, url[:-1] + "0"]
+        html = ('<title>Python</title><script type="application/ld+json">'
+                '{"datePublished":"2026-01-01T15:00:00.000Z","dateModified":"2026-01-02T17:00:00Z"}'
+                '</script>メニュー<div id="note-body"><div>' + FULL_TEXT + '</div></div>関連記事')
+        settings = dict(sites=["note"], terms=["python"], exclude=[])
+        with (patch("discovery.ask") as ask,
+              patch("discovery.search_links", return_value=[dict(url=u, title="Python") for u in hits])):
+            result = self.fetch(response(html), response(status=302, location=url), settings=settings)
+        self.assertEqual(ask.call_args.kwargs["search_term"], "site:note.com python")
+        self.assertEqual(self.events, ["/dev_team/n/n012345abcdef", "/dev_team/n/n012345abcde0"])
+        self.assertEqual(self.sent, [FULL_TEXT])
+        page, = result["items"]
+        self.assertEqual((page["s"], page["url"], page["posted"]), ("note", url, "2026-01-02T00:00:00+09:00"))
+        self.assertTrue(page["fullText"])
+        failure, = result["articleFailures"].values()
+        self.assertEqual(failure["url"], url[:-1] + "0")
+        self.assertIn("転送", failure["reason"])
+
+    def test_note_excerpt_exclusion_unknown_and_out_of_period(self):
+        urls = [f"https://note.com/dev/n/n00000000000{i}" for i in range(4)]
+        def meta(posted):
+            return f'<meta property="article:published_time" content="{posted}">'
+
+        date = meta("2026-01-01T08:00+09:00")
+        body = '<div id="note-body">' + FULL_TEXT + '</div>'
+        with patch("collect.search", return_value=[dict(url=u) for u in urls]):
+            result = self.fetch(response(date + f'<meta name="description" content="{FULL_TEXT}">'),
+                                response(date + body.replace("full", "excluded")),
+                                response('<meta property="article:modified_time" content="2026-01-01T12:00Z">' + body),
+                                response(meta("2026-01-02T08:00+09:00") + body),
+                                settings=dict(sites=["note"], terms=["AI"], exclude=["excluded"]))
+        self.assertEqual(self.sent, [FULL_TEXT])
+        page, = result["items"]
+        self.assertTrue(page["excerpt"])
+        self.assertEqual(page["url"], urls[0])
+        unknown, = result["undated"].values()
+        self.assertEqual(unknown["url"], urls[2])
+
     def test_recovery_uses_full_text_once_for_duplicate_links(self):
         for error in (TimeoutError(), ConnectionResetError(), ConnectionRefusedError(),
                       ConnectionAbortedError(), BrokenPipeError(), socket.gaierror(socket.EAI_AGAIN, "again")):
