@@ -28,6 +28,7 @@ DIGEST_LOCK = Lock()
 ANSWER_LOCK = Lock()
 PROGRESS_LOCK = Lock()
 _active_collection = None
+_pending_collection = None
 _schedule_cache = (None, None)
 
 
@@ -408,9 +409,17 @@ def collect_due(settings, today):
     return None
 
 
+def flush_pending_collection():
+    """Commit a finished scheduled run before any later collection under COLLECTION_LOCK."""
+    global _pending_collection
+    if _pending_collection:
+        store("daily", _pending_collection)
+        _pending_collection = None
+
+
 def schedule():
     """Run the daily job and optional feed checks while the server is running."""
-    pending = None
+    global _pending_collection
     starting = True
     while True:
         try:
@@ -419,15 +428,12 @@ def schedule():
                 with COLLECTION_LOCK:
                     store("recover", {})
                 starting = False
-            due = None if pending else due_settings()
-            if pending or due:
+            due = None if _pending_collection else due_settings()
+            if _pending_collection or due:
                 with COLLECTION_LOCK:
                     if due:
-                        pending = collect_due(*due)
-                    if pending:
-                        # Keep the completed run if SQLite is busy. Retry only the write.
-                        store("daily", pending)
-                        pending = None
+                        _pending_collection = collect_due(*due)
+                    flush_pending_collection()
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
             message = "途中記録を復元できませんでした。" if starting else "定期取得を完了できませんでした。"
             print(message, type(error).__name__, flush=True)
@@ -482,6 +488,7 @@ def api(command, payload):
         if not COLLECTION_LOCK.acquire(blocking=False):
             raise ValueError("取得中です。完了後にもう一度実行してください。")
         try:
+            flush_pending_collection()
             snapshot = store("load", {})
             state = snapshot["state"]
             if command == "retry-articles":

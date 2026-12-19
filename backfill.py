@@ -98,7 +98,9 @@ def collect_past(state, settings, result, current, deleted, progress, period):
             retry = ("アクセス制限で中断" if isinstance(exc, RateLimited) else
                      "次の巡回で再試行" if url not in retried else "再試行の上限に到達")
             entry = dict(url=url, posted=cursor.get("posted", {}).get(url, ""), sources=[label])
-            result.setdefault("articleFailures", {})[identify(url)] = article_failure("Qiita", entry, exc, retry, period)
+            failure = article_failure("Qiita", entry, exc, retry, period)
+            if failure:
+                result.setdefault("articleFailures", {})[identify(url)] = failure
             if isinstance(exc, RateLimited):
                 break
             defer(url)
@@ -118,6 +120,12 @@ def collect_past(state, settings, result, current, deleted, progress, period):
         if not day or day >= period.first:
             pending.remove(url)
             continue
+        if not page["fullText"]:
+            errors.append("本文取得失敗（抜粋のみ）")
+            failure = article_failure("Qiita", dict(page, sources=[label]), ValueError("本文不足"),
+                                      "抜粋のみのため自動再試行なし", period)
+            if failure:
+                result.setdefault("articleFailures", {})[identify(url)] = failure
         notify("要約中")
         try:
             page.update(summarize(page["text"]))

@@ -198,6 +198,9 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
                 page.update(text=body["text"], fullText=body["fullText"],
                             title=page["title"] or body["title"],
                             posted=prefer_posted(body.get("posted", ""), page["posted"]))
+                if not page["fullText"]:
+                    # Keep the description as an excerpt, but the body is still missing.
+                    raise ValueError("公開本文が不足しています。")
                 if retried:
                     retry_counts["recovered"] += 1
             except ValueError as exc:

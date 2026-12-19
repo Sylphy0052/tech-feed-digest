@@ -378,6 +378,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             notify("取得中")
 
         for page in pages:
+            if not targets and not page["fullText"]:
+                reason = "公開本文が不足しています。"
+                failures["本文取得", reason] += 1
+                on_failure(page, ValueError(reason), "公開検索では自動再試行なし")
             fetched += 1
             page_count += 1
             notify("取得中")

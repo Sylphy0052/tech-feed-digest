@@ -180,6 +180,16 @@ class FeedRetry(unittest.TestCase):
         self.assertNotIn("private details", str(result))
         self.assertNotIn("excerpt", str(failed))
 
+    def test_description_is_still_saved_but_does_not_resolve_a_failed_body(self):
+        description = "A long description of the article, not its full text."
+        result = self.fetch(feed("a"), TimeoutError(), response(f'<meta name="description" content="{description}">'))
+        self.assertEqual(self.sent, [description])
+        self.assertTrue(result["items"][0]["excerpt"])
+        self.assertEqual(result["recovered"], [])
+        failure, = result["articleFailures"].values()
+        self.assertIn("本文", failure["reason"])
+        self.assertIn("再試行1件・うち回復0件", result["sites"]["Qiita"]["details"])
+
     def test_manual_retry_blocks_redirect_before_second_connection(self):
         with (patch("reader.subprocess.run", side_effect=run_reader),
               patch("reader.address"), patch("reader.socket.create_connection"),

@@ -1,4 +1,5 @@
 """Exercise the retry API with isolated storage and no public requests."""
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +114,46 @@ class ArticleRetry(unittest.TestCase):
         app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-20", last="2026-12-20")))
         self.assertNotIn(key, self.load()["state"]["articleFailures"])
 
+    def test_search_and_history_keep_description_only_articles_unresolved(self):
+        snapshot = self.load()
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(expanded=True, backfill=True, sites=["Qiita", "OpenAI"], terms=["AI"])
+        app.store("save", snapshot)
+        self.feed.side_effect = [dict(xml="<feed/>")]
+        self.mock("feeds.qiita_items_page", return_value=[])
+        self.mock("backfill.qiita_items_page", return_value=[
+            dict(url=url("past"), posted="2026-12-02T08:00+09:00")])
+        self.mock("backfill.preview", return_value=dict(page("past"), fullText=False))
+        link = "https://openai.com/index/example"
+        self.mock("collect.search", return_value=[dict(url=link)])
+        self.mock("collect.preview", return_value=dict(page("new"), url=link, fullText=False,
+                                                      posted="2026-12-19T06:00+09:00"))
+        for module in ("backfill", "collect"):
+            self.mock(module + ".summarize", return_value=dict(summary="要約", tags=[]))
+        app.store("daily", app.collect_due(settings, "2026-12-19"))
+        state = self.load()["state"]
+        for address in (link, url("past")):
+            self.assertIn(identify(address), state["articleFailures"])
+            item, = [row for row in state["items"] if row["url"] == address]
+            self.assertTrue(item["excerpt"])
+            self.assertEqual(item["summary"], "要約")
+
+    def test_past_article_failure_uses_publication_window_and_ignores_unsavable_urls(self):
+        snapshot = self.load()
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(expanded=True, backfill=True)
+        app.store("save", snapshot)
+        self.feed.side_effect = [dict(xml="<feed/>")]
+        self.mock("feeds.qiita_items_page", return_value=[])
+        self.mock("backfill.qiita_items_page", return_value=[
+            dict(url=url(name), posted="2026-12-02T08:00+09:00") for name in ("past", "x" * 3001)])
+        self.mock("backfill.preview", side_effect=ValueError("HTTP 503"))
+        app.store("daily", app.collect_due(settings, "2026-12-19"))
+        pending = self.load()["state"]["articleFailures"]
+        self.assertEqual(len(pending), 4)
+        self.assertEqual(pending[identify(url("past"))]["day"], "2026-12-03")
+        self.assertEqual(pending[identify(url("past"))]["retry"], "次の巡回で再試行")
+
     def test_wrong_target_excerpt_and_exclusion_leave_previous_content(self):
         snapshot = self.load()
         snapshot["state"]["settings"]["exclude"] = ["本文"]
@@ -162,3 +203,24 @@ class ArticleRetry(unittest.TestCase):
             self.retry("ab")
         self.summary.assert_not_called()
         self.assertNotIn(identify(url("a")), self.load()["state"]["articleFailures"])
+
+    def test_pending_scheduled_result_is_committed_before_latest_retry(self):
+        xml = ("<feed><entry><link href='" + url("a") + "'/>"
+               "<published>2026-12-18T09:00+09:00</published></entry></feed>")
+        self.feed.side_effect = [dict(xml=xml), ValueError("HTTP 503")]
+        pending = app.collect_due(self.settings, "2026-12-19")
+        snapshot = self.load()
+        with patch.object(app, "_pending_collection", pending):
+            with patch.object(app, "store", side_effect=sqlite3.OperationalError("busy")):
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.retry("a", version=snapshot["version"])
+            self.assertIs(app._pending_collection, pending)
+            with self.assertRaisesRegex(ValueError, "保存内容"):
+                self.retry("a", version=snapshot["version"])
+            self.read.assert_not_called()
+            self.assertIsNone(app._pending_collection)
+            self.assertEqual(self.load()["state"]["articleFailures"][identify(url("a"))]["reason"], "HTTP 503")
+            self.read.return_value = page("a")
+            self.assertEqual(self.retry("a")["recovered"], 1)
+            app.flush_pending_collection()
+            self.assertNotIn(identify(url("a")), self.load()["state"]["articleFailures"])
