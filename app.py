@@ -13,6 +13,7 @@ from discovery import (OFFICIAL, ResearchTimeout, UsageLimitError, article_path,
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
+from retry_articles import retry_articles
 from notebook import destination, draft
 from library import answer
 from periods import article_day, collection_period, cutoff, previous_collections
@@ -27,6 +28,7 @@ DIGEST_LOCK = Lock()
 ANSWER_LOCK = Lock()
 PROGRESS_LOCK = Lock()
 _active_collection = None
+_pending_collection = None
 _schedule_cache = (None, None)
 
 
@@ -113,6 +115,10 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     if saved != settings or (today and state.get("lastDaily") == today):
         return None
     updated = apply_articles(state, result)
+    if result.get("articleFailures"):
+        state.setdefault("articleFailures", {}).update(result["articleFailures"])
+    for key in result.get("recovered", []):
+        state.get("articleFailures", {}).pop(key, None)
     if result.get("undated"):
         state.setdefault("undated", {}).update(result["undated"])
     for key in result.get("dated", ()):
@@ -205,7 +211,7 @@ def discard_pending(db, previous, state):
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
-        if command in ("save", "history", "daily", "manual", "checkpoint", "recover"):
+        if command in ("save", "retry", "history", "daily", "manual", "checkpoint", "recover"):
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS feed_pending "
                        "(key TEXT PRIMARY KEY, is_update INTEGER NOT NULL, body TEXT NOT NULL)")
@@ -244,6 +250,11 @@ def store(command, payload):
             if not isinstance(state, dict) or not isinstance(state.get("items"), list):
                 raise ValueError("保存形式が不正です。")
             previous = json.loads(body) if row else {"items": []}
+            # A browser snapshot cannot create or replace retry targets.
+            if command == "save":
+                state.pop("articleFailures", None)
+                if previous.get("articleFailures"):
+                    state["articleFailures"] = previous["articleFailures"]
             existing = previous["items"]
             if "discard" in payload:
                 discard = set(payload["discard"])
@@ -255,6 +266,10 @@ def store(command, payload):
             if persist_vectors(previous) and not persist_vectors(state):
                 invalidate_passages = True
             discard_pending(db, previous, state)
+        if state.get("articleFailures"):
+            removed = set(state["removed"])
+            state["articleFailures"] = {k: entry for k, entry in state["articleFailures"].items()
+                                        if not seen_before(entry["url"], removed)}
         # An import, recovery or deletion can also resolve a previously undated candidate.
         if state.get("undated"):
             for key in known_keys(state).intersection(state["undated"]):
@@ -394,9 +409,17 @@ def collect_due(settings, today):
     return None
 
 
+def flush_pending_collection():
+    """Commit a finished scheduled run before any later collection under COLLECTION_LOCK."""
+    global _pending_collection
+    if _pending_collection:
+        store("daily", _pending_collection)
+        _pending_collection = None
+
+
 def schedule():
     """Run the daily job and optional feed checks while the server is running."""
-    pending = None
+    global _pending_collection
     starting = True
     while True:
         try:
@@ -405,15 +428,12 @@ def schedule():
                 with COLLECTION_LOCK:
                     store("recover", {})
                 starting = False
-            due = None if pending else due_settings()
-            if pending or due:
+            due = None if _pending_collection else due_settings()
+            if _pending_collection or due:
                 with COLLECTION_LOCK:
                     if due:
-                        pending = collect_due(*due)
-                    if pending:
-                        # Keep the completed run if SQLite is busy. Retry only the write.
-                        store("daily", pending)
-                        pending = None
+                        _pending_collection = collect_due(*due)
+                    flush_pending_collection()
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
             message = "途中記録を復元できませんでした。" if starting else "定期取得を完了できませんでした。"
             print(message, type(error).__name__, flush=True)
@@ -464,11 +484,31 @@ def api(command, payload):
         return draft(payload)
     if command == "collection-status":
         return collection_status(payload)
-    if command == "collect":
+    if command in ("collect", "retry-articles"):
         if not COLLECTION_LOCK.acquire(blocking=False):
             raise ValueError("取得中です。完了後にもう一度実行してください。")
         try:
-            state = store("load", {})["state"]
+            flush_pending_collection()
+            snapshot = store("load", {})
+            state = snapshot["state"]
+            if command == "retry-articles":
+                version = snapshot["version"]
+                if version != payload["version"] or not state:
+                    raise ValueError("保存内容が変わりました。画面を再読み込みしてください。")
+
+                def check_version():
+                    if store("version", {})["version"] != version:
+                        raise ValueError("保存内容が変わりました。画面を再読み込みしてください。")
+
+                check_version()
+                result = retry_articles(state, payload["keys"], payload["day"], check_version)
+                check_version()
+                updated = apply_articles(state, result)
+                for key in result["recovered"]:
+                    state["articleFailures"].pop(key)
+                    state.get("undated", {}).pop(key, None)
+                store("retry", dict(version=version, state=state, discard=[]))
+                return dict(recovered=len(result["recovered"]), updated=updated, stopReason=result["stopReason"])
             immediate = "current" in payload
             if not immediate and "daily" not in payload:
                 return collect(payload, state, lambda: True,

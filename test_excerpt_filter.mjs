@@ -328,6 +328,34 @@ test('カレンダーで1日と月をまたぐ期間を選び、確認画面を�
  assert.deepEqual(ui.calls,[])
 })
 
+test('本文取得の未解決分だけを日別に選べ、確認やキャンセルでは送信しない',async()=>{
+ const ui=feed([])
+ const entry={site:'Qiita',stamp:'2026-12-17 09:01',posted:'2026-12-16T08:00+09:00',
+  reason:'HTTP 503',retry:'自動再試行なし'}
+ ui.state.articleFailures={
+  a:{...entry,url:'https://qiita.com/user/items/a'},
+  b:{...entry,url:'https://qiita.com/user/items/b',day:ui.today,posted:''},
+  c:{...entry,url:'https://qiita.com/user/items/c',posted:'2026-12-17T08:00+09:00'}}
+ const {modal}=ui.elements
+ const open=(act,retry)=>ui.action(act,null,{dataset:{day:ui.today,retry}})
+ await ui.action('days')
+ assert.match(modal.innerHTML,/17分 0件 記録なし 未解決2件/)
+ await open('retry-list')
+ assert.match(modal.innerHTML,/HTTP 503/)
+ assert.match(modal.innerHTML,/投稿時刻不明/)
+ assert.doesNotMatch(modal.innerHTML,/items\/c/)
+ await open('retry-review','a')
+ assert.match(modal.innerHTML,/items\/a/)
+ assert.doesNotMatch(modal.innerHTML,/items\/b/)
+ await ui.action('close')
+ await open('retry-review')
+ assert.match(modal.innerHTML,/再取得する2件/)
+ assert.match(modal.innerHTML,/items\/b/)
+ assert.doesNotMatch(modal.innerHTML,/items\/c/)
+ await ui.action('close')
+ assert.deepEqual(ui.calls,[])
+})
+
 test('深夜をまたぐ投稿と時刻変更を保存済みデータに反映する',async()=>{
  const ui=feed([
   {key:'before',posted:'2026-12-16T23:59:59+09:00'},

@@ -2,7 +2,7 @@
 from time import monotonic
 from urllib.parse import quote, urlsplit
 
-from collect import identify, known_keys
+from collect import article_failure, identify, known_keys
 from discovery import UsageLimitError, summarize
 from feeds import article_url, qiita_items_page, subscriptions
 from periods import posting_day
@@ -95,6 +95,12 @@ def collect_past(state, settings, result, current, deleted, progress, period):
                 raise ValueError("記事のURLまたは本文を確認できませんでした。")
         except ValueError as exc:
             errors.append(f"本文取得失敗（{exc}）")
+            retry = ("アクセス制限で中断" if isinstance(exc, RateLimited) else
+                     "次の巡回で再試行" if url not in retried else "再試行の上限に到達")
+            entry = dict(url=url, posted=cursor.get("posted", {}).get(url, ""), sources=[label])
+            failure = article_failure("Qiita", entry, exc, retry, period)
+            if failure:
+                result.setdefault("articleFailures", {})[identify(url)] = failure
             if isinstance(exc, RateLimited):
                 break
             defer(url)
@@ -114,6 +120,12 @@ def collect_past(state, settings, result, current, deleted, progress, period):
         if not day or day >= period.first:
             pending.remove(url)
             continue
+        if not page["fullText"]:
+            errors.append("本文取得失敗（抜粋のみ）")
+            failure = article_failure("Qiita", dict(page, sources=[label]), ValueError("本文不足"),
+                                      "抜粋のみのため自動再試行なし", period)
+            if failure:
+                result.setdefault("articleFailures", {})[identify(url)] = failure
         notify("要約中")
         try:
             page.update(summarize(page["text"]))
@@ -130,6 +142,8 @@ def collect_past(state, settings, result, current, deleted, progress, period):
                     date=date, time=clock, history=[], saved=[], star=False, sources=[label],
                     summaryFailed=False, excerpt=not page["fullText"])
         result["items"].append(page)
+        if page["fullText"]:
+            result.setdefault("recovered", []).append(page["key"])
         pending.remove(url)
         count += 1
 

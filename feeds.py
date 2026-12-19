@@ -135,7 +135,7 @@ def feed_entries(site, url, limit, expanded, current, period, observed):
 
 
 def feed_pages(site, targets, identify, removed, failures, current, *, period, observed, expanded=False,
-               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None):
+               limited_sites=None, failed_feeds=None, deleted=None, retry_counts=None, on_failure=None):
     def is_removed(page):
         return page["key"] in removed or (deleted and deleted(page["url"]))
 
@@ -175,6 +175,8 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
         stage = "、".join(page["sources"]) + " 本文取得"
         if site in limited_sites:
             failures[stage, "HTTP 429のため本文取得を見送りました。"] += 1
+            if on_failure:
+                on_failure(page, RateLimited(HOSTS[site]), "アクセス制限で接続を見送り")
         else:
             retried = False
             try:
@@ -196,10 +198,15 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
                 page.update(text=body["text"], fullText=body["fullText"],
                             title=page["title"] or body["title"],
                             posted=prefer_posted(body.get("posted", ""), page["posted"]))
+                if not page["fullText"]:
+                    # Keep the description as an excerpt, but the body is still missing.
+                    raise ValueError("公開本文が不足しています。")
                 if retried:
                     retry_counts["recovered"] += 1
             except ValueError as exc:
                 failures[stage, str(exc)] += 1
+                if on_failure:
+                    on_failure(page, exc, "1回再試行しても失敗" if retried else "一時的な通信障害の判定に該当せず")
                 if isinstance(exc, RateLimited):
                     limited_sites.add(site)
         page["title"] = page["title"] or page["url"]
