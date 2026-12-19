@@ -27,7 +27,7 @@ function feed(items){
  const app=runInNewContext(script+`
   save=()=>calls.push('save')
   api=command=>calls.push(command)
-  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
+  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,digestSections,savedDigest,setArchive:value=>archive=value,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
      parseGroups,parseNoteTags,hasFeeds,searchGroups,dailyGroups,searchDescription,preferenceGroups,runLog,dailyCell,showDailyTrend,
      showRss:result=>{rssReview={...result,selection:[]};rssList()},
      pollStatus:status=>{api=async()=>status;return watchCollection()}})
@@ -611,4 +611,40 @@ test('公式RSSの候補と選択内容を確認するだけでは取得を始�
  assert.match(elements.modal.innerHTML,/value="1" checked/)
  assert.doesNotMatch(elements.modal.innerHTML,/value="0" checked/)
  assert.deepEqual(calls,[])
+})
+
+test('重要記事の上限に達しても、少数分野と公式発表から元記事を開ける',()=>{
+ const ui=feed([
+  ...Array.from({length:9},(_,i)=>({key:'code'+i,title:'Python '+i})),
+  {key:'audio',title:'読み上げの検証',summary:'TTSと辞書を比較'},
+  {key:'visual',title:'画像生成と動画生成',summary:'<b>公開要約</b>'},
+  {key:'news',s:'OpenAI',title:'新機能の発表'}
+ ])
+ const articles=ui.state.items
+ const sections=new Map(ui.digestSections(articles))
+ assert.equal(sections.get('重要記事').length,5)
+ assert.equal(sections.get('AIコーディング・Python').length,3)
+ assert.deepEqual(Array.from(sections.get('音声生成'),x=>x.key),['audio'])
+ assert.deepEqual(Array.from(sections.get('画像・動画生成'),x=>x.key),['visual'])
+ assert.deepEqual(Array.from(sections.get('公式発表'),x=>x.key),['news'])
+ ui.setArchive({records:{[ui.today+'/posted/all']:{summary:'<script>概要</script>',keys:articles.map(x=>x.key)}}})
+ ui.render()
+ const html=ui.elements.digest.innerHTML
+ assert.match(html,/href="https:\/\/example.invalid\/audio"/)
+ assert.match(html,/&lt;script&gt;概要/)
+ assert.match(html,/&lt;b&gt;公開要約/)
+ assert.doesNotMatch(html,/<script>/)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('作成済みの出典に追加記事を混ぜず、範囲ごとに結果を分ける',()=>{
+ const ui=feed([{key:'first',publicSummary:true},{key:'more',publicSummary:true}])
+ ui.setArchive({records:{[ui.today+'/posted/public']:{summary:'前回の要点',keys:['first']}}})
+ ui.render()
+ const html=ui.elements.digest.innerHTML
+ assert.match(html,/追加あり 1件/)
+ assert.match(html,/前回の要点/)
+ assert.doesNotMatch(html,/example.invalid\/more|音声生成|公式発表/)
+ assert.equal(ui.savedDigest('all',ui.state.items),'')
+ assert.deepEqual(ui.calls,[])
 })

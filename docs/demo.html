@@ -193,6 +193,12 @@ article .reason{color:#70d8c6;font-size:12px}
 .insight button{font-size:12px;color:#84dbd5}
 .insight button:hover{background:transparent;color:white}
 #digest:not(:empty){margin-bottom:15px;border:1px solid var(--line);border-radius:10px;padding:13px 16px;background:#111e31}
+.stored-digest{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.stored-digest details{border-bottom:1px solid var(--line);padding:8px 0}
+.stored-digest summary{cursor:pointer;color:#8ef3df;font-weight:600}
+.stored-digest details div{padding:8px;overflow-wrap:anywhere}
+.stored-digest .text{white-space:normal;text-align:left}
+.stored-digest>button{margin-top:10px}
 #digest .row{flex-wrap:wrap}
 #digest .excluded{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
 dialog:has(#digest-exclusions){width:560px;max-height:84vh}
@@ -921,6 +927,7 @@ function dateControls(){
   '<option value="posted">投稿時刻</option><option value="acquired">初回取得日</option></select>'+
   '<span>'+esc(mode==='ask'?'日本時間の暦日':
    periodLabel(mode==='trend'?shift(date,1-period):date,date))+'</span>'+
+  (unknown&&!demo?btn('yesterday-digest','昨日のダイジェスト','','text'):'')+
   (unknown&&date?btn('unknown','投稿時刻不明を見る','','text'):''):''
  if(enabled){
   $('basis').value=basis
@@ -1001,7 +1008,7 @@ function signatures(items){
 }
 let persisted=new Map()
 let version=0,writing=Promise.resolve(),failed=false
-async function save(){
+async function save(digestConsent){
  if(demo)return
  const snapshot=structuredClone(state)
  writing=writing.then(async()=>{
@@ -1010,7 +1017,9 @@ async function save(){
     const next=signatures(snapshot.items)
     const discard=[...persisted.keys()].filter(key=>!next.has(key))
     snapshot.items=snapshot.items.filter(x=>next.get(x.key)!==persisted.get(x.key))
-    version=(await api('save',{state:snapshot,version,discard})).version
+    const saved=await api('save',{state:snapshot,version,discard,digestConsent})
+    version=saved.version
+    archive=saved.digests
     persisted=next
    }catch(error){
     failed=true
@@ -1113,6 +1122,7 @@ function mergeImports(entries){
   item.posted=preferPosted(item.posted,x.posted)
   if(x.example||(!x.fullText&&item.text&&!item.excerpt))continue
   if((x.fullText&&!item.fullText)||summaryInput(x.text)!==summaryInput(item.text)){
+   delete item.publicSummary
    item.summary=''
    item.purposes=[]
    item.summaryFailed=false
@@ -1751,6 +1761,7 @@ function settingsBox(){
   previewSettings()
  }
  for(const id of ['auto','exclude','daily','expanded','official-rss','note-tags',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ if(!demo)$('daily').addEventListener('change',()=>{if(!$('daily').checked)$('auto-digest').checked=false})
  $('include').oninput=()=>{
   modal.querySelector('[role=alert]')?.remove()
   previewSettings()
@@ -1930,7 +1941,7 @@ async function find(){
  window.scrollTo(0,0)
 }
 function isNewOrStored(x){return !state.removed.includes(x.key)}
-let digest=null
+let archive={enabled:false,records:{}}
 function digestInput(day){
  const items=state.items.filter(x=>!x.members&&articleDay(x)===day)
  const ready=[],excluded=[]
@@ -1995,43 +2006,94 @@ function picksView(picks){
   btn('show','<span>'+esc(x.title)+'</span><small>'+esc(term)+'・'+esc(purpose)+'</small>','','pick',
    'data-pick="'+esc(x.key)+'" aria-pressed="'+(active===x.key)+'" title="'+esc(x.title)+'"')).join('')+'</div>'
 }
+const digestScopes={all:'全件',public:'公開記事のみ'}
+const digestCategories=[
+ ['AIコーディング・Python',/claude\s*code|codex|gemini|ハーネス|python|ai(?:コーディング|駆動開発)/i],
+ ['音声生成',/音声(?:生成|合成)|読み上げ|\btts\b|text.to.speech/i],
+ ['画像・動画生成',/(?:画像|動画|映像)生成|comfyui|nano banana|seedance|stable diffusion|text.to.(?:image|video)/i]
+]
+function digestSections(items){
+ const isOfficial=x=>Object.values(official).includes(x.s)
+ const rank=x=>(isOfficial(x)?2:0)+(x.purposes?.some(t=>practicalPurposes.has(t))?1:0)
+ const ranked=[...items].sort((a,b)=>rank(b)-rank(a)||postedLabel(b.posted).localeCompare(postedLabel(a.posted)))
+ const groups=digestCategories.map(([label,test])=>[label,ranked.filter(x=>test.test([x.title,...x.tags,x.summary].join(' '))).slice(0,3)])
+ return [['重要記事',ranked.slice(0,5)],...groups,['公式発表',ranked.filter(isOfficial)],['すべての出典',items]]
+}
+function digestSource(x){
+ const label=x.title||x.url||x.key
+ return /^https?:\/\//i.test(x.url)?link(x.url,label):esc(label)
+}
+function savedDigest(scope,ready){
+ const row=archive.records[[date,basis,scope].join('/')]
+ if(!row)return ''
+ const heading='<div class="row"><b>'+esc(date)+'　'+(basis==='posted'?'投稿日':'初回取得日')+'・'+digestScopes[scope]+'</b>'+
+  (row.partial?btn('status','一部の取得元で失敗・取得履歴','','text'):'')+
+  (row.status?'<small>'+esc(row.status)+'</small>':'')+'</div>'
+ const excluded=Object.entries(row.excluded||{}).map(([k,v])=>esc(k)+v+'件').join('・')
+ const keys=new Set(row.keys)
+ const items=ready.filter(x=>keys.has(x.key))
+ if(!row.summary||keys.size!==items.length)return heading+(excluded?'<small>'+excluded+'</small>':'')
+ const extra=ready.length-items.length
+ const sections=digestSections(items).filter(([,group])=>group.length).map(([label,group])=>
+  '<details><summary>'+label+'　'+group.length+'件</summary>'+group.map(x=>'<div>'+digestSource(x)+
+   (label==='すべての出典'?'':'<p>'+esc(x.summary)+'</p>')+'</div>').join('')+'</details>').join('')
+ return '<section class="stored-digest">'+heading+'<small>'+esc(row.created)+'作成・対象'+items.length+'件'+
+  (excluded?'・対象外　'+excluded:'')+(extra?'・追加あり '+extra+'件':'')+'</small><p>'+esc(row.summary)+'</p>'+
+  sections+btn('delete-digest','この結果を削除','','text','data-scope="'+scope+'"')+'</section>'
+}
 function digestView(picks){
- if(digest&&digest.signature!==digestInput(digest.day).signature)digest=null
  if(mode!=='feed'||!date)return ''
  const {ready,excluded,label,total}=digestInput(date)
- if(!total)return ''
- const summary=digest?.day===date?digest.summary:''
+ const pub=ready.filter(x=>x.publicSummary)
+ const saved=savedDigest('public',pub)+savedDigest('all',ready)
+ if(!total&&!saved)return ''
  const count='対象外'+excluded.length+'件'
  return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small>'+
   (excluded.length?btn('digest-exclusions',count,'','text excluded','aria-haspopup="dialog"'):'<small>'+count+'</small>')+
   '<span class="fill"></span>'+
-  btn('digest',summary?'作り直す':'作成する','','btn',ready.length?'':'disabled')+'</div>'+
+  (!demo?btn('digest-public','公開記事のみ（'+pub.length+'件）','','btn',pub.length?'':'disabled'):'')+
+  btn('digest',demo?'作成する':'全件で作成','','btn',ready.length?'':'disabled')+'</div>'+
   (!ready.length?'<small>本文や抜粋がある記事の「…」から個別に要約すると作成できます。</small>':'')+
-  (summary?'<p>'+esc(summary)+'</p>':'')+picksView(picks)
+  saved+picksView(picks)
 }
-function digestBox(){
- const {label,excluded}=digestInput(date)
- box('日別ダイジェストを作成','<p>'+esc(periodLabel(date))+'</p><p>'+label+'・対象外'+excluded.length+'件</p>'+
-  '<p class="note">'+(demo?'デモでは外部に送信せず、個別要約の冒頭を並べます。':
-   '絞り込みに関係なく、その日の個別要約をClaudeに送ります。本文や調査履歴は送りません。件数によっては複数回に分けて要約します。')+
-  '結果はこの画面だけに表示し、再読み込みで消えます。</p>','make-digest',demo?'作成する':'Claudeに送って作成')
+let pendingDigest
+function digestBox(scope){
+ const {ready,excluded,signature}=digestInput(date)
+ const targets=ready.filter(x=>scope==='all'||x.publicSummary)
+ if(!targets.length)return
+ pendingDigest={date,basis,scope,signature,previous:archive.records[[date,basis,scope].join('/')]?.id,keys:targets.map(x=>x.key)}
+ const counts=[['要約失敗','failed'],['入力不足','missing'],['未要約','unsummarized']].map(([name,status])=>
+  name+excluded.filter(x=>x.status===status).length+'件')
+ if(scope==='public')counts.push('公開由来を確認できない'+(ready.length-targets.length)+'件')
+ box('日別ダイジェストを作成','<p>'+esc(periodLabel(date))+'・'+digestScopes[scope]+'　対象'+targets.length+'件</p>'+
+  '<p>対象外　'+counts.join('・')+'</p>'+
+  (demo?'<p>デモでは外部に送信せず、この画面だけに表示します。</p>':
+   '<p>絞り込みに関係なく、個別要約をClaudeに送ります。本文や調査履歴は送りません。分割した場合は統合結果も送ります。'+
+   (scope==='all'?'取込分や非公開の内容を含む場合があります。':'')+
+   'このPCに保存し、同じ日付・基準・範囲の結果を置き換えます。</p>'),'make-digest',demo?'作成する':'Claudeに送って作成')
 }
 async function makeDigest(){
- const day=date
- const {ready,signature}=digestInput(day)
+ const request=pendingDigest
  modal.close()
- if(digest?.day===day){
-  digest=null
-  render()
- }
- progress('日別ダイジェストを作成中…')
  await writing
- if(failed||!ready.length||signature!==digestInput(day).signature)throw Error('対象が変わりました。再読み込みしてください。')
- const summary=demo?ready.map(x=>x.summary.split('。')[0]+'。').join('\n'):
-  (await api('digest',{date:day,basis,version,keys:ready.map(x=>x.key)})).summary
- if(signature!==digestInput(day).signature)throw Error('対象が変わったため結果を破棄しました。')
- digest={day,signature,summary}
- toast(dateLabel(day)+'のダイジェストを作成しました')
+ if(failed||request.date!==date||request.basis!==basis||request.signature!==digestInput(date).signature)
+  throw Error('対象が変わりました。再読み込みしてください。')
+ progress('日別ダイジェストを作成中…')
+ const {scope,keys}=request
+ if(demo){
+  const summary=digestInput(date).ready.map(x=>x.summary.split('。')[0]+'。').join('\n')
+  archive.records[[date,basis,scope].join('/')]={summary,keys,created:now()}
+ }else{
+  try{archive=await api('digest-create',{date,basis,scope,keys,version,previous:request.previous})}
+  catch(error){archive=await api('digest-state');render();throw error}
+ }
+ toast(dateLabel(request.date)+'のダイジェストを作成しました')
+}
+function confirmDigestDeletion(scope){
+ const id=archive.records[[date,basis,scope].join('/')].id
+ pendingDigest={date,basis,scope,id}
+ box('ダイジェストを削除しますか？','<p>'+esc(periodLabel(date))+'・'+digestScopes[scope]+
+  'の結果だけを削除します。作成中の結果も破棄します。元記事と個別要約は残ります。</p>','remove-digest','削除する')
 }
 let chatId='',pendingAsk=null
 const currentChat=()=>state.chats?.find(chat=>chat.id===chatId)
@@ -2589,7 +2651,14 @@ async function action(act,x,b){
   state.chats=state.chats.filter(c=>c.id!==chatId)
   modal.close();chatId='';await save();break
  case 'digest-exclusions':return digestExclusions()
- case 'digest':return digestBox()
+ case 'yesterday-digest':basis='posted';date=shift(currentDay(),-1);active=null;break
+ case 'digest':return digestBox('all')
+ case 'digest-public':return digestBox('public')
+ case 'delete-digest':return confirmDigestDeletion(b.dataset.scope)
+ case 'remove-digest':
+  if(demo)delete archive.records[[pendingDigest.date,pendingDigest.basis,pendingDigest.scope].join('/')]
+  else archive=await api('digest-delete',pendingDigest)
+  modal.close();break
  case 'make-digest':await makeDigest();break
  case 'compose':return draftBox(x)
  case 'draft':return postDraft()
@@ -2645,7 +2714,7 @@ async function action(act,x,b){
  case 'approve':await research(chosen);break
  case 'copy':await navigator.clipboard.writeText(b.dataset.url);return toast('URLをコピーしました')
  case 'options':return options(x)
- case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴と、この項目を使ったAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
+ case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴、この項目を含む日別ダイジェストとAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
  case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
  case 'import':return importDialog()
  case 'likes':return likesDialog()
@@ -2676,9 +2745,11 @@ async function action(act,x,b){
     noteTags:activeNoteTags(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
   }
+  const consent=$('auto-digest')?.checked
+  if(consent&&!prefs.daily)throw Error('自動作成には「毎日取得する」が必要です。')
   state.settings=prefs
   if(date===latestDay||date>currentDay())date=currentDay()
-  modal.close();await save();toast('設定を保存しました');break
+  modal.close();await save(consent?'claude-public-v1':false);toast('設定を保存しました');break
  }
  case 'run-now':return showCollection(true)
  case 'past-month':
@@ -2750,6 +2821,7 @@ function labelList(value){
 function loadState(data){
  const follow=!version||date===latestDay
  version=data.version
+ archive=data.digests
  if(data.state)state=data.state
  if(follow||date>currentDay())date=currentDay()
  for(const item of state.items){
@@ -2844,6 +2916,7 @@ async function collect(scheduled,selection,checkUpdates=false){
 async function updateSummary(x){
  const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version})
  if(!present(x))return result
+ delete x.publicSummary
  if(result.failure){
   x.summaryFailed=true
  }else{
@@ -2861,6 +2934,8 @@ function dailyOptions(){
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
+  (demo?'':'<label><input type="checkbox" id="auto-digest" '+(archive.enabled?'checked':'')+'> 公開記事のダイジェストを毎日作成する</label>'+
+   '<small>毎日の取得後に、前日に投稿された公開記事の個別要約をClaudeに送ります。取込分と公開範囲が不明な要約は除きます。10件を超えると分割して統合結果も送ります。Claude Codeの利用枠を消費し、完成した結果をこのPCに保存します。オフにしても保存済みの結果は残ります。</small>')+
   '<label><input type="checkbox" id="backfill" '+(daily?.backfill?'checked':'')+'> 毎日の取得後にQiitaの過去記事も追加する</label>'+
   '<p class="note">Qiitaのタグを登録し、「取得範囲を広げる」と「毎日取得する」を選ぶと使えます。1日1タグずつ、最大5件を追加でClaudeに送って要約します。利用枠切れで中断したら、次に同じタグを調べる日に続きから再開します。</p>'+
   (daily&&daily.publicTermsOnly!==true&&terms.flat().length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
@@ -2877,7 +2952,11 @@ async function refreshDaily(){
   const remote=await api('version')
   if(busy||modal.open)return
   if(remote.version===before){
-   if(latestDay!==currentDay()){
+   const latest=await api('digest-state')
+   if(version!==before||busy||modal.open||editingQuestion())return
+   const changed=JSON.stringify(archive)!==JSON.stringify(latest)
+   archive=latest
+   if(changed||latestDay!==currentDay()){
     if(date===latestDay)date=currentDay()
     render()
    }
