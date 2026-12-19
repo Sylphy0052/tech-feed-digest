@@ -154,11 +154,13 @@ def search_queries(terms, bounds, messages):
         selected = group[:8]
         while selected and len(" OR ".join(selected) + bounds) > QUERY_LIMIT:
             selected.pop()
-        if len(selected) < len(group):
+        if group and not selected:
+            messages.append(f"公開検索の文字数上限を超えたため{index}行目を検索しませんでした。")
+        elif len(selected) < len(group):
             messages.append(f"公開検索の上限により{index}行目の先頭{len(selected)}語を使用しました。")
-        if selected:
-            queries.append(" OR ".join(selected) + bounds)
-    return queries
+        # Keep skipped rows in place so errors still refer to the preview's row numbers.
+        queries.append(" OR ".join(selected) + bounds if selected else None)
+    return queries if any(queries) else []
 
 
 def interleave(groups):
@@ -172,6 +174,8 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
     # Check usage limits before fetching any pages. Share deduplication across searches.
     groups = []
     for index, query in enumerate(queries, 1):
+        if query is None:
+            continue
         if index > 1 and not current():
             return ()
         try:

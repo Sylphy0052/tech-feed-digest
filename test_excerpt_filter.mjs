@@ -28,7 +28,7 @@ function feed(items){
   save=()=>calls.push('save')
   api=command=>calls.push(command)
   ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
-     parseGroups,searchGroups,dailyGroups,searchDescription})
+     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups})
  `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
@@ -473,4 +473,15 @@ test('推測より後の行の追加語を優先し、取込投稿の語と保�
  assert.deepEqual(structuredClone(ui.dailyGroups(daily)),expected)
  assert.deepEqual(structuredClone(ui.dailyGroups({terms:['private','tts']})),[['tts']])
  assert.deepEqual(structuredClone(ui.dailyGroups({publicTermsOnly:true,terms:['a','b']})),[['a','b']])
+})
+
+test('PC内のおすすめでは9語目以降の追加語も使い、取込由来の推測語は公開検索に出さない',()=>{
+ const ui=feed([1,2].map(n=>({key:String(n),title:'記事'+n,saved:['ストック'],tags:['private']})))
+ const prefs=ui.state.settings
+ prefs.includeGroups=ui.parseGroups('a,b,c,d,e,f,g,h\n音声生成\n画像生成,動画生成')
+ prefs.include=prefs.includeGroups.flat()
+ prefs.auto=true
+ const local=ui.preferenceGroups(prefs,ui.state.items).flat()
+ for(const term of ['音声生成','画像生成','動画生成','private'])assert.ok(local.includes(term))
+ assert.deepEqual(structuredClone(ui.searchGroups().flat()),structuredClone(prefs.include))
 })

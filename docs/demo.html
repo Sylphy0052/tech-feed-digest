@@ -1547,9 +1547,11 @@ function parseGroups(value){
  return groups
 }
 function searchGroups(settings=state.settings){
- const items=state.items.filter(publicArticle)
+ return preferenceGroups(settings,state.items.filter(publicArticle))
+}
+function preferenceGroups(settings,items){
  if(!settings.includeGroups){
-  const terms=preference(settings,items)
+  const terms=legacyTerms(settings,items)
   return terms.length?[terms]:[]
  }
  const allowed=t=>!settings.exclude.some(v=>t.includes(v))
@@ -1572,7 +1574,7 @@ function searchDescription(prefs,groups){
  return '<b>公開検索の語</b>　最大'+count+'回（'+targets.length+'サイト × '+groups.length+'行）<br>'+
   esc(targets.join('・'))+'<br>'+(rows.join('<br>')||'検索語がないため公開検索しません。')
 }
-function preference(settings=state.settings,items=state.items){
+function legacyTerms(settings,items){
  const inferred=settings.auto?interests(items).map(([term])=>term):[]
  const terms=[...new Set([...settings.include,...inferred])]
  const selected=[]
@@ -1685,7 +1687,11 @@ function settingsBox(){
   $('check'+sites.indexOf(feedKinds[kind][0])).checked=true
   previewSettings()
  }
- for(const id of ['auto','include','exclude','daily','expanded',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ for(const id of ['auto','exclude','daily','expanded',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ $('include').oninput=()=>{
+  modal.querySelector('[role=alert]')?.remove()
+  previewSettings()
+ }
  previewSettings()
 }
 function dailyGroups(daily){
@@ -2107,7 +2113,7 @@ function render(){
   $('digest').innerHTML=''
   return renderChats()
  }
- const terms=preference()
+ const terms=preferenceGroups(state.settings,state.items).flat()
  const entries=base().filter(visible)
  const {list,picks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))

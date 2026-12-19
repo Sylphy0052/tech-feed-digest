@@ -315,6 +315,19 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual(len(self.saved()["items"]), 10)
         self.assertIn("検索2行目失敗", self.saved()["runs"][0]["message"])
 
+    def test_date_bounds_skip_oversize_row_without_renumbering_failures(self):
+        snapshot = app.store("load", {})
+        prefs = snapshot["state"]["settings"]
+        prefs.update(sites=["note"], feeds=[], exclude=[])
+        app.store("save", snapshot)
+        search = self.replace("collect.search", side_effect=ValueError("検索エラー"))
+        app.api("collect", dict(current=prefs, terms=[["a" * 350], ["tts"]],
+                                period=dict(first="2026-12-17", last="2026-12-18", basis="posted")))
+        search.assert_called_once_with("tts after:2026-12-15 before:2026-12-19", "note")
+        report = self.saved()["runs"][0]["message"]
+        self.assertIn("1行目を検索しませんでした", report)
+        self.assertIn("検索2行目失敗", report)
+
     def test_search_limit_stops_remaining_groups_and_sites(self):
         snapshot = app.store("load", {})
         settings = snapshot["state"]["settings"]["daily"]
