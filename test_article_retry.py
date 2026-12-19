@@ -50,7 +50,7 @@ class ArticleRetry(unittest.TestCase):
     def load(self):
         return app.store("load", {})
 
-    def retry(self, names, day="2026-12-19", version=None):
+    def retry(self, names, day="2026-12-18", version=None):
         return app.api("retry-articles", dict(version=version or self.load()["version"], day=day,
                                               keys=[identify(url(name)) for name in names]))
 
@@ -109,10 +109,10 @@ class ArticleRetry(unittest.TestCase):
         result = app.collect_saved(self.load()["state"], self.settings, hourly=True, scheduled=True)
         app.store("daily", dict(settings=self.settings, today=None, hourly=True, result=result))
         key = identify(url("next"))
-        self.assertEqual(self.load()["state"]["articleFailures"][key]["day"], "2026-12-20")
+        self.assertEqual(self.load()["state"]["articleFailures"][key]["day"], "2026-12-19")
         self.feed.side_effect = [dict(xml=xml), page("next")]
         self.mock("collect.summarize", return_value=dict(summary="要約", tags=[]))
-        app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-20", last="2026-12-20")))
+        app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-19", last="2026-12-19", basis="posted")))
         self.assertNotIn(key, self.load()["state"]["articleFailures"])
 
     def test_search_and_history_keep_description_only_articles_unresolved(self):
@@ -152,7 +152,7 @@ class ArticleRetry(unittest.TestCase):
         app.store("daily", app.collect_due(settings, "2026-12-19"))
         pending = self.load()["state"]["articleFailures"]
         self.assertEqual(len(pending), 4)
-        self.assertEqual(pending[identify(url("past"))]["day"], "2026-12-03")
+        self.assertEqual(pending[identify(url("past"))]["day"], "2026-12-02")
         self.assertEqual(pending[identify(url("past"))]["retry"], "次の巡回で再試行")
 
     def test_wrong_target_excerpt_and_exclusion_leave_previous_content(self):
@@ -168,7 +168,7 @@ class ArticleRetry(unittest.TestCase):
 
     def test_reject_stale_unknown_wrong_day_and_deleted_before_any_fetch(self):
         snapshot = self.load()
-        for names, day in (("abx", "2026-12-19"), ("a", "2026-12-18"), ("aa", "2026-12-19")):
+        for names, day in (("abx", "2026-12-18"), ("a", "2026-12-19"), ("aa", "2026-12-18")):
             with self.assertRaises(ValueError):
                 self.retry(names, day)
         snapshot["state"]["articleFailures"][identify(url("x"))] = {"url": url("x")}

@@ -122,7 +122,7 @@ def article_failure(site, page, exc, retry, period):
     if not url:
         return None
     posted = page.get("posted", "")
-    day = posting_day(posted, period.clock)
+    day = posting_day(posted)
     return dict(url=url, site=site, sources=page.get("sources", []), stamp=stamp(), posted=posted,
                 day=day or period.last, reason=failure_reason(exc), retry=retry)
 

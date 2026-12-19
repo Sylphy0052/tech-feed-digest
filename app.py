@@ -16,7 +16,7 @@ from reader import JST, prefer_posted, preview
 from retry_articles import retry_articles
 from notebook import destination, draft
 from library import answer
-from periods import article_day, collection_period, cutoff, previous_collections
+from periods import article_day, collection_period, previous_collections
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -457,12 +457,11 @@ def from_saved_data(command, payload):
     else:
         # Tabs opened before the posting calendar confirmed acquisition dates.
         basis = payload.get("basis", "acquired")
-        clock = cutoff(state.get("settings", {}))
         date_key = payload["date"]
         if not date_key:
             raise ValueError("日付を選択してください。")
         ready = [x for x in state["items"]
-                 if not x.get("members") and article_day(x, basis, clock) == date_key
+                 if not x.get("members") and article_day(x, basis) == date_key
                  and x.get("summary", "").strip() and not x.get("summaryFailed")]
         if "keys" in payload and payload["keys"] != [x["key"] for x in ready]:
             raise ValueError("対象記事が一致しません。再読み込みしてからやり直してください。")

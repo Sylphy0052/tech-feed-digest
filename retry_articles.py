@@ -4,18 +4,17 @@ from urllib.parse import urlsplit
 from collect import (failure_reason, identify, publication, retry_url, revision, seen_before,
                      update_kind)
 from discovery import UsageLimitError, summarize
-from periods import cutoff, posting_day
+from periods import posting_day
 from reader import RateLimited, prefer_posted, preview, stamp
 
 
-def failure_day(entry, clock):
-    return posting_day(entry["posted"], clock) or entry["day"]
+def failure_day(entry):
+    return posting_day(entry["posted"]) or entry["day"]
 
 
 def retry_articles(state, keys, day, check_version):
     pending = state.get("articleFailures", {})
     removed = set(state["removed"])
-    clock = cutoff(state["settings"])
     if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys)
             or len(set(keys)) != len(keys)):
         raise ValueError("再取得する記事を選んでください。")
@@ -23,7 +22,7 @@ def retry_articles(state, keys, day, check_version):
         entry = pending.get(key)
         if (not entry or not entry["url"] or retry_url(entry["site"], entry["url"]) != entry["url"]
                 or identify(entry["url"]) != key or seen_before(entry["url"], removed)
-                or failure_day(entry, clock) != day):
+                or failure_day(entry) != day):
             raise ValueError("対象が変わりました。画面を再読み込みしてください。")
 
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
@@ -50,7 +49,7 @@ def retry_articles(state, keys, day, check_version):
         old = existing.get(key)
         posted = prefer_posted(entry["posted"], publication(page, site))
         posted = prefer_posted(old.get("posted") if old else "", posted)
-        if not posting_day(posted, clock):
+        if not posting_day(posted):
             entry.update(stamp=stamp(), reason="投稿時刻不明", retry="登録・要約を見送り")
             continue
         text = (page["title"] + " " + page["text"]).lower()

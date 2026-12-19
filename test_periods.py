@@ -290,6 +290,36 @@ class PostingPeriods(unittest.TestCase):
         self.assertIn("過去記事「python」 追加1件", saved["runs"][0]["message"])
         self.assertEqual([x["title"] for x in saved["undated"].values()], ["unknown"])
 
+    def test_calendar_selects_japan_midnight_to_midnight_and_keeps_one_row_per_url(self):
+        self.rows = dict(before="2026-12-17T14:59:59Z", midnight="2026-12-17T15:00Z",
+                         morning="2026-12-18T08:00+09:00", night="2026-12-18T23:59:59+09:00",
+                         next="2026-12-18T15:00Z", unknown="2026-12-18")
+        request = dict(daily=self.settings, period=dict(first="2026-12-18", last="2026-12-18", basis="posted"))
+        app.api("collect", request)
+        app.api("collect", request)
+        saved = self.saved()
+        self.assertCountEqual(self.sent, ["midnight", "morning", "night"])
+        self.assertCountEqual([(x["url"], x["posted"]) for x in saved["items"]],
+                              [(url("midnight"), "2026-12-18T00:00+09:00"),
+                               (url("morning"), "2026-12-18T08:00+09:00"),
+                               (url("night"), "2026-12-18T23:59:59+09:00")])
+        self.assertIn("2026-12-18 00:00以上〜2026-12-19 00:00未満", saved["runs"][0]["message"])
+        self.assertIsNone(saved["collectionHistory"][0]["clock"])
+        self.assertEqual(saved["collectionHistory"][0]["observed"], ["2026-12-18"])
+        with self.assertRaises(ValueError):
+            collection_period({}, selection=dict(first="2026-12-20", last="2026-12-20", basis="posted"))
+
+    def test_calendar_and_scheduled_results_keep_their_own_date_ranges(self):
+        app.store("daily", app.collect_due(*app.due_settings()))
+        selected = dict(first="2026-12-19", last="2026-12-19", basis="posted")
+        app.api("collect", dict(daily=self.settings, period=selected))
+        manual, scheduled = self.saved()["collectionHistory"]
+        self.assertEqual((manual["clock"], manual["closed"]), (None, "2026-12-18"))
+        self.assertEqual((scheduled["clock"], scheduled["closed"]), ("08:00", "2026-12-19"))
+        self.assertCountEqual(self.sent, ["start", "end", "next"])
+        with self.assertRaises(ValueError):
+            app.api("collect", dict(daily=self.settings, period=dict(selected, basis="acquired")))
+
     def test_invalid_range_stops_before_access(self):
         for first, last in [("2026-12-20", "2026-12-19"), ("2026-12-19", "2026-12-21")]:
             with self.assertRaises(ValueError):
@@ -363,7 +393,7 @@ class PostingPeriods(unittest.TestCase):
         version = app.store("save", snapshot)["version"]
         digest = self.replace("app.daily_digest", return_value="digest")
         app.api("digest", dict(version=version, date="2026-12-19", basis="posted"))
-        self.assertEqual(digest.call_args.args[0], ["start"])
+        self.assertEqual(digest.call_args.args[0], ["next"])
         app.api("digest", dict(version=version, date="2026-12-18", basis="acquired"))
         self.assertCountEqual(digest.call_args.args[0], ["start", "early", "next", "naive", "missing", "day"])
         confirmed = digest.call_args.args[0]
@@ -378,7 +408,7 @@ class PostingPeriods(unittest.TestCase):
                                    groups=[dict(keys=["start", "end"], label="対象")]))
         rows = answer.call_args.args[0]
         self.assertEqual([(r["keys"], r["ref"]["date"]) for r in rows],
-                         [(["start"], "2026-12-19"), (["end"], "2026-12-19")])
+                         [(["start"], "2026-12-18"), (["end"], "2026-12-19")])
         with patch.object(library, "answer_points", return_value=[]) as answer:
             app.api("answer", dict(version=version, question="旧画面", scan=True,
                                    groups=[dict(keys=["start"], label="対象")]))

@@ -694,7 +694,7 @@ if(demo){
 }
 let collection=null,collecting=false
 let basis='posted'
-let mode='feed',source='',date=defaultDay(),active=null,period=1,results=[],notice='',query='',busy='',timer
+let mode='feed',source='',date=currentDay(),active=null,period=1,results=[],notice='',query='',busy='',timer
 const modal=$('modal')
 function toast(text){
  clearTimeout(timer)
@@ -727,20 +727,10 @@ function postingInfo(value){
  return {local,label:local+'（日本時間）',precision:seconds?5:4}
 }
 function postedLabel(value){return postingInfo(value)?.label||''}
-function cutoff(){return state.settings.daily?.time||'08:00'}
-function currentDay(){
- const at=now()
- return shift(at.slice(0,10),at.slice(-5)>=cutoff()?1:0)
-}
-function defaultDay(){return basis==='posted'?shift(currentDay(),-1):now().slice(0,10)}
-function maxDay(){return basis==='posted'?currentDay():now().slice(0,10)}
+function currentDay(){return now().slice(0,10)}
 function articleDay(x,by=basis){
  if(by==='acquired')return x.date
- const posted=postingInfo(x.posted)?.local
- if(!posted)return ''
- const day=posted.slice(0,10)
- if(posted.slice(11,16)<cutoff())return day
- return day==='9999-12-31'?'':shift(day,1)
+ return postingInfo(x.posted)?.local?.slice(0,10)||''
 }
 function periodLabel(first,last=first){
  if(!first)return '日付のみ・時差不明・日時の記録なし'
@@ -748,7 +738,7 @@ function periodLabel(first,last=first){
  return postingRange(first,last)
 }
 function postingRange(first,last){
- return shift(first,-1)+' '+cutoff()+'以上〜'+last+' '+cutoff()+'未満'+(last===currentDay()?'（進行中）':'')
+ return first+' 00:00以上〜'+shift(last,1)+' 00:00未満'+(last===currentDay()?'（進行中）':'')
 }
 function inPeriod(x,first,last,by=basis){
  if(!first&&!last)return true
@@ -766,7 +756,7 @@ function undatedCandidates(){
 }
 function dayResult(day){
  const matches=state.collectionHistory?.filter(r=>r.first<=day&&day<=r.last)||[]
- const run=matches.find(r=>r.clock===cutoff())
+ const run=matches.find(r=>r.clock===null||r.clock===(state.settings.daily?.time||'08:00'))
  if(!run){
   if(day===currentDay())return {label:'進行中',color:'open'}
   const tracked=state.trackedAfter&&day>state.trackedAfter
@@ -840,14 +830,15 @@ function dayLog(day){
   '取得元　'+run.sources.map(esc).join('・')+
   Object.entries(run.problems).map(([site,reason])=>'<p class="result warn">'+esc(site)+'　'+esc(reason)+'</p>').join('')+
   (day>run.closed?'<p>期間の終了前に実行しました。</p>':'')+
-  (!run.observed.includes(day)?'<p>この日の投稿は確認できませんでした。</p>':'')
- return '<details class="calendar-log"><summary>'+esc(day)+'分　<span class="result '+color+'">'+label+
-  '</span>　'+esc(run.kind)+'の詳細</summary>'+esc(run.stamp)+'実行<br>'+esc(postingRange(run.first,run.last))+
+  (!run.observed.includes(day)?'<p>対象期間の投稿は確認できませんでした。</p>':'')
+ const range=run.clock?shift(run.first,-1)+' '+run.clock+'以上〜'+run.last+' '+run.clock+'未満':postingRange(run.first,run.last)
+ return '<details class="calendar-log"><summary>'+esc(day)+(run.clock?' '+esc(run.clock)+'まで':'の投稿')+'　<span class="result '+color+'">'+label+
+  '</span>　'+esc(run.kind)+'の詳細</summary>'+esc(run.stamp)+'実行<br>'+esc(range)+
   (run.first!==run.last?'<p>失敗理由は指定期間全体のものです。</p>':'')+'<br>'+details+'</details>'
 }
 let calendarPick=null
 function calendar(month){
- if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>maxDay().slice(0,7))throw Error('表示月を選んでください。')
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>currentDay().slice(0,7))throw Error('表示月を選んでください。')
  const first=month+'-01'
  const next=shift(first,31).slice(0,7)+'-01'
  const counts=new Map()
@@ -858,7 +849,7 @@ function calendar(month){
  }
  const cells=Array.from('日月火水木金土',d=>'<small>'+d+'</small>')
  for(let i=0;i<new Date(first).getUTCDay();i++)cells.push('<span></span>')
- const limit=maxDay()
+ const limit=currentDay()
  const posted=basis==='posted'
  const failures=posted?failureGroups():new Map()
  const picking=posted&&calendarPick!==null
@@ -869,12 +860,13 @@ function calendar(month){
   const result=posted&&day<=limit?dayResult(day):null
   const pending=failures.get(day)?.length||0
   const label=day+'分 '+n+'件'+(current?' 進行中':'')+(result&&result.label!=='進行中'?' '+result.label:'')+
-   (pending?' 未解決'+pending+'件':'')
+   (pending?' 未解決'+pending+'件':'')+(result?.run?.clock?' '+result.run.clock+'まで':'')
   const selected=picking?day>=firstPick&&day<=(lastPick||firstPick):date===day
-  const status=(result?'<span class="result '+result.color+'">'+result.label+'</span>':'')+
+  const until=result?.run?.clock
+  const status=(until?'<span class="result">'+esc(until)+'まで</span>':'')+(result?'<span class="result '+result.color+'">'+result.label+'</span>':'')+
    (pending?'<span class="result bad">未解決'+pending+'</span>':'')
   cells.push(btn(picking?'pick-day':'jump',Number(day.slice(-2))+'<small>'+n+'件</small>'+status,'',(n?'filled ':'')+(current?'current':''),
-   'data-day="'+day+'" aria-label="'+label+'" aria-pressed="'+selected+'" '+(day>limit?'disabled':'')))
+   'data-day="'+day+'" aria-label="'+esc(label)+'" aria-pressed="'+selected+'" '+(day>limit?'disabled':'')))
  }
  const scope=(source||'全取得元')+(mode==='feed'&&$('summary-filter').value?'・'+$('summary-filter').selectedOptions[0].textContent:'')
  const actions=picking?
@@ -882,11 +874,11 @@ function calendar(month){
    (firstPick?btn('review-period',lastPick?'この期間の取得条件を確認':'この日の取得条件を確認','','btn primary'):'')+'</div>'+
   (firstPick?'<p>'+esc(postingRange(firstPick,lastPick||firstPick))+'</p>'+dayLog(firstPick)+(lastPick?dayLog(lastPick):''):'')+
   '<small>1日だけなら日付を1つ、連続する期間なら両端の日付を選びます。取得には現在の取得設定を使います。</small>':
-  '<div class="calendar-actions">'+btn('jump','最新の'+(posted?'確定期間':'取得日'),'','btn','data-day="'+defaultDay()+'"')+
-  (posted?btn('jump','進行中の期間へ','','text','data-day="'+limit+'"')+btn('start-pick','取得日を選ぶ','','btn primary'):'')+'</div>'+
+  '<div class="calendar-actions">'+btn('jump','今日へ','','btn','data-day="'+currentDay()+'"')+
+  (posted?btn('start-pick','取得日を選ぶ','','btn primary'):'')+'</div>'+
   (posted&&date&&date.startsWith(month)?dayLog(date):'')
  box(picking?'取得する日を選択':mode==='trend'?'今期の終了日を選択':'フィードの日付を選択',
-  '<small>'+esc(scope)+'・'+(basis==='posted'?'投稿時刻（日本時間'+cutoff()+'区切り）':'初回取得日')+'</small>'+
+  '<small>'+esc(scope)+'・'+(basis==='posted'?'投稿日（日本時間）':'初回取得日')+'</small>'+
   '<div class="row">'+square('month-prev','left','前月','square',month<='0001-01'?'disabled':'')+
   '<span class="fill"></span><input aria-label="表示月" type="month" id="month" value="'+month+'" max="'+limit.slice(0,7)+'"><span class="fill"></span>'+
   square('month-next','right','翌月','square',next>limit?'disabled':'')+'</div>'+
@@ -894,7 +886,7 @@ function calendar(month){
   [...failures.keys()].filter(day=>day.startsWith(month)).sort().reverse().map(day=>
    btn('retry-list',esc(day)+'分の未解決'+failures.get(day).length+'件を見る','','btn','data-day="'+esc(day)+'"')).join('')+
   actions+
-  (posted?'<p class="note">破線は進行中。前日'+cutoff()+'から当日'+cutoff()+'の直前までを数えます。件数は絞り込み後の値です。取得結果は全取得元が対象で、毎時の新着確認は含みません。成功でも未取得の記事があり得ます。</p>':''))
+  (posted?'<p class="note">件数は日本時間の投稿日ごとに絞り込んだ結果です。破線は今日です。時刻付きの取得結果は前日の同時刻からの記録です。取得結果は全取得元が対象で、毎時の新着確認は含みません。</p>':''))
  $('month').onchange=e=>{if(e.target.value&&e.target.checkValidity())calendar(e.target.value)}
 }
 function dateControls(){
@@ -902,14 +894,14 @@ function dateControls(){
  const unknown=mode==='feed'&&basis==='posted'
  $('period-bar').innerHTML=enabled?'<select id="basis" aria-label="日付の基準">'+
   '<option value="posted">投稿時刻</option><option value="acquired">初回取得日</option></select>'+
-  '<span>'+esc(mode==='ask'?(basis==='posted'?'前日'+cutoff()+'から当日'+cutoff()+'の直前まで':'日本時間の暦日'):
+  '<span>'+esc(mode==='ask'?'日本時間の暦日':
    periodLabel(mode==='trend'?shift(date,1-period):date,date))+'</span>'+
   (unknown&&date?btn('unknown','投稿時刻不明を見る','','text'):''):''
  if(enabled){
   $('basis').value=basis
   $('basis').onchange=e=>{
    basis=e.target.value
-   if(!date||date>maxDay())date=defaultDay()
+   if(!date||date>currentDay())date=currentDay()
    trendRoot=null
    render()
   }
@@ -948,9 +940,9 @@ function base(){
  }
  return state.items.filter(x=>!x.members&&articleDay(x)===date&&feedMatches(x))
 }
-let latestDay=defaultDay()
+let latestDay=currentDay()
 function navigation(){
- latestDay=defaultDay()
+ latestDay=currentDay()
  if(!demo)today=now().slice(0,10)
  const entries=base()
  const sources=filterSites()
@@ -962,7 +954,7 @@ function navigation(){
  $('excerpt-filter').hidden=mode!=='feed'
  $('dates').innerHTML=['feed','trend'].includes(mode)?'<div class="date">'+
   square('prev','left','前日','',date?'':'disabled')+btn('days',date?dateLabel(date):'日付を選択','cal','')+
-  square('next','right','翌日','',!date||date>=maxDay()?'disabled':'')+'</div>':''
+  square('next','right','翌日','',!date||date>=currentDay()?'disabled':'')+'</div>':''
  dateControls()
  $('title').textContent=mode==='feed'?(date?'フィード':'投稿時刻不明'):navNames[mode]||'検索結果'
  updateStatus()
@@ -1660,7 +1652,7 @@ function dailyTerms(daily){
 function collectionDates(){
  const first=$('collect-from').value,last=$('collect-to').value
  if(!first||!last||first>last||last>currentDay())throw Error('進行中の期間までの開始日と終了日を指定してください。')
- return {first,last}
+ return {first,last,basis:'posted'}
 }
 function updateRange(){
  const output=$('collection-range')
@@ -1682,8 +1674,8 @@ function showCollection(scheduled=false,selection=null){
  const closed=shift(currentDay(),-1)
  const field=(id,label,value)=>'<label>'+label+'<input id="collect-'+id+'" type="date" value="'+esc(value||closed)+'" max="'+currentDay()+'"></label>'
  box(scheduled?'調査実行':'取得・要約',
- (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ条件で取得します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
- '<div class="row"><b>投稿期間（終了日で指定）</b><span class="fill"></span>'+btn('past-month','過去30日分','','text')+'</div>'+
+ (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ取得元・検索条件で、指定した投稿日を対象にします。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
+ '<div class="row"><b>投稿日（日本時間）</b><span class="fill"></span>'+btn('past-month','過去30日分','','text')+'</div>'+
  '<div class="period-input">'+field('from','開始日',selection?.first)+field('to','終了日',selection?.last)+'</div><p id="collection-range" class="hint"></p>'+
  (selection?'<p>一覧の絞り込みは取得対象に適用しません。以下の取得元と条件で実行します。</p>':'')+
  (demo?'':'<label><input type="checkbox" id="check-updates"> 本文取得済みの記事も更新を確認する（今回のみ）</label>'+
@@ -1835,7 +1827,7 @@ function digestInput(day){
   else excluded.push({item,status})
  }
  const label='全取得元の'+items.length+'件中'+ready.length+'件が対象'
- return {ready,excluded,label,total:items.length,signature:JSON.stringify([basis,cutoff(),items.map(x=>[x.key,x.summary,x.summaryFailed])])}
+ return {ready,excluded,label,total:items.length,signature:JSON.stringify([basis,items.map(x=>[x.key,x.summary,x.summaryFailed])])}
 }
 function digestExclusions(){
  const {excluded}=digestInput(date)
@@ -1933,18 +1925,18 @@ const currentChat=()=>state.chats?.find(chat=>chat.id===chatId)
 const useLibrary=()=>$('ask-scope').value!=='web'
 const useWeb=()=>$('ask-scope').value!=='local'
 function askItems(from,to){
- const last=to||(from?maxDay():'')
+ const last=to||(from?currentDay():'')
  return state.items.filter(x=>!x.members&&(!$('ask-star').checked||x.star)&&inPeriod(x,from,last))
 }
 function askGroups(){
  if(!useLibrary())return []
  const start=$('ask-from').value,end=$('ask-to').value
  if(start&&end&&start>end)throw Error('開始日は終了日以前にしてください。')
- if(end>maxDay()||start>maxDay())throw Error(maxDay()+'分までの日付を指定してください。')
+ if(end>currentDay()||start>currentDay())throw Error(currentDay()+'分までの日付を指定してください。')
  function group(from,to,label){
   const keys=askItems(from,to).filter(visible).map(x=>x.key)
-  const by=basis==='posted'?'投稿時刻（日本時間'+cutoff()+'区切り）':'初回取得日'
-  const range=from&&from===to?from+'分':from||to?(from||'最初')+'〜'+(to||maxDay())+'分':'全期間'
+  const by=basis==='posted'?'投稿日（日本時間）':'初回取得日'
+  const range=from&&from===to?from+'分':from||to?(from||'最初')+'〜'+(to||currentDay())+'分':'全期間'
   return {keys,label:label+by+' '+range}
  }
  const groups=[group(start,end,'対象　')]
@@ -2008,7 +2000,7 @@ function confirmAsk(){
   hybrid?'PC内でキーワードと意味の近さを組み合わせ、語が一致しない資料も含めて各期間最大10件を選びます。':
   '質問に含まれる語で各期間最大10件を選びます。'
  const local=groups.length?'<p class="note">'+selection+
-  'タイトル、取得元、'+(basis==='posted'?'投稿期間の終了日':'初回取得日')+'、要約（最大900文字）、本文（最大700文字）、調査履歴の質問と要点を使います。'+
+  'タイトル、取得元、'+(basis==='posted'?'投稿日':'初回取得日')+'、要約（最大900文字）、本文（最大700文字）、調査履歴の質問と要点を使います。'+
   '<b>非公開の投稿も対象です。短い投稿は全文を送ることがあります。</b></p>':''
  box('質問と送信内容の確認','<p>'+esc(question)+'</p><p class="hint">'+esc(scope)+'</p>'+local+
   (query?'<p>Web検索に送る語　'+esc(query)+'</p><small>非公開の情報を含めないでください。</small>':'')+
@@ -2225,7 +2217,7 @@ function changeView(next){
  $('summary-filter').value=''
  const compare=['feed','trend'].includes(mode)&&['feed','trend'].includes(next)
  if(!compare)source=''
- if(!compare||!date)date=defaultDay()
+ if(!compare||!date)date=currentDay()
  mode=next;active=null;trendRoot=null
  window.scrollTo(0,0)
 }
@@ -2332,7 +2324,7 @@ async function action(act,x,b){
  case 'reset':return location.reload()
  case 'days':
   calendarPick=null
-  return calendar((date||defaultDay()).slice(0,7))
+  return calendar((date||currentDay()).slice(0,7))
  case 'start-pick':case 'cancel-pick':
   calendarPick=act==='start-pick'?[]:null
   return calendar($('month').value)
@@ -2407,7 +2399,7 @@ async function action(act,x,b){
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
   }
   state.settings=prefs
-  if(date===latestDay||date>maxDay())date=defaultDay()
+  if(date===latestDay||date>currentDay())date=currentDay()
   modal.close();await save();toast('設定を保存しました');break
  }
  case 'run-now':return showCollection(true)
@@ -2481,7 +2473,7 @@ function loadState(data){
  const follow=!version||date===latestDay
  version=data.version
  if(data.state)state=data.state
- if(follow||date>maxDay())date=defaultDay()
+ if(follow||date>currentDay())date=currentDay()
  for(const item of state.items){
   item.tags=labelList(item.tags)
   // An absent purposes field identifies legacy articles with purposes in tags.
@@ -2538,7 +2530,7 @@ async function collect(scheduled,selection,checkUpdates=false){
    counts.push(site+' 新規'+(added-before)+'件')
   }
   report={stamp:now(),message:counts.join(' / ')}
-  const run={...selection,clock:cutoff(),closed:shift(currentDay(),-1),stamp:report.stamp,kind:'デモ',
+  const run={...selection,clock:null,closed:shift(currentDay(),-1),stamp:report.stamp,kind:'デモ',
    observed:[...observed],problems:{},sources:targets}
   state.collectionHistory=[run,...(state.collectionHistory||[])]
  }else{
@@ -2607,8 +2599,8 @@ async function refreshDaily(){
   const remote=await api('version')
   if(busy||modal.open)return
   if(remote.version===before){
-   if(latestDay!==defaultDay()){
-    if(date===latestDay)date=defaultDay()
+   if(latestDay!==currentDay()){
+    if(date===latestDay)date=currentDay()
     render()
    }
    return

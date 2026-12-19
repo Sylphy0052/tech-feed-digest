@@ -4,7 +4,7 @@ from collections import Counter
 from contextlib import nullcontext
 
 from discovery import WebResearch, generate, public_sources
-from periods import article_day, cutoff
+from periods import article_day
 
 EXCERPT_LIMIT = 700
 
@@ -60,7 +60,7 @@ def material(item, tokens, period, day, phrases=()):
                 score=score, keys=[item["key"]])
 
 
-def records(items, groups, tokens, scan, *, basis="posted", clock="08:00",
+def records(items, groups, tokens, scan, *, basis="posted",
             hybrid_query=None, check=None, cache=None):
     selected = []
     report = []
@@ -81,7 +81,7 @@ def records(items, groups, tokens, scan, *, basis="posted", clock="08:00",
                     continue
             elif item["key"] in keys:
                 sites[item["s"]] += 1
-                day = article_day(item, basis, clock) or "投稿時刻不明"
+                day = article_day(item, basis) or "投稿時刻不明"
                 rows.append(material(item, tokens, period, day, phrases))
             else:
                 continue
@@ -152,7 +152,7 @@ def answer(state, request, check, *, cache_path=None):
         storage = persistent_cache(cache_path, request["version"])
     with storage as cache:
         rows, report = records(state["items"], request["groups"], tokens, request["scan"],
-                               basis=request.get("basis", "acquired"), clock=cutoff(state.get("settings", {})),
+                               basis=request.get("basis", "acquired"),
                                hybrid_query=hybrid_query, check=check, cache=cache)
     keys = sorted({key for row in rows for key in row["keys"]})
     notice = ""

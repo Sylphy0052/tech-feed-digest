@@ -27,7 +27,7 @@ function feed(items){
  const app=runInNewContext(script+`
   save=()=>calls.push('save')
   api=command=>calls.push(command)
-  ;({state,today,shift,render,action,filterSites,askGroups,digestInput})
+  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates})
  `,{document,calls,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
@@ -241,9 +241,9 @@ test('全件対象外でも開けて、要約後に開き直すと最新の内�
 test('投稿の境界をカレンダー、フィード、話題、ダイジェストと質問で共有する',async()=>{
  const ui=feed([
   {key:'early',posted:'2026-12-16T07:59:59+09:00'},
-  {key:'start',posted:'2026-12-15T23:00Z',s:'Qiita'},
+  {key:'start',posted:'2026-12-16T15:00Z',s:'Qiita'},
   {key:'end',posted:'2026-12-17T07:59+09:00',summaryFailed:true},
-  {key:'next',posted:'2026-12-17T08:00+09:00'},
+  {key:'next',posted:'2026-12-18T00:00+09:00'},
   {key:'unknown',posted:'2026-12-17T08:00'},
   {key:'day',posted:'2026-12-16'},
   {key:'missing',posted:''}
@@ -254,11 +254,10 @@ test('投稿の境界をカレンダー、フィード、話題、ダイジェ�
  assert.deepEqual(Array.from(ui.digestInput(ui.today).ready,x=>x.key),['start'])
  await ui.action('days')
  const {modal,basis}=ui.elements
- assert.match(modal.innerHTML,/2026-12-17分 2件/)
- assert.match(modal.innerHTML,/2026-12-18分 1件 進行中/)
- await ui.action('jump',null,{dataset:{day:'2026-12-18'}})
- assert.deepEqual(ui.cards(),['next'])
- await ui.action('prev')
+ assert.match(modal.innerHTML,/投稿日（日本時間）/)
+ assert.match(modal.innerHTML,/2026-12-17分 2件 進行中/)
+ assert.match(modal.innerHTML,/aria-label="2026-12-18分 1件"[^>]* disabled/)
+ assert.match(ui.elements['period-bar'].innerHTML,/2026-12-17 00:00以上〜2026-12-18 00:00未満/)
  await ui.site('Qiita')
  await ui.action('days')
  assert.match(modal.innerHTML,/2026-12-17分 1件/)
@@ -297,8 +296,9 @@ test('取得結果と記事数を分け、未確認の日や時刻設定の違�
   {...run,first:'2026-12-13',last:'2026-12-13',closed:'2026-12-12'},run]
  await ui.action('days')
  const html=ui.elements.modal.innerHTML
- for(const text of ['17分 1件 一部失敗','16分 0件 失敗','15分 0件 未確認','14分 0件 成功',
+ for(const text of ['17分 1件 進行中 一部失敗','16分 0件 失敗','15分 0件 未確認','14分 0件 成功',
   '13分 0件 途中まで','11分 0件 未実行','10分 0件 記録なし','Qiita　&lt;通信失敗&gt;'])assert.ok(html.includes(text),text)
+ assert.match(html,/2026-12-16 08:00以上〜2026-12-17 08:00未満/)
  assert.doesNotMatch(html,/<通信失敗>/)
  ui.elements.basis.onchange({target:{value:'acquired'}})
  await ui.action('days')
@@ -306,8 +306,33 @@ test('取得結果と記事数を分け、未確認の日や時刻設定の違�
  assert.deepEqual(ui.calls,[])
 })
 
+test('取得時刻の引用符を読み上げ用の属性に閉じ込める',async()=>{
+ const ui=feed([])
+ const clock='08:00" data-extra="unexpected'
+ ui.state.settings.daily.time=clock
+ ui.state.collectionHistory=[{first:ui.today,last:ui.today,clock,legacy:'以前の履歴'}]
+ await ui.action('days')
+ assert.match(ui.elements.modal.innerHTML,/08:00&quot; data-extra=&quot;unexpectedまで/)
+ assert.doesNotMatch(ui.elements.modal.innerHTML,/data-extra="unexpected/)
+})
+
+test('日付指定の履歴は定期取得の時刻を変えても暦日の範囲で表示する',async()=>{
+ const ui=feed([{key:'late',posted:'2026-12-16T23:59:59+09:00'}])
+ ui.state.settings.daily.time='09:30'
+ ui.state.collectionHistory=[{first:'2026-12-16',last:'2026-12-16',clock:null,closed:'2026-12-16',
+  kind:'手動・現在の条件',stamp:'2026-12-17 09:05',observed:['2026-12-16'],sources:['Zenn'],problems:{}}]
+ await ui.action('days')
+ await ui.action('jump',null,{dataset:{day:'2026-12-16'}})
+ assert.deepEqual(ui.cards(),['late'])
+ await ui.action('days')
+ assert.match(ui.elements.modal.innerHTML,/16分 1件 成功/)
+ assert.match(ui.elements.modal.innerHTML,/2026-12-16 00:00以上〜2026-12-17 00:00未満/)
+ assert.deepEqual(ui.calls,[])
+})
+
 test('カレンダーで1日と月をまたぐ期間を選び、確認画面を閉じるまで送信しない',async()=>{
  const ui=feed([])
+ assert.equal(ui.collectionDates().basis,'posted')
  const pick=day=>ui.action('pick-day',null,{dataset:{day}})
  const {modal}=ui.elements
  await ui.action('days')
@@ -330,16 +355,16 @@ test('カレンダーで1日と月をまたぐ期間を選び、確認画面を�
 
 test('本文取得の未解決分だけを日別に選べ、確認やキャンセルでは送信しない',async()=>{
  const ui=feed([])
- const entry={site:'Qiita',stamp:'2026-12-17 09:01',posted:'2026-12-16T08:00+09:00',
+ const entry={site:'Qiita',stamp:'2026-12-17 09:01',posted:'2026-12-17T08:00+09:00',
   reason:'HTTP 503',retry:'自動再試行なし'}
  ui.state.articleFailures={
   a:{...entry,url:'https://qiita.com/user/items/a'},
   b:{...entry,url:'https://qiita.com/user/items/b',day:ui.today,posted:''},
-  c:{...entry,url:'https://qiita.com/user/items/c',posted:'2026-12-17T08:00+09:00'}}
+  c:{...entry,url:'https://qiita.com/user/items/c',posted:'2026-12-16T23:59+09:00'}}
  const {modal}=ui.elements
  const open=(act,retry)=>ui.action(act,null,{dataset:{day:ui.today,retry}})
  await ui.action('days')
- assert.match(modal.innerHTML,/17分 0件 記録なし 未解決2件/)
+ assert.match(modal.innerHTML,/17分 0件 進行中 未解決2件/)
  await open('retry-list')
  assert.match(modal.innerHTML,/HTTP 503/)
  assert.match(modal.innerHTML,/投稿時刻不明/)
@@ -356,22 +381,23 @@ test('本文取得の未解決分だけを日別に選べ、確認やキャン�
  assert.deepEqual(ui.calls,[])
 })
 
-test('深夜をまたぐ投稿と時刻変更を保存済みデータに反映する',async()=>{
+test('保存済みの投稿は日本時間の0時で分け、定期取得の時刻変更に影響されない',async()=>{
  const ui=feed([
   {key:'before',posted:'2026-12-16T23:59:59+09:00'},
   {key:'midnight',posted:'2026-12-17T00:00+09:00'},
   {key:'later',posted:'2026-12-17T08:29+09:00'},
   {key:'at',posted:'2026-12-17T08:30+09:00'}
  ])
- assert.deepEqual(ui.cards(),['midnight','before'])
+ assert.deepEqual(ui.cards(),['at','later','midnight'])
  ui.state.settings.daily.time='08:30'
  ui.render()
- assert.deepEqual(ui.cards(),['later','midnight','before'])
- await ui.action('next')
- assert.deepEqual(ui.cards(),['at'])
+ assert.deepEqual(ui.cards(),['at','later','midnight'])
+ await ui.action('prev')
+ assert.deepEqual(ui.cards(),['before'])
  delete ui.state.settings.daily
  ui.render()
- assert.deepEqual(ui.cards(),['at','later'])
+ await ui.action('next')
+ assert.deepEqual(ui.cards(),['at','later','midnight'])
  assert.deepEqual(ui.calls,[])
 })
 
