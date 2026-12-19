@@ -27,7 +27,8 @@ function feed(items){
  const app=runInNewContext(script+`
   save=()=>calls.push('save')
   api=command=>calls.push(command)
-  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL})
+  ;({state,today,shift,render,action,filterSites,askGroups,digestInput,collectionDates,searchSites,sourceChoices,community,provider,publicURL,
+     parseGroups,searchGroups,dailyGroups,searchDescription,preferenceGroups})
  `,{document,calls,URL,window:{scrollTo(){}},matchMedia:()=>({matches:true})})
  app.state.items=items.map(({key,daysAgo=0,...fields})=>({
   key,title:'AI '+key,date:app.shift(app.today,-daysAgo),time:'09:00',s:'Zenn',
@@ -430,4 +431,57 @@ test('noteを選んだ時だけ公開検索し、選択解除後も保存した�
  assert.ok(!ui.searchSites(prefs).includes('note'))
  await ui.site('note')
  assert.deepEqual(ui.cards(),['note1'])
+})
+
+test('追加語を行ごとにまとめ、直接フィードを検索回数から除く',()=>{
+ const ui=feed([])
+ const groups=ui.parseGroups('Python、Codex\n TTS, python\n\n画像生成, 動画生成')
+ const prefs={includeGroups:groups,include:groups.flat(),exclude:['画像'],auto:false,
+  sites:['note','X','Qiita'],feeds:[{kind:'qiitaTags',name:'python'}]}
+ const rows=ui.searchGroups(prefs)
+ assert.deepEqual(structuredClone(rows),[['python','codex'],['tts'],['動画生成']])
+ const preview=ui.searchDescription(prefs,rows)
+ assert.match(preview,/最大6回/)
+ assert.match(preview,/note・X/)
+ assert.doesNotMatch(preview,/Qiita|画像生成/)
+ assert.match(preview,/3行目　動画生成/)
+ assert.doesNotMatch(ui.searchDescription(prefs,[['<b>test']]),/<b>test/)
+})
+
+test('行と語の上限、ORと空白を含む350文字の境界を保存前に確認する',()=>{
+ const {parseGroups}=feed([])
+ assert.equal(parseGroups('a,b,c,d,e,f,g,h\ni\nj').flat().length,10)
+ assert.throws(()=>parseGroups('a,b,c,d,e,f,g,h,i'),/8語/)
+ assert.throws(()=>parseGroups('a\nb\nc\nd'),/3行/)
+ assert.equal(parseGroups('a,'+'𠮷'.repeat(345))[0].length,2)
+ assert.throws(()=>parseGroups('a,'+'𠮷'.repeat(346)),/350文字/)
+})
+
+test('推測より後の行の追加語を優先し、取込投稿の語と保存後の変更を日次検索に混ぜない',()=>{
+ const ui=feed([1,2,3,4].map(n=>({key:String(n),title:'記事'+n,star:true,
+  saved:n>2?['ストック']:[],tags:n>2?['private']:['public','tts','blocked']})))
+ const prefs=ui.state.settings
+ prefs.includeGroups=ui.parseGroups('a,b,c,d,e,f,g\ntts')
+ prefs.include=prefs.includeGroups.flat()
+ prefs.auto=true
+ prefs.exclude=['blocked']
+ const daily={publicTermsOnly:true,terms:ui.searchGroups()}
+ const expected=[['a','b','c','d','e','f','g','public'],['tts']]
+ assert.deepEqual(structuredClone(daily.terms),expected)
+ ui.state.items[0].star=false
+ assert.ok(!ui.searchGroups().flat().includes('public'))
+ assert.deepEqual(structuredClone(ui.dailyGroups(daily)),expected)
+ assert.deepEqual(structuredClone(ui.dailyGroups({terms:['private','tts']})),[['tts']])
+ assert.deepEqual(structuredClone(ui.dailyGroups({publicTermsOnly:true,terms:['a','b']})),[['a','b']])
+})
+
+test('PC内のおすすめでは9語目以降の追加語も使い、取込由来の推測語は公開検索に出さない',()=>{
+ const ui=feed([1,2].map(n=>({key:String(n),title:'記事'+n,saved:['ストック'],tags:['private']})))
+ const prefs=ui.state.settings
+ prefs.includeGroups=ui.parseGroups('a,b,c,d,e,f,g,h\n音声生成\n画像生成,動画生成')
+ prefs.include=prefs.includeGroups.flat()
+ prefs.auto=true
+ const local=ui.preferenceGroups(prefs,ui.state.items).flat()
+ for(const term of ['音声生成','画像生成','動画生成','private'])assert.ok(local.includes(term))
+ assert.deepEqual(structuredClone(ui.searchGroups().flat()),structuredClone(prefs.include))
 })

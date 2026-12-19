@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from itertools import zip_longest
 from threading import Event
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -141,16 +142,50 @@ def publication(page, site):
     return posted if posted[:10] <= stamp()[:10] else ""
 
 
-def candidates(site, query, seen, failures, current, on_failure=None, skip_body=None):
-    try:
-        hits = search(query, site)
-    except UsageLimitError:
-        raise
-    except ValueError as exc:
-        failures["検索", str(exc)] += 1
-        return ()
-    # Report search limits before iterating over the lazy page fetches.
-    return article_pages(site, hits, seen, failures, current, on_failure, skip_body)
+def search_queries(terms, bounds, messages):
+    # Existing schedules and older tabs send a single flat list.
+    groups = terms if terms and isinstance(terms[0], list) else [terms]
+    if len(groups) > 3:
+        raise ValueError("公開検索の語は3行までです。")
+    queries = []
+    for index, group in enumerate(groups, 1):
+        if not isinstance(group, list) or not all(isinstance(term, str) for term in group):
+            raise ValueError("公開検索の語を確認してください。")
+        selected = group[:8]
+        while selected and len(" OR ".join(selected) + bounds) > QUERY_LIMIT:
+            selected.pop()
+        if group and not selected:
+            messages.append(f"公開検索の文字数上限を超えたため{index}行目を検索しませんでした。")
+        elif len(selected) < len(group):
+            messages.append(f"公開検索の上限により{index}行目の先頭{len(selected)}語を使用しました。")
+        # Keep skipped rows in place so errors still refer to the preview's row numbers.
+        queries.append(" OR ".join(selected) + bounds if selected else None)
+    return queries if any(queries) else []
+
+
+def interleave(groups):
+    for batch in zip_longest(*groups):
+        for index, item in enumerate(batch):
+            if item is not None:
+                yield index, item
+
+
+def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None):
+    # Check usage limits before fetching any pages. Share deduplication across searches.
+    groups = []
+    for index, query in enumerate(queries, 1):
+        if query is None:
+            continue
+        if index > 1 and not current():
+            return ()
+        try:
+            groups.append(search(query, site))
+        except UsageLimitError:
+            raise
+        except ValueError as exc:
+            stage = "検索" if len(queries) == 1 else f"検索{index}行目"
+            failures[stage, str(exc)] += 1
+    return article_pages(site, groups, seen, failures, current, on_failure, skip_body)
 
 
 def preview_note(url):
@@ -164,11 +199,11 @@ def preview_note(url):
     return page
 
 
-def article_pages(site, hits, seen, failures, current, on_failure=None, skip_body=None):
-    pending = {}
+def article_pages(site, groups, seen, failures, current, on_failure=None, skip_body=None):
+    pending = [[] for _ in groups]
     visited = set()
     resolved = set()
-    for item in hits:
+    for index, item in interleave(groups):
         if failures.total() >= 3:
             break
         url = item["url"]
@@ -213,8 +248,12 @@ def article_pages(site, hits, seen, failures, current, on_failure=None, skip_bod
             yield page
             continue
         page["posted"] = publication(page, site)
-        pending[key] = page
-    yield from sorted(pending.values(), key=lambda p: p["posted"], reverse=True)
+        pending[index].append(page)
+    # Keep the newest articles first within each field, even with a shared site limit.
+    for group in pending:
+        group.sort(key=lambda p: p["posted"], reverse=True)
+    for _, page in interleave(pending):
+        yield page
 
 
 def failure_report(failures):
@@ -223,7 +262,7 @@ def failure_report(failures):
 
 def fresh_articles(site, query, state):
     failures = Counter()
-    pages = candidates(site, query, known_keys(state), failures, lambda: True)
+    pages = candidates(site, [query], known_keys(state), failures, lambda: True)
     results = [{k: p[k] for k in ("title", "url", "key", "posted")} for p in pages]
     return {"results": results, "failure": failure_report(failures)}
 
@@ -307,17 +346,12 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     failed_feeds = set()
     expanded = settings.get("expanded") is True
     search_limit = 10 if expanded else 2
-    terms = settings["terms"][:8]
-    bounds = period.search_bounds
-    while terms and len(" OR ".join(terms) + bounds) > QUERY_LIMIT:
-        terms.pop()
     removed = known_keys(state) if new_only else set(state["removed"])
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
     processed = set()
     added, changes, messages = [], [], []
     stop_reason = None
-    if len(terms) < len(settings["terms"]):
-        messages.append(f"検索文字数の上限により先頭{len(terms)}語を使用しました。")
+    queries = search_queries(settings["terms"], period.search_bounds, messages)
     for index, site in enumerate(settings["sites"], 1):
         site_start = monotonic()
         count = updated = duplicates = summaries = fetched = skipped_bodies = 0
@@ -376,9 +410,9 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
                                    retry_counts=retry_counts, period=period, observed=observed,
                                    on_failure=on_failure, skip_body=skip_body)
-            elif terms:
+            elif queries:
                 try:
-                    pages = candidates(site, " OR ".join(terms) + bounds, removed, failures, current,
+                    pages = candidates(site, queries, removed, failures, current,
                                        on_failure, skip_body)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)

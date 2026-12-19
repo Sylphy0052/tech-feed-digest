@@ -1533,10 +1533,48 @@ function interests(items=state.items){
 function publicArticle(x){
  return x&&!x.members&&x.saved.length===0
 }
-function searchTerms(settings=state.settings){
- return preference(settings,state.items.filter(publicArticle))
+function parseGroups(value){
+ const seen=new Set(),groups=[]
+ for(const line of value.split('\n')){
+  const group=words(line).filter(t=>!seen.has(t))
+  if(!group.length)continue
+  if(groups.length===3)throw Error('追加語は3行までです。')
+  if(group.length>8||Array.from(group.join(' OR ')).length>350)
+   throw Error('追加語は1行8語まで、ORと前後の空白を含めて350文字以内にしてください。')
+  group.forEach(t=>seen.add(t))
+  groups.push(group)
+ }
+ return groups
 }
-function preference(settings=state.settings,items=state.items){
+function searchGroups(settings=state.settings){
+ return preferenceGroups(settings,state.items.filter(publicArticle))
+}
+function preferenceGroups(settings,items){
+ if(!settings.includeGroups){
+  const terms=legacyTerms(settings,items)
+  return terms.length?[terms]:[]
+ }
+ const allowed=t=>!settings.exclude.some(v=>t.includes(v))
+ const groups=settings.includeGroups.map(row=>row.filter(allowed)).filter(row=>row.length)
+ if(settings.auto){
+  if(!groups.length)groups.push([])
+  for(const [term] of interests(items)){
+   if(!allowed(term)||settings.include.includes(term))continue
+   const row=groups.find(g=>g.length<8&&Array.from([...g,term].join(' OR ')).length<=350)
+   if(row)row.push(term)
+  }
+ }
+ return groups.filter(row=>row.length)
+}
+function searchDescription(prefs,groups){
+ const targets=searchSites(prefs)
+ if(!targets.length)return 'フィードの直接取得に検索語は不要です。'
+ const count=targets.length*groups.length
+ const rows=groups.map((row,i)=>(i+1)+'行目　'+esc(row.join('、')))
+ return '<b>公開検索の語</b>　最大'+count+'回（'+targets.length+'サイト × '+groups.length+'行）<br>'+
+  esc(targets.join('・'))+'<br>'+(rows.join('<br>')||'検索語がないため公開検索しません。')
+}
+function legacyTerms(settings,items){
  const inferred=settings.auto?interests(items).map(([term])=>term):[]
  const terms=[...new Set([...settings.include,...inferred])]
  const selected=[]
@@ -1608,17 +1646,17 @@ function validateFeeds(feeds){
  }
 }
 function readSettings(){
+ const includeGroups=parseGroups($('include').value)
  return {feeds:readFeeds(),sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
-  expanded:$('expanded').checked,include:words($('include').value),exclude:words($('exclude').value),
+  expanded:$('expanded').checked,includeGroups,include:includeGroups.flat(),exclude:words($('exclude').value),
   persistVectors:!demo&&$('persist-vectors').checked}
 }
 function previewSettings(){
- const prefs=readSettings()
+ let prefs
+ try{prefs=readSettings()}
+ catch(error){$('preview').textContent=error.message;return}
  $('backfill').disabled=!$('daily').checked||!prefs.expanded||!activeFeeds(prefs).some(f=>f.kind==='qiitaTags')
- const terms=searchTerms(prefs)
- $('preview').textContent=searchSites(prefs).length?
-  '公開検索の語（最大8件、区切りを含めて350文字まで）　'+(terms.join('、')||'なし。公開検索を行うには追加語を入力してください。'):
-  'フィードの直接取得に検索語は不要です。'
+ $('preview').innerHTML=searchDescription(prefs,searchGroups(prefs))
 }
 function settingsBox(){
  const prefs=state.settings
@@ -1634,7 +1672,9 @@ function settingsBox(){
  '<label><input type="checkbox" id="expanded" '+(prefs.expanded?'checked':'')+'> 取得範囲を広げる</label>'+
  '<p class="note">Qiitaのタグは配信が指定件数に足りないときに公開APIで補い、公開検索は各サイトの新規上限を2件から10件に増やします。毎日取得も有効にすると、起動中は1時間ごとに直接フィードの新着を確認します。通信量とClaudeの利用量が増えます。</p>'+
  '<label><input type="checkbox" id="auto" '+(prefs.auto?'checked':'')+'> 興味の推測を使う</label>'+
- '<label>追加語（カンマ区切り）<input id="include" maxlength="100" value="'+esc(prefs.include.join(', '))+'" placeholder="例：TypeScript, CSS"></label>'+
+ '<label>追加語（分野ごとに改行、各行はカンマ区切り）<textarea id="include" rows="4" placeholder="例：Python, Codex&#10;音声生成, TTS">'+
+ esc((prefs.includeGroups||[prefs.include]).map(row=>row.join(', ')).join('\n'))+'</textarea></label>'+
+ '<small>最大3行。1行8語、区切りの「 OR 」を含め350文字まで。行を増やすと検索回数とClaudeの利用量が増えます。</small>'+
  '<label>除外語<input id="exclude" maxlength="100" value="'+esc(prefs.exclude.join(', '))+'"></label>'+
  '<div class="hint" id="preview"></div>'+dailyOptions()+
  (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
@@ -1647,11 +1687,17 @@ function settingsBox(){
   $('check'+sites.indexOf(feedKinds[kind][0])).checked=true
   previewSettings()
  }
- for(const id of ['auto','include','exclude','daily','expanded',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ for(const id of ['auto','exclude','daily','expanded',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ $('include').oninput=()=>{
+  modal.querySelector('[role=alert]')?.remove()
+  previewSettings()
+ }
  previewSettings()
 }
-function dailyTerms(daily){
- return daily.publicTermsOnly===true?daily.terms:daily.terms.filter(term=>state.settings.include.includes(term))
+function dailyGroups(daily){
+ if(daily.publicTermsOnly===true&&Array.isArray(daily.terms[0]))return daily.terms
+ const terms=daily.publicTermsOnly===true?daily.terms:daily.terms.filter(term=>state.settings.include.includes(term))
+ return terms.length?[terms]:[]
 }
 function collectionDates(){
  const first=$('collect-from').value,last=$('collect-to').value
@@ -1673,7 +1719,7 @@ function showCollection(scheduled=false,selection=null){
  }
  const prefs=scheduled?daily:state.settings
  const {exclude}=prefs
- const terms=scheduled?dailyTerms(daily):searchTerms()
+ const terms=scheduled?dailyGroups(daily):searchGroups()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  const closed=shift(currentDay(),-1)
  const field=(id,label,value)=>'<label>'+label+'<input id="collect-'+id+'" type="date" value="'+esc(value||closed)+'" max="'+currentDay()+'"></label>'
@@ -1688,7 +1734,7 @@ function showCollection(scheduled=false,selection=null){
  (prefs.daily?.backfill||prefs.backfill?'<p>毎日の自動巡回の続きは取得しません。</p>':'')+
  (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
  (activeFeeds(prefs).length?'<p><b>直接取得</b><br>'+feedDescription(prefs)+'</p>':'')+
- (searchSites(prefs).length?'<p><b>公開検索</b>　'+esc(searchSites(prefs).join('・'))+'</p><div class="hint">'+esc(terms.join('、')||'検索語がないため検索しません')+'</div>'+
+ (searchSites(prefs).length?'<div class="hint">'+searchDescription(prefs,terms)+'</div>'+
  (terms.length&&!demo?'<small>過去の記事を探すときは、指定期間の前後を含む日付条件も公開検索に送ります。</small>':''):'')+
  '<p>除外語　'+esc(exclude.join('、')||'なし')+'</p>'+
  '<p class="note">'+(demo?'デモはサンプルのみで、実際のフィードには接続しません。':(searchSites(prefs).length&&terms.length?'公開検索は各サイト新規'+(prefs.expanded?10:2)+'件までです。':'')+'公開記事の本文や抜粋をClaudeに送信し、新着と本文が変わった記事を要約します。非公開の情報は入力しないでください。')+'</p>',
@@ -2067,7 +2113,7 @@ function render(){
   $('digest').innerHTML=''
   return renderChats()
  }
- const terms=preference()
+ const terms=preferenceGroups(state.settings,state.items).flat()
  const entries=base().filter(visible)
  const {list,picks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
@@ -2397,7 +2443,7 @@ async function action(act,x,b){
   validateFeeds(prefs.feeds)
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
   if($('daily').checked){
-   const terms=searchTerms(prefs)
+   const terms=searchGroups(prefs)
    if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
    prefs.daily={publicTermsOnly:true,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
@@ -2515,11 +2561,11 @@ async function collect(scheduled,selection,checkUpdates=false){
  const daily=state.settings.daily
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
- const terms=scheduled?dailyTerms(daily):searchTerms()
+ const terms=scheduled?dailyGroups(daily):searchGroups()
  if(!terms.length&&!activeFeeds(prefs).length)return settingsBox()
  let added=0,updated=0,report,stopReason
  if(demo){
-  const {fresh}=await discover(terms,searchSites(prefs))
+  const {fresh}=await discover(terms.flat(),searchSites(prefs))
   const counts=[]
   const observed=new Set()
   for(const site of targets){
@@ -2583,14 +2629,14 @@ async function updateSummary(x){
 }
 function dailyOptions(){
  const daily=state.settings.daily
- const terms=daily?dailyTerms(daily):[]
+ const terms=daily?dailyGroups(daily):[]
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
   '<label><input type="checkbox" id="backfill" '+(daily?.backfill?'checked':'')+'> 毎日の取得後にQiitaの過去記事も追加する</label>'+
   '<p class="note">Qiitaのタグを登録し、「取得範囲を広げる」と「毎日取得する」を選ぶと使えます。1日1タグずつ、最大5件を追加でClaudeに送って要約します。利用枠切れで中断したら、次に同じタグを調べる日に続きから再開します。</p>'+
-  (daily&&terms.length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
-  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(daily.feeds?.length?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+(terms.length?' ／ '+esc(terms.join('、')):'')+'<br>'+feedDescription(daily)+'</p>':'')+
+  (daily&&daily.publicTermsOnly!==true&&terms.flat().length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(daily.feeds?.length?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){
