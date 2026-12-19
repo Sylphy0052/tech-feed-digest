@@ -1,4 +1,5 @@
 """Single-user loopback server. Launch with python3 app.py."""
+import digests
 import json
 import os
 import sqlite3
@@ -67,6 +68,7 @@ def collection_status(payload):
 
 def append_history(state, item, entry):
     # Re-read the target under the write lock. Other tabs may have deleted it.
+    item.pop("publicSummary", None)
     removed = set(state["removed"])
     if item["key"] in removed or removed.intersection(item.get("members", [])):
         raise ValueError("削除済みの項目には調査結果を追加できません。")
@@ -98,6 +100,7 @@ def apply_articles(state, result):
         page = change["page"]
         for field in ("text", "fullText", "excerpt", "summary", "summaryFailed", "title"):
             item[field] = page[field]
+        item["publicSummary"] = digests.ready(page)
         item["purposes"] = page.get("purposes", [])
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
         updated += 1
@@ -105,6 +108,7 @@ def apply_articles(state, result):
     additions = []
     for item in result["items"]:
         if not seen_before(item["url"], known):
+            item["publicSummary"] = digests.ready(item)
             additions.append(item)
             known.add(item["key"])
     state["items"][:0] = additions
@@ -249,7 +253,7 @@ def store(command, payload):
         elif command in ("daily", "manual"):
             state = json.loads(body)
             before = len(state["items"])
-            updated = apply_collection(state, **payload)
+            updated = apply_collection(state, **{k: v for k, v in payload.items() if k != "consent"})
             if command == "daily":
                 db.execute("DELETE FROM feed_pending")
             if updated is None:
@@ -265,6 +269,9 @@ def store(command, payload):
             previous = json.loads(body) if row else {"items": []}
             # Retry targets and daily results are owned by the scheduler/collector.
             if command == "save":
+                prior = {x["key"]: x for x in previous["items"]}
+                for item in state["items"]:
+                    digests.protect_source(item, prior.get(item["key"]))
                 for field in ("articleFailures", "dailyHistory"):
                     state.pop(field, None)
                     if previous.get(field):
@@ -292,6 +299,7 @@ def store(command, payload):
             db.execute("CREATE TABLE IF NOT EXISTS passage_cache (key BLOB PRIMARY KEY, data BLOB) WITHOUT ROWID")
         if invalidate_passages:
             db.execute("DELETE FROM passage_cache")
+        digests.sync(db, state, command, payload)
         db.execute("REPLACE INTO feed VALUES (1,?,?)", (version + 1, json.dumps(state, ensure_ascii=False)))
         if invalidate_passages:
             # Publish the new version before exposing a fresh cache.
@@ -423,9 +431,11 @@ def collect_due(settings, today):
     if state["settings"].get("daily") != settings or (today and state.get("lastDaily") == today):
         return None
     hourly = today is None
+    with sqlite3.connect(HOME / "feed.sqlite") as db:
+        consent = digests.read(db)["consent"] if today else None
     result = collect_saved(state, settings, hourly=hourly, scheduled=True, daily=today)
     if result:
-        return dict(settings=settings, today=today, result=result, hourly=hourly)
+        return dict(settings=settings, today=today, result=result, hourly=hourly, consent=consent)
     return None
 
 
@@ -435,6 +445,30 @@ def flush_pending_collection():
     if _pending_collection:
         store("daily", _pending_collection)
         _pending_collection = None
+
+
+def start_digest(restart=False):
+    path = HOME / "feed.sqlite"
+    if not DIGEST_LOCK.acquire(blocking=False):
+        return
+
+    def work():
+        try:
+            digests.create(path, name, daily_digest)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            print("日別ダイジェストの作成を中断しました。", type(error).__name__, flush=True)
+        finally:
+            DIGEST_LOCK.release()
+
+    started = False
+    try:
+        name = digests.waiting(path, datetime.now(JST).date().isoformat(), restart=restart)
+        if name:
+            Thread(target=work, daemon=True).start()
+            started = True
+    finally:
+        if not started:
+            DIGEST_LOCK.release()
 
 
 def schedule():
@@ -447,6 +481,7 @@ def schedule():
                 # Retry even before the scheduled time without blocking HTTP startup.
                 with COLLECTION_LOCK:
                     store("recover", {})
+                start_digest(restart=True)
                 starting = False
             due = None if _pending_collection else due_settings()
             if _pending_collection or due:
@@ -454,6 +489,7 @@ def schedule():
                     if due:
                         _pending_collection = collect_due(*due)
                     flush_pending_collection()
+            start_digest()
         except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as error:
             message = "途中記録を復元できませんでした。" if starting else "定期取得を完了できませんでした。"
             print(message, type(error).__name__, flush=True)
@@ -489,11 +525,19 @@ def from_saved_data(command, payload):
 
 
 def api(command, payload):
-    if command in ("digest", "answer"):
+    if command == "digest-delete":
+        return digests.remove(HOME / "feed.sqlite", payload)
+    if command == "digest-state":
+        with sqlite3.connect(HOME / "feed.sqlite") as db:
+            return digests.snapshot(digests.read(db))
+    if command in ("digest", "digest-create", "answer"):
         lock = ANSWER_LOCK if command == "answer" else DIGEST_LOCK
         if not lock.acquire(blocking=False):
             raise ValueError("同じ処理を実行中です。")
         try:
+            if command == "digest-create":
+                name = digests.slot(payload["date"], payload["basis"], payload["scope"])
+                return digests.create(HOME / "feed.sqlite", name, daily_digest, payload)
             return from_saved_data(command, payload)
         finally:
             lock.release()
@@ -596,6 +640,7 @@ def api(command, payload):
             return {"results": [], "failure": str(exc), "stopped": True}
     if command in ("load", "save", "history"):
         result = store(command, payload)
+        result["digests"] = api("digest-state", {})
         # Keep original IDs for saved stars and topic references.
         if result.get("state"):
             result["state"]["collectionHistory"] = previous_collections(result["state"])
