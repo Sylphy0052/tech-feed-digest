@@ -108,11 +108,19 @@ class FeedRetry(unittest.TestCase):
         source = "https://deepmind.google/blog/example"
         target = "https://blog.google/innovation-and-ai/models-and-research/gemini-models/example/"
         entry = (source, "Codex", "Thu, 01 Jan 2026 12:00:00 GMT")
+        article = '<meta property="og:type" content="article">' + FULL_TEXT
         result = self.official("Google DeepMind", [], self.rss(entry),
-                               response(status=302, location=target + "?utm_source=deepmind"), response(FULL_TEXT))
+                               response(status=302, location=target + "?utm_source=deepmind"), response(article))
         self.assertEqual(self.events, ["/blog/rss.xml", "/blog/example", target.split("blog.google")[1]])
         self.assertEqual(result["items"][0]["url"], source)
         self.assertEqual(self.sent, [FULL_TEXT])
+        category = target.removesuffix("example/")
+        for metadata in ('<meta property="og:type" content="website">', ""):
+            result = self.official("Google DeepMind", [], self.rss(entry),
+                                   response(status=302, location=category), response(metadata + FULL_TEXT))
+            self.assertFalse(self.sent)
+            self.assertFalse(result["items"])
+            self.assertIn("個別記事", result["message"])
         for bad in (target.replace("blog.google", "blog.google.example.org"), "https://blog.google/",
                     target.replace("https:", "http:"), "https://deepmind.google/blog/another"):
             with self.subTest(target=bad):
@@ -142,9 +150,26 @@ class FeedRetry(unittest.TestCase):
         result = self.official("OpenAI", [link], response(status=503), response(html))
         self.assertEqual(self.sent, [FULL_TEXT])
         self.assertIn("公式RSS失敗", result["message"])
+        result = self.official("OpenAI", [link], response(status=429))
+        self.assertEqual(self.events, ["/news/rss.xml"])
+        self.assertIn("アクセス制限による見送り1件", result["message"])
         result = self.official("OpenAI", [link], response(html), enabled=False)
         self.assertEqual(self.events, ["/index/article"])
         self.assertNotIn("RSS候補", result["message"])
+
+    def test_three_failed_rss_pages_keep_search_hits_but_429_stops_the_host(self):
+        base = "https://openai.com/index/"
+        entries = [(base + name, "codex", "Thu, 01 Jan 2026 12:00:00 GMT") for name in "abcd"]
+        article = '<meta property="article:published_time" content="2026-01-01T12:00Z">' + FULL_TEXT
+        result = self.official("OpenAI", [base + "web"], self.rss(*entries),
+                               response(status=404), response(status=404), response(status=404), response(article))
+        self.assertEqual(len(self.events), 5)
+        self.assertEqual(self.events[-1], "/index/web")
+        self.assertEqual(self.sent, [FULL_TEXT])
+        self.assertIn("RSS本文失敗による見送り1件", result["message"])
+        self.official("OpenAI", [base + "web"], self.rss(*entries), response(status=429))
+        self.assertEqual(len(self.events), 2)
+        self.assertFalse(self.sent)
 
     def test_search_diagnostics_distinguish_empty_and_excluded_results(self):
         empty = self.official("X", [])

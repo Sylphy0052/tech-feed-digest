@@ -232,6 +232,9 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
             supplement_rss(site, groups, terms, rss_period, stats)
         except ValueError as exc:
             failures["公式RSS", str(exc)] += 1
+            if isinstance(exc, RateLimited):
+                stats["アクセス制限による見送り"] += sum(map(len, groups))
+                return ()
     return article_pages(site, groups, seen, failures, current, on_failure, skip_body,
                          stats if stats is not None else Counter())
 
@@ -252,9 +255,13 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
     visited = set()
     resolved = set()
     rss_reads = 0
+    body_failures = Counter()
     for index, item in interleave(groups):
-        if sum(n for (stage, _), n in failures.items() if stage == "本文取得") >= 3:
-            break
+        # An unavailable batch of RSS pages must not suppress independent web hits.
+        source = "RSS" if item.get("rssOnly") else "検索"
+        if body_failures[source] >= 3:
+            stats[source + "本文失敗による見送り"] += 1
+            continue
         url = item["url"]
         if site == "note":
             valid = note_url(url)
@@ -289,6 +296,7 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
             else:
                 page = preview_note(url) if site == "note" else preview(url)
         except ValueError as exc:
+            body_failures[source] += 1
             failures["本文取得", str(exc)] += 1
             if on_failure:
                 on_failure(item, exc, "公開検索では自動再試行なし")
@@ -298,6 +306,7 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
         page["date"], page["time"] = stamp().split()
         target = page["url"]
         if site in OFFICIAL and not article_path(target, site):
+            body_failures[source] += 1
             failures["本文取得", "転送先が対象の公式記事ではありません。"] += 1
             if on_failure:
                 on_failure(item, ValueError("転送先"), "公開検索では自動再試行なし")

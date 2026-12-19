@@ -65,6 +65,7 @@ class Article(HTMLParser):
         self.ignored = None
         self.in_title = False
         self.description = ""
+        self.og_type = ""
         self.published = ""
         self.in_json = False
         self.meta_date = ""
@@ -85,6 +86,8 @@ class Article(HTMLParser):
                     self.meta_date = props.get("content") or ""
                 elif not self.published:
                     self.published = props.get("datetime") or ""
+            if kind == "og:type" and not self.og_type:
+                self.og_type = props.get("content") or ""
             if props.get("property") == "og:description" or props.get("name") == "description":
                 self.description = props.get("content") or ""
 
@@ -352,6 +355,9 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 return {"xml": html}
             article = Article()
             article.feed(html)
+            google_blog = same_article and origin == "deepmind.google" and host == "blog.google"
+            if google_blog and article.og_type != "article":
+                raise ValueError("転送先がGoogle公式ブログの個別記事ではありません。")
             text = "\n".join(article.body) or article.description
             full = bool(article.body)
             body = None
@@ -369,7 +375,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if len(text.strip()) < 30:
                 raise ValueError("公開本文が不足しています。")
             return {"title": " ".join(article.headline)[:200] or host,
-                    "text": text[:32000], "url": original if same_article else url, "fullText": full,
+                    "text": text[:32000], "url": original if google_blog else url, "fullText": full,
                     "posted": published_date(article, "" if host == "note.com" else text)}
         finally:
             conn.close()

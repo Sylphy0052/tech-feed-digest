@@ -295,6 +295,32 @@ class PostingPeriods(unittest.TestCase):
         app.collect_saved(self.saved(), settings, hourly=True, scheduled=True)
         self.assertEqual(search.call_count, 3)
 
+    def test_daily_rss_persists_article_and_counts_without_hourly_or_repeat_reads(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["OpenAI"], feeds=[], officialRss=True, terms=[["codex"], ["tts"]])
+        app.store("save", snapshot)
+        link = "https://openai.com/index/demo"
+        xml = (f"<rss><channel><item><title>Codex</title><link>{link}</link>"
+               "<pubDate>Fri, 18 Dec 2026 11:30:00 GMT</pubDate></item></channel></rss>")
+        self.replace("collect.stamp", return_value="2026-12-19 08:10")
+        self.replace("collect.search", return_value=[])
+        read = self.replace("collect.preview", side_effect=[dict(xml=xml),
+                            dict(self.preview(link), posted="2026-12-18"), dict(xml=xml)])
+        app.store("daily", app.collect_due(*app.due_settings()))
+        saved = self.saved()
+        item, = saved["items"]
+        self.assertEqual((item["url"], item["posted"]), (link, "2026-12-18T20:30:00+09:00"))
+        self.assertIn("RSS候補1件", saved["siteStatus"]["OpenAI"]["details"])
+        self.assertIn("RSS候補1件", saved["runs"][0]["message"])
+        app.collect_saved(saved, settings, hourly=True, scheduled=True)
+        self.assertEqual(read.call_count, 2)
+        app.api("collect", dict(daily=settings))
+        self.assertEqual(read.call_count, 3)
+        read.assert_called_with("https://openai.com/news/rss.xml", feed=True)
+        self.assertEqual(self.sent, ["demo"])
+        self.assertEqual(len(self.saved()["items"]), 1)
+
     def test_manual_groups_apply_dates_per_row_and_recover_from_one_search_error(self):
         snapshot = app.store("load", {})
         prefs = snapshot["state"]["settings"]
