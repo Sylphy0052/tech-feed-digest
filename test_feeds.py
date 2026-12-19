@@ -69,6 +69,123 @@ class FeedRetry(unittest.TestCase):
             conn.return_value.getresponse.side_effect = replies
             return collect.collect(settings, dict(items=[], removed=[]), current, deleted)
 
+    def official(self, site, links, *replies, enabled=True, terms=None, exclude=None):
+        def search(prompt, *, search_term, **kwargs):
+            call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term))
+            hits = [dict(url=link, title="result") for link in links]
+            result = dict(type="tool_result", tool_use_id="first", content="Links: " + json.dumps(hits))
+            return [dict(type="assistant", message=dict(content=[call])),
+                    dict(type="user", message=dict(content=[result]))]
+
+        settings = dict(sites=[site], terms=terms or ["codex"], exclude=exclude or [], officialRss=enabled)
+        with patch("discovery.ask", side_effect=search), patch("collect.stamp", return_value="2026-01-02 08:10"):
+            return self.fetch(*replies, settings=settings)
+
+    def rss(self, *rows, mime="text/xml"):
+        entries = "".join(f"<item><link>{link}</link><title>News</title><description>{description}</description>"
+                          f"<pubDate>{date}</pubDate></item>" for link, description, date in rows)
+        return response(f"<rss><channel>{entries}</channel></rss>", mime=mime)
+
+    def test_official_rss_supplements_localized_search_and_finds_missing_article(self):
+        base = "https://openai.com/index/"
+        localized = "https://openai.com/ja-JP/index/known/?utm_source=home"
+        first = "Wed, 31 Dec 2025 23:00:00 GMT"
+        last = "Thu, 01 Jan 2026 23:00:00 GMT"
+        feed = self.rss((base + "known", "", first), (base + "only", "Codex", first),
+                        (base + "other", "other", first), (base + "late", "Codex", last),
+                        ("https://example.org/index/other", "Codex", first))
+        result = self.official("OpenAI", [localized, base + "known", "https://openai.com/index/"],
+                               feed, response(FULL_TEXT), response(FULL_TEXT + " 2"), terms=[["codex"], ["tts"]])
+        self.assertEqual(self.events, ["/news/rss.xml", "/index/only", "/ja-JP/index/known"])
+        self.assertEqual(self.sent, [FULL_TEXT, FULL_TEXT + " 2"])
+        self.assertEqual([x["posted"] for x in result["items"]], ["2026-01-01T08:00:00+09:00"] * 2)
+        self.assertEqual([x["sources"] for x in result["items"]], [["公式RSS"]] * 2)
+        for label in ("検索候補6件", "RSS候補5件", "候補重複4件", "対象外URL3件", "期間外1件", "RSS検索語不一致1件"):
+            self.assertIn(label, result["message"])
+        self.assertNotIn("codex", result["message"].lower())
+
+    def test_deepmind_follows_only_official_article_redirect_and_retains_source(self):
+        source = "https://deepmind.google/blog/example"
+        target = "https://blog.google/innovation-and-ai/models-and-research/gemini-models/example/"
+        entry = (source, "Codex", "Thu, 01 Jan 2026 12:00:00 GMT")
+        article = '<meta property="og:type" content="article">' + FULL_TEXT
+        result = self.official("Google DeepMind", [], self.rss(entry),
+                               response(status=302, location=target + "?utm_source=deepmind"), response(article))
+        self.assertEqual(self.events, ["/blog/rss.xml", "/blog/example", target.split("blog.google")[1]])
+        self.assertEqual(result["items"][0]["url"], source)
+        self.assertEqual(self.sent, [FULL_TEXT])
+        category = target.removesuffix("example/")
+        for metadata in ('<meta property="og:type" content="website">', ""):
+            result = self.official("Google DeepMind", [], self.rss(entry),
+                                   response(status=302, location=category), response(metadata + FULL_TEXT))
+            self.assertFalse(self.sent)
+            self.assertFalse(result["items"])
+            self.assertIn("個別記事", result["message"])
+        for bad in (target.replace("blog.google", "blog.google.example.org"), "https://blog.google/",
+                    target.replace("https:", "http:"), "https://deepmind.google/blog/another"):
+            with self.subTest(target=bad):
+                result = self.official("Google DeepMind", [], self.rss(entry), response(status=302, location=bad))
+                self.assertEqual(self.events, ["/blog/rss.xml", "/blog/example"])
+                self.assertFalse(self.sent)
+                self.assertIn("転送", result["message"])
+
+    def test_mistral_plain_text_requires_xml_and_other_feeds_reject_it(self):
+        entry = ("https://mistral.ai/news/demo/", "Codex", "Thu, 01 Jan 2026 12:00:00 GMT")
+        result = self.official("Mistral AI", [], self.rss(entry, mime="text/plain"), response(FULL_TEXT))
+        self.assertEqual(self.events, ["/news/rss", "/news/demo"])
+        self.assertEqual(result["items"][0]["posted"], "2026-01-01T21:00:00+09:00")
+        for site, data in [("Mistral AI", response("not XML", mime="text/plain")),
+                           ("OpenAI", self.rss(entry, mime="text/plain")),
+                           ("OpenAI", response('<!DOCTYPE rss><rss/>', mime="text/xml")),
+                           ("OpenAI", response(status=302, location="/news/other"))]:
+            with self.subTest(site=site):
+                result = self.official(site, [], data)
+                self.assertIn("公式RSS失敗", result["message"])
+                self.assertEqual(len(self.events), 1)
+                self.assertFalse(self.sent)
+
+    def test_rss_failure_keeps_web_results_and_disabled_rss_never_connects(self):
+        link = "https://openai.com/index/article"
+        html = '<meta property="article:published_time" content="2026-01-01T12:00Z">' + FULL_TEXT
+        result = self.official("OpenAI", [link], response(status=503), response(html))
+        self.assertEqual(self.sent, [FULL_TEXT])
+        self.assertIn("公式RSS失敗", result["message"])
+        result = self.official("OpenAI", [link], response(status=429))
+        self.assertEqual(self.events, ["/news/rss.xml"])
+        self.assertIn("アクセス制限による見送り1件", result["message"])
+        result = self.official("OpenAI", [link], response(html), enabled=False)
+        self.assertEqual(self.events, ["/index/article"])
+        self.assertNotIn("RSS候補", result["message"])
+
+    def test_three_failed_rss_pages_keep_search_hits_but_429_stops_the_host(self):
+        base = "https://openai.com/index/"
+        entries = [(base + name, "codex", "Thu, 01 Jan 2026 12:00:00 GMT") for name in "abcd"]
+        article = '<meta property="article:published_time" content="2026-01-01T12:00Z">' + FULL_TEXT
+        result = self.official("OpenAI", [base + "web"], self.rss(*entries),
+                               response(status=404), response(status=404), response(status=404), response(article))
+        self.assertEqual(len(self.events), 5)
+        self.assertEqual(self.events[-1], "/index/web")
+        self.assertEqual(self.sent, [FULL_TEXT])
+        self.assertIn("RSS本文失敗による見送り1件", result["message"])
+        self.official("OpenAI", [base + "web"], self.rss(*entries), response(status=429))
+        self.assertEqual(len(self.events), 2)
+        self.assertFalse(self.sent)
+
+    def test_search_diagnostics_distinguish_empty_and_excluded_results(self):
+        empty = self.official("X", [])
+        excluded = self.official("X", ["https://x.com/account", "https://other.example/path"])
+        self.assertIn("検索候補0件", empty["message"])
+        self.assertIn("検索候補2件", excluded["message"])
+        self.assertIn("対象外URL2件", excluded["message"])
+        self.assertEqual(self.events, [])
+        html = '<meta property="article:published_time" content="2026-01-01T12:00Z">' + FULL_TEXT
+        result = self.official("Anthropic", ["https://www.anthropic.com/news/" + k for k in "abcd"],
+                               response(html + " omitted"), response(html), response(html), response(html),
+                               exclude=["omitted"])
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("除外語1件", result["message"])
+        self.assertIn("登録上限1件", result["message"])
+
     def test_note_filters_before_limit_and_reads_only_one_public_body(self):
         url = "https://note.com/dev_team/n/n012345abcdef"
         hits = ["https://note.com/dev_team", "https://note.com/hashtag/python",

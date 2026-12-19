@@ -1,4 +1,4 @@
-"""Explicit Qiita Atom and Zenn RSS subscriptions. Never accept arbitrary feed URLs."""
+"""Explicit subscriptions and official RSS feeds. Never accept arbitrary feed URLs."""
 import re
 from collections import Counter
 from email.utils import parsedate_to_datetime
@@ -6,8 +6,9 @@ from time import sleep
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
+from discovery import SITES, article_path
 from periods import posting_day
-from reader import RateLimited, TemporaryConnectionError, posting_time, prefer_posted, preview, stamp
+from reader import OFFICIAL_RSS, RateLimited, TemporaryConnectionError, posting_time, prefer_posted, preview, stamp
 
 SOURCES = {
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
@@ -42,7 +43,7 @@ def article_url(site, url):
     return f"https://{target.netloc}{target.path.rstrip('/')}"
 
 
-def parse_feed(site, xml):
+def feed_elements(xml):
     # Reject DTDs before the XML parser can expand entities.
     if re.search(r"<!DOCTYPE|<!ENTITY", xml, re.I):
         raise ValueError("外部定義のあるフィードは扱えません。")
@@ -56,15 +57,29 @@ def parse_feed(site, xml):
         entries = root.findall("channel/item")
     else:
         raise ValueError("RSSまたはAtomの形式を確認してください。")
+    return entries
+
+
+def parse_feed(site, xml, stats=None):
+    entries = feed_elements(xml)
+    if stats is not None:
+        stats["RSS候補"] += len(entries)
     for entry in entries:
         link = next((e for e in entry.findall("{*}link") if e.get("rel", "alternate") == "alternate"), None)
-        if link is None:
-            continue
+        raw = (link.get("href") or link.text or "").strip() if link is not None else ""
         try:
-            url = article_url(site, (link.get("href") or link.text or "").strip())
+            if site in OFFICIAL_RSS:
+                target = urlsplit(raw)
+                path = article_path(raw, site)
+                url = ("https://" + target.netloc + path if path and target.scheme == "https"
+                       and target.netloc == SITES[site] else "")
+            else:
+                url = article_url(site, raw)
         except ValueError:
-            continue
+            url = ""
         if not url:
+            if stats is not None:
+                stats["対象外URL"] += 1
             continue
         posted = entry.findtext("{*}published") or entry.findtext("{*}pubDate") or ""
         if posted and not re.match(r"^\d{4}-\d{2}-\d{2}", posted):

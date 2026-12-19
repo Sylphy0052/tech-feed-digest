@@ -1569,10 +1569,12 @@ function preferenceGroups(settings,items){
 function searchDescription(prefs,groups){
  const targets=searchSites(prefs)
  if(!targets.length)return 'フィードの直接取得に検索語は不要です。'
+ const rss=prefs.officialRss&&groups.length?targets.filter(s=>['OpenAI','Google DeepMind','Mistral AI'].includes(s)):[]
  const count=targets.length*groups.length
  const rows=groups.map((row,i)=>(i+1)+'行目　'+esc(row.join('、')))
  return '<b>公開検索の語</b>　最大'+count+'回（'+targets.length+'サイト × '+groups.length+'行）<br>'+
-  esc(targets.join('・'))+'<br>'+(rows.join('<br>')||'検索語がないため公開検索しません。')
+  esc(targets.join('・'))+'<br>'+(rows.join('<br>')||'検索語がないため公開検索しません。')+
+  (rss.length?'<br><b>公式RSS</b>　'+esc(rss.join('・'))+'（各1回）':'')
 }
 function legacyTerms(settings,items){
  const inferred=settings.auto?interests(items).map(([term])=>term):[]
@@ -1648,7 +1650,7 @@ function validateFeeds(feeds){
 function readSettings(){
  const includeGroups=parseGroups($('include').value)
  return {feeds:readFeeds(),sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
-  expanded:$('expanded').checked,includeGroups,include:includeGroups.flat(),exclude:words($('exclude').value),
+  officialRss:$('official-rss').checked,expanded:$('expanded').checked,includeGroups,include:includeGroups.flat(),exclude:words($('exclude').value),
   persistVectors:!demo&&$('persist-vectors').checked}
 }
 function previewSettings(){
@@ -1664,7 +1666,10 @@ function settingsBox(){
   items.map(x=>'<div class="note">'+esc([x.s,...x.saved,x.star?'星':''].filter(Boolean).join(' / '))+'<br>'+esc(x.title)+'</div>').join('')+'</details>').join('')
  box('取得設定','<p>興味の推測を使うと、星を付けた公開記事2件以上に共通する語が公開検索の候補になります。取り込んだ投稿からは検索語を推測しません。除外語、追加語、推測の順に優先します。</p>'+
  '<div class="row"><b>LLM公式サイト</b>'+btn('official-only','公式だけを選択','','text')+'</div>'+
- sourceChoices(prefs,official)+'<label>技術記事・投稿</label>'+sourceChoices(prefs,community)+
+ sourceChoices(prefs,official)+
+ '<label><input type="checkbox" id="official-rss" '+(prefs.officialRss?'checked':'')+'> 公式RSSも使う</label>'+
+ '<small>OpenAI、Google DeepMind、Mistral AIのうち選んだサイトが対象です。手動・日次取得で公開検索の語と照合し、記事や投稿日時を補います。要約する記事が増える場合があります。</small>'+
+ '<label>技術記事・投稿</label>'+sourceChoices(prefs,community)+
  '<p class="note">ここで選んだ取得元を新着検索、手動取得、定期実行に使います。</p>'+
  '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+'</div>'+
  '<p class="note">種類・名前・対象件数（1〜100件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。期間外と分かる記事を除き、保存済みの記事も件数に含めます。上のチェックを外すと、そのサイトの取得を休止します。</p>'+
@@ -1687,7 +1692,7 @@ function settingsBox(){
   $('check'+sites.indexOf(feedKinds[kind][0])).checked=true
   previewSettings()
  }
- for(const id of ['auto','exclude','daily','expanded',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
+ for(const id of ['auto','exclude','daily','expanded','official-rss',...sites.map((_,i)=>'check'+i)])$(id).oninput=previewSettings
  $('include').oninput=()=>{
   modal.querySelector('[role=alert]')?.remove()
   previewSettings()
@@ -2445,7 +2450,7 @@ async function action(act,x,b){
   if($('daily').checked){
    const terms=searchGroups(prefs)
    if((!terms.length&&!activeFeeds(prefs).length)||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
-   prefs.daily={publicTermsOnly:true,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
+   prefs.daily={publicTermsOnly:true,officialRss:prefs.officialRss,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
   }
   state.settings=prefs

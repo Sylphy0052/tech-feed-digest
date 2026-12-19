@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import app
 import library
@@ -263,7 +263,7 @@ class PostingPeriods(unittest.TestCase):
 
         self.replace("collect.preview", side_effect=preview)
         app.api("collect", dict(daily=settings, period=dict(first="2026-12-18", last="2026-12-19")))
-        search.assert_called_once_with("Python after:2026-12-16 before:2026-12-20", "Qiita")
+        search.assert_called_once_with("Python after:2026-12-16 before:2026-12-20", "Qiita", stats=ANY)
         self.assertCountEqual(self.sent, ["early", "start", "end"])
         self.assertIn("通常取得 追加2件・過去記事 追加1件", self.saved()["runs"][0]["message"])
         self.assertEqual(len(self.saved()["undated"]), 3)
@@ -295,6 +295,32 @@ class PostingPeriods(unittest.TestCase):
         app.collect_saved(self.saved(), settings, hourly=True, scheduled=True)
         self.assertEqual(search.call_count, 3)
 
+    def test_daily_rss_persists_article_and_counts_without_hourly_or_repeat_reads(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["OpenAI"], feeds=[], officialRss=True, terms=[["codex"], ["tts"]])
+        app.store("save", snapshot)
+        link = "https://openai.com/index/demo"
+        xml = (f"<rss><channel><item><title>Codex</title><link>{link}</link>"
+               "<pubDate>Fri, 18 Dec 2026 11:30:00 GMT</pubDate></item></channel></rss>")
+        self.replace("collect.stamp", return_value="2026-12-19 08:10")
+        self.replace("collect.search", return_value=[])
+        read = self.replace("collect.preview", side_effect=[dict(xml=xml),
+                            dict(self.preview(link), posted="2026-12-18"), dict(xml=xml)])
+        app.store("daily", app.collect_due(*app.due_settings()))
+        saved = self.saved()
+        item, = saved["items"]
+        self.assertEqual((item["url"], item["posted"]), (link, "2026-12-18T20:30:00+09:00"))
+        self.assertIn("RSS候補1件", saved["siteStatus"]["OpenAI"]["details"])
+        self.assertIn("RSS候補1件", saved["runs"][0]["message"])
+        app.collect_saved(saved, settings, hourly=True, scheduled=True)
+        self.assertEqual(read.call_count, 2)
+        app.api("collect", dict(daily=settings))
+        self.assertEqual(read.call_count, 3)
+        read.assert_called_with("https://openai.com/news/rss.xml", feed=True)
+        self.assertEqual(self.sent, ["demo"])
+        self.assertEqual(len(self.saved()["items"]), 1)
+
     def test_manual_groups_apply_dates_per_row_and_recover_from_one_search_error(self):
         snapshot = app.store("load", {})
         prefs = snapshot["state"]["settings"]
@@ -323,7 +349,7 @@ class PostingPeriods(unittest.TestCase):
         search = self.replace("collect.search", side_effect=ValueError("検索エラー"))
         app.api("collect", dict(current=prefs, terms=[["a" * 350], ["tts"]],
                                 period=dict(first="2026-12-17", last="2026-12-18", basis="posted")))
-        search.assert_called_once_with("tts after:2026-12-15 before:2026-12-19", "note")
+        search.assert_called_once_with("tts after:2026-12-15 before:2026-12-19", "note", stats=ANY)
         report = self.saved()["runs"][0]["message"]
         self.assertIn("1行目を検索しませんでした", report)
         self.assertIn("検索2行目失敗", report)
