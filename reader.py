@@ -58,8 +58,11 @@ def prefer_posted(previous, candidate):
 
 
 class Article(HTMLParser):
-    def __init__(self):
+    def __init__(self, qiita_id=None):
         super().__init__()
+        self.qiita_id = qiita_id
+        self.in_qiita_store = False
+        self.qiita_published = ""
         self.body = []
         self.headline = []
         self.ignored = None
@@ -75,7 +78,10 @@ class Article(HTMLParser):
             return
         if tag in {"script", "style", "svg", "noscript", "nav", "footer", "template"}:
             self.ignored = tag
-            self.in_json = tag == "script" and dict(attrs).get("type") == "application/ld+json"
+            props = dict(attrs)
+            self.in_json = tag == "script" and props.get("type") == "application/ld+json"
+            self.in_qiita_store = (self.qiita_id is not None and tag == "script" and props.get("type") == "application/json"
+                                   and props.get("data-js-react-on-rails-store") == "AppStoreWithReactOnRails")
         if tag == "title":
             self.in_title = True
         if tag in ("meta", "time"):
@@ -95,10 +101,13 @@ class Article(HTMLParser):
         if tag == self.ignored:
             self.ignored = None
             self.in_json = False
+            self.in_qiita_store = False
         if tag == "title":
             self.in_title = False
 
     def handle_data(self, data):
+        if self.in_qiita_store:
+            self.qiita_published = qiita_publication(data, self.qiita_id) or self.qiita_published
         if self.in_json and not self.published:
             match = re.search(r'"datePublished"\s*:\s*"(\d{4}-\d\d-\d\d[^"]{0,30})"', data)
             if match:
@@ -107,7 +116,21 @@ class Article(HTMLParser):
             (self.headline if self.in_title else self.body).append(data.strip())
 
 
+def qiita_publication(data, article_id):
+    # The article's JSON-LD datePublished can be the creation time of a draft.
+    try:
+        item = json.loads(data)["article"]["article"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return ""
+    if not isinstance(item, dict) or item.get("uuid") != article_id:
+        return ""
+    value = item.get("publishedAt")
+    return posting_time(value) if isinstance(value, str) else ""
+
+
 def published_date(article, text):
+    if article.qiita_id:
+        return article.qiita_published
     # A later <time> may describe a related story rather than the article.
     posted = prefer_posted(posting_time(article.published), posting_time(article.meta_date))
     if posted:
@@ -246,8 +269,9 @@ def qiita_items(content):
         if not isinstance(row, dict) or not all(isinstance(row.get(k), str)
                                                for k in ("url", "title", "created_at", "body")):
             raise ValueError("Qiita APIの記事形式が異なります。")
-        items.append(dict(url=row["url"], title=row["title"][:200],
-                          posted=row["created_at"], text=row["body"][:2000]))
+        updated = row.get("updated_at")
+        items.append(dict(url=row["url"], title=row["title"][:200], text=row["body"][:2000],
+                          created=row["created_at"], updated=updated if isinstance(updated, str) else ""))
     return {"items": items}
 
 
@@ -356,7 +380,12 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 return qiita_items(html)
             if feed:
                 return {"xml": html}
-            article = Article()
+            qiita_id = None
+            if host in ("qiita.com", "www.qiita.com"):
+                match = re.fullmatch(r"/[^/]+/items/([\w-]+)/?", target.path)
+                if match:
+                    qiita_id = match.group(1)
+            article = Article(qiita_id)
             article.feed(html)
             google_blog = same_article and origin == "deepmind.google" and host == "blog.google"
             if google_blog and article.og_type != "article":

@@ -72,6 +72,29 @@ class DailyDigest(unittest.TestCase):
     def records(self):
         return app.api("digest-state", {})["records"]
 
+    def test_qiita_api_refresh_preserves_posted_digest_without_summary_request(self):
+        self.daily.update(feeds=[dict(kind="qiitaTags", name="python", limit=5)], expanded=True, exclude=[])
+        self.setup_feed()
+        original = page("one")
+        self.collect([original])
+        self.auto()
+        before = self.records()[NAME]
+        self.assertEqual(before["keys"], [original["key"]])
+        row = dict(url=original["url"], title="one", text="api", created="2025-10-31T12:00+09:00",
+                   updated="2026-01-02T10:00+09:00")
+        request = dict(daily=self.daily, period=dict(first="2025-10-31", last=DAY, basis="posted"))
+        with (patch("feeds.qiita_items_page", return_value=[row]),
+              patch("feeds.preview", side_effect=[dict(xml="<feed/>"), dict(xml="<feed/>"),
+                                                  dict(original, posted="")]) as read,
+              patch("collect.summarize") as summarize):
+            app.api("collect", request)
+            self.assertEqual(read.call_count, 1)
+            app.api("collect", dict(request, checkUpdates=True))
+            read.assert_called_with(original["url"], check_length=True)
+            summarize.assert_not_called()
+        self.assertEqual(app.store("load", {})["state"]["items"][0]["posted"], original["posted"])
+        self.assertEqual(self.records()[NAME], before)
+
     def test_default_off_and_old_client_save(self):
         self.setup_feed(None)
         self.collect([page("one")])

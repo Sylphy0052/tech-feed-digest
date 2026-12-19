@@ -208,7 +208,7 @@ class PostingPeriods(unittest.TestCase):
         app.api("collect", dict(daily=self.settings))
         self.rows = {}
         self.pages.return_value = [dict(url="https://qiita.com/other/items/start?utm_source=tag",
-                                        title="start", text="excerpt", posted="2026-12-18T09:00+09:00")]
+                                        title="start", text="excerpt", created="2026-10-31T09:00+09:00")]
         self.read.reset_mock()
         app.api("collect", dict(daily=self.settings))
         self.assertEqual(self.read.call_count, 1)
@@ -277,9 +277,20 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.read.call_args_list if not c.kwargs.get("feed")], [link] * 3)
 
     def test_earlier_month_pages_past_newer_posts_and_keeps_partial_results(self):
-        first_page = [dict(url=url(str(i)), title=str(i), text="text", posted=self.rows["next"]) for i in range(100)]
+        first_page = [dict(url=url(str(i)), title=str(i), text="text", created=self.rows["next"]) for i in range(100)]
+        # One draft created before the period cannot rule out later pages.
+        first_page[0].update(created="2026-10-31T12:00Z", updated=self.rows["next"])
+        dates = {"0": self.rows["next"], "past": "2026-11-18T23:00Z"}
+
+        def preview(link, **kwargs):
+            page = self.preview(link, **kwargs)
+            if not kwargs.get("feed"):
+                page["posted"] = dates.get(link.split("/")[-1], "")
+            return page
+
+        self.read.side_effect = preview
         self.pages.side_effect = [first_page, [dict(url=url("past"), title="past", text="text",
-                                                    posted="2026-11-18T23:00Z")]]
+                                                    created="2026-11-18T23:00Z")]]
         self.rows = {}
         request = dict(daily=self.settings, period=dict(first="2026-11-20", last="2026-12-18"))
         app.api("collect", request)
@@ -514,17 +525,17 @@ class PostingPeriods(unittest.TestCase):
         read.assert_not_called()
         self.assertEqual(self.sent, [])
 
-    def test_optional_history_uses_creation_time_and_excludes_current_window(self):
+    def test_optional_history_uses_publication_time_and_excludes_current_window(self):
         snapshot = app.store("load", {})
         snapshot["state"]["settings"]["daily"]["backfill"] = True
         snapshot["state"]["settings"]["daily"]["feeds"][0]["limit"] = 100
         app.store("save", snapshot)
         self.rows = {"start": self.rows["start"]}
+        dates = dict(old="2026-12-01T12:00Z", future="2026-12-19T08:01+09:00", unknown="2026-12-14")
         history = self.replace("backfill.qiita_items_page", return_value=[
-            dict(url=url("old"), posted="2026-12-01T12:00Z"),
-            dict(url=url("future"), posted="2026-12-19T08:01+09:00"),
-            dict(url=url("unknown"), posted="2026-12-14")])
-        self.replace("backfill.preview", side_effect=self.preview)
+            dict(url=url(name), created="2026-10-31T12:00Z") for name in dates])
+        self.replace("backfill.preview", side_effect=lambda link: dict(
+            self.preview(link), posted=dates[link.split("/")[-1]]))
         summarize = self.replace("backfill.summarize", return_value=dict(summary="old", tags=[]))
         app.store("daily", app.collect_due(*app.due_settings()))
         history.assert_called_once_with("python", 1, 100)

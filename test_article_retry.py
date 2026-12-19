@@ -76,6 +76,21 @@ class ArticleRetry(unittest.TestCase):
         self.assertEqual(len(state["runs"]), 1)
         self.assertNotIn("lastDaily", state)
 
+    def test_legacy_retry_never_treats_creation_as_publication(self):
+        snapshot = self.load()
+        # Only a had been saved before the failures were recorded.
+        snapshot["state"]["items"] = [i for i in snapshot["state"]["items"] if i["url"] == url("a")]
+        for entry in snapshot["state"]["articleFailures"].values():
+            entry.pop("qiitaPublished", None)
+            entry.update(posted="2026-10-31T12:00+09:00", day="2026-10-31")
+        app.store("retry", snapshot)
+        self.read.side_effect = [dict(page("a"), text="元の本文"), page("b")]
+        self.assertEqual(self.retry("ab", day="2026-10-31")["recovered"], 1)
+        state = self.load()["state"]
+        self.assertEqual([i["posted"] for i in state["items"]], ["2026-12-18T09:00+09:00"])
+        self.assertEqual(state["articleFailures"][identify(url("b"))]["reason"], "投稿時刻不明")
+        self.summary.assert_not_called()
+
     def test_unchanged_body_does_not_trigger_summary(self):
         self.read.return_value = dict(page("a"), text="元の本文")
         self.assertEqual(self.retry("a")["recovered"], 1)
@@ -145,8 +160,9 @@ class ArticleRetry(unittest.TestCase):
         self.feed.side_effect = [dict(xml="<feed/>")]
         self.mock("feeds.qiita_items_page", return_value=[])
         self.mock("backfill.qiita_items_page", return_value=[
-            dict(url=url("past"), posted="2026-12-02T08:00+09:00")])
-        self.mock("backfill.preview", return_value=dict(page("past"), fullText=False))
+            dict(url=url("past"), created="2026-12-02T08:00+09:00")])
+        self.mock("backfill.preview", return_value=dict(page("past"), fullText=False,
+                                                        posted="2026-12-02T08:00+09:00"))
         link = "https://openai.com/index/example"
         self.mock("collect.search", return_value=[dict(url=link)])
         self.mock("collect.preview", return_value=dict(page("new"), url=link, fullText=False,
@@ -161,7 +177,7 @@ class ArticleRetry(unittest.TestCase):
             self.assertTrue(item["excerpt"])
             self.assertEqual(item["summary"], "要約")
 
-    def test_past_article_failure_uses_publication_window_and_ignores_unsavable_urls(self):
+    def test_past_article_failure_without_publication_uses_collection_day_and_ignores_unsavable_urls(self):
         snapshot = self.load()
         settings = snapshot["state"]["settings"]["daily"]
         settings.update(expanded=True, backfill=True)
@@ -169,12 +185,13 @@ class ArticleRetry(unittest.TestCase):
         self.feed.side_effect = [dict(xml="<feed/>")]
         self.mock("feeds.qiita_items_page", return_value=[])
         self.mock("backfill.qiita_items_page", return_value=[
-            dict(url=url(name), posted="2026-12-02T08:00+09:00") for name in ("past", "x" * 3001)])
+            dict(url=url(name), created="2026-12-02T08:00+09:00") for name in ("past", "x" * 3001)])
         self.mock("backfill.preview", side_effect=ValueError("HTTP 503"))
         app.store("daily", app.collect_due(settings, "2026-12-19"))
         pending = self.load()["state"]["articleFailures"]
         self.assertEqual(len(pending), 4)
-        self.assertEqual(pending[identify(url("past"))]["day"], "2026-12-02")
+        self.assertEqual(pending[identify(url("past"))]["posted"], "")
+        self.assertEqual(pending[identify(url("past"))]["day"], "2026-12-19")
         self.assertEqual(pending[identify(url("past"))]["retry"], "次の巡回で再試行")
 
     def test_wrong_target_excerpt_and_exclusion_leave_previous_content(self):

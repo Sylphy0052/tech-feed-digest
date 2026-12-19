@@ -123,7 +123,9 @@ def fetch_selected(state, pending, keys, check_version, *, rss=False):
             continue
 
         old = existing.get(key)
-        posted = entry["posted"] if rss else prefer_posted(entry["posted"], publication(page, site))
+        # Legacy failures may contain the creation time of a Qiita draft.
+        prior = entry["posted"] if site != "Qiita" or entry.get("qiitaPublished") else ""
+        posted = prior if rss else prefer_posted(prior, publication(page, site))
         posted = prefer_posted(old.get("posted") if old else "", posted)
         if not posting_day(posted):
             entry.update(stamp=stamp(), reason="投稿時刻不明", retry="登録・要約を見送り")

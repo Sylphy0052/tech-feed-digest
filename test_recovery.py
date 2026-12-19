@@ -1,4 +1,5 @@
 """Recovery of interrupted scheduled feeds using a private SQLite database."""
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -72,6 +73,22 @@ class FeedRecovery(unittest.TestCase):
             clock.sleep.side_effect = waits
             with self.assertRaises(StopIteration):
                 app.schedule()
+
+    def test_legacy_qiita_checkpoint_restores_work_without_draft_dates(self):
+        snapshot = self.before
+        snapshot["state"]["items"][0]["s"] = "Qiita"
+        app.store("save", snapshot)
+        with closing(sqlite3.connect(self.db_path)) as db:
+            for key, body in db.execute("SELECT key, body FROM feed_pending").fetchall():
+                entry = json.loads(body)
+                entry.pop("checkpointVersion", None)
+                entry["posted"] = "2025-10-31T12:00+09:00"
+                db.execute("UPDATE feed_pending SET body=? WHERE key=?", (json.dumps(entry), key))
+            db.commit()
+        app.store("recover", {})
+        state = self.assert_recovered()["state"]
+        self.assertEqual({i["title"]: i["posted"] for i in state["items"]},
+                         {"new": "", "updated": "2026-01-01T12:00+09:00"})
 
     def test_restart_then_reordered_feed_only_summarizes_unprocessed_article(self):
         self.start_scheduler()

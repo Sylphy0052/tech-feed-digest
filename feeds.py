@@ -122,6 +122,7 @@ def qiita_items_page(encoded_tag, page, limit):
 def feed_entries(site, url, limit, expanded, current, period, observed):
     xml = preview(url, feed=True)["xml"]
     seen = set()
+    outside_period = set()
 
     def eligible(entry):
         day = posting_day(entry["posted"], period.clock)
@@ -137,6 +138,8 @@ def feed_entries(site, url, limit, expanded, current, period, observed):
     for entry in parse_feed(site, xml):
         if eligible(entry):
             yield entry
+        elif entry["url"] not in seen:
+            outside_period.add(entry["url"])
         if len(seen) >= limit:
             return
     prefix = "https://qiita.com/tags/"
@@ -154,15 +157,21 @@ def feed_entries(site, url, limit, expanded, current, period, observed):
             link = article_url(site, item["url"])
             if not link:
                 continue
-            entry = dict(item, url=link, posted=posting_time(item["posted"]), fullText=False,
+            # The API gives search bounds, not a posting time. A draft created
+            # before the window may have been published during it.
+            created = posting_day(item.get("created"), period.clock)
+            updated = posting_day(item.get("updated"), period.clock)
+            if updated and updated < period.first:
+                older = True
+                continue
+            if link in outside_period or (created and created > period.last):
+                continue
+            entry = dict(url=link, title=item["title"], text=item["text"], fullText=False, posted="",
                          user=urlsplit(link).path.split("/")[1])
             if eligible(entry):
                 yield entry
             if len(seen) >= limit:
                 return
-            day = posting_day(entry["posted"], period.clock)
-            if day and day < period.first:
-                older = True
         if len(rows) < size or older:
             return
 
