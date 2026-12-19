@@ -1,4 +1,4 @@
-"""Posting windows are named for their exclusive end in Japan time."""
+"""Japan time: calendar dates for articles, exclusive end dates for scheduled windows."""
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -34,31 +34,32 @@ def cutoff(settings):
     return (settings.get("daily") or {}).get("time", "08:00")
 
 
-def posting_day(value, clock):
+def posting_day(value, clock=None):
+    """Without a schedule clock, use the actual publication date in Japan."""
     posted = posting_time(value or "")
     if not posted.endswith("+09:00"):
         return ""
     day = date.fromisoformat(posted[:10])
-    if posted[11:16] >= clock:
+    if clock is not None and posted[11:16] >= clock:
         if day == date.max:
             return ""
         day += DAY
     return day.isoformat()
 
 
-def article_day(item, basis, clock):
+def article_day(item, basis):
     if basis == "acquired":
         return item["date"]
     if basis != "posted":
         raise ValueError("日付の基準を確認してください。")
-    return posting_day(item.get("posted"), clock)
+    return posting_day(item.get("posted"))
 
 
 @dataclass(frozen=True)
 class Period:
     first: str
     last: str
-    clock: str
+    clock: str | None
     closed: str
 
     @property
@@ -93,18 +94,23 @@ class Period:
         return self.first <= day <= self.last
 
     @property
-    def start(self):
-        return (date.fromisoformat(self.first) - DAY).isoformat()
-
-    @property
     def label(self):
-        return f"{self.start} {self.clock}以上〜{self.last} {self.clock}未満（日本時間）"
+        if self.clock is None:
+            end = date.fromisoformat(self.last) + DAY
+            return f"{self.first} 00:00以上〜{end} 00:00未満（日本時間）"
+        start = date.fromisoformat(self.first) - DAY
+        return f"{start} {self.clock}以上〜{self.last} {self.clock}未満（日本時間）"
 
 
 def collection_period(settings, *, daily=None, hourly=False, selection=None):
     clock = cutoff(settings)
     if daily:
         return Period(daily, daily, clock, closed=daily)
+    # Older tabs submitted end dates without a basis. Respect their confirmed range.
+    if selection is not None and "basis" in selection:
+        if selection["basis"] != "posted":
+            raise ValueError("投稿日の指定を確認してください。")
+        clock = None
     current = posting_day(stamp() + "+09:00", clock)
     closed = (date.fromisoformat(current) - DAY).isoformat()
     if hourly:

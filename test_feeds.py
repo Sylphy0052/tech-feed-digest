@@ -172,7 +172,7 @@ class FeedRetry(unittest.TestCase):
         failed = list(result["articleFailures"].values())
         self.assertEqual([f["url"] for f in failed], ["https://qiita.com/example/items/a",
                                                     "https://qiita.com/example/items/b"])
-        self.assertEqual(failed[0]["day"], "2026-01-02")
+        self.assertEqual(failed[0]["day"], "2026-01-01")
         self.assertIn("SSLCertVerificationError", failed[0]["reason"])
         self.assertIn("該当せず", failed[0]["retry"])
         self.assertEqual(failed[1]["reason"], "HTTP 503")
