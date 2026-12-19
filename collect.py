@@ -180,8 +180,18 @@ def rss_group(entry, terms):
     return next((i for i, row in enumerate(terms) if any(t.casefold() in text for t in row)), None)
 
 
-def supplement_rss(site, groups, terms, period, stats):
+def matching_rss(site, entries, terms, period):
+    for entry in entries:
+        if (period.contains(posting_day(entry["posted"], period.clock))
+                and rss_group(entry, terms) is not None and retry_url(site, entry["url"]) == entry["url"]):
+            yield entry
+
+
+def supplement_rss(site, groups, terms, period, stats, rss_matches=None):
     entries = official_entries(site, stats)
+    if rss_matches is not None:
+        # Count matches before merging search hits or applying article limits.
+        rss_matches[site] = list(dict.fromkeys(e["url"] for e in matching_rss(site, entries, terms, period)))
     # A search hit may use a localized URL or match only in the article body.
     hits = {}
     for group in groups:
@@ -217,7 +227,7 @@ def supplement_rss(site, groups, terms, period, stats):
 
 
 def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None, *,
-               stats=None, rss_period=None):
+               stats=None, rss_period=None, rss_matches=None):
     # Check usage limits before fetching any pages. Share deduplication across searches.
     groups, terms = [], []
     for index, row in enumerate(queries, 1):
@@ -237,8 +247,10 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
             groups.append([])
     if rss_period and site in OFFICIAL_RSS and current():
         try:
-            supplement_rss(site, groups, terms, rss_period, stats)
+            supplement_rss(site, groups, terms, rss_period, stats, rss_matches)
         except ValueError as exc:
+            if rss_matches is not None:
+                rss_matches[site] = None
             failures["公式RSS", str(exc)] += 1
             if isinstance(exc, RateLimited):
                 stats["アクセス制限による見送り"] += sum(map(len, groups))
@@ -415,7 +427,7 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
-            checkpoint=None, can_send=None, period=None, check_updates=False):
+            checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
     article_failures = {}
@@ -502,7 +514,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 try:
                     pages = candidates(site, queries, removed, failures, current,
                                        on_failure, skip_body, stats=stats,
-                                       rss_period=period if settings.get("officialRss") is True else None)
+                                       rss_period=period if settings.get("officialRss") is True else None,
+                                       rss_matches=rss_matches)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1

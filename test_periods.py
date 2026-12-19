@@ -361,6 +361,7 @@ class PostingPeriods(unittest.TestCase):
         self.assertIn("RSS候補1件", saved["siteStatus"]["OpenAI"]["details"])
         self.assertIn("RSS候補1件", saved["runs"][0]["message"])
         self.assertEqual(saved["dailyHistory"][0]["sites"]["OpenAI"]["stats"]["RSS候補"], 1)
+        self.assertEqual(saved["dailyHistory"][0]["sites"]["OpenAI"]["rssCheck"], {"total": 1, "missing": 0})
         app.collect_saved(saved, settings, hourly=True, scheduled=True)
         self.assertEqual(read.call_count, 2)
         app.api("collect", dict(daily=settings))
@@ -368,6 +369,103 @@ class PostingPeriods(unittest.TestCase):
         read.assert_called_with("https://openai.com/news/rss.xml", feed=True)
         self.assertEqual(self.sent, ["demo"])
         self.assertEqual(len(self.saved()["items"]), 1)
+
+    def test_daily_rss_counts_distinct_matches_and_keeps_snapshot_after_recovery(self):
+        base = "https://openai.com/index/"
+        snapshot = app.store("load", {})
+        state = snapshot["state"]
+        daily = state["settings"]["daily"]
+        daily.update(sites=["OpenAI"], feeds=[], terms=[["codex"], ["voice"]], officialRss=True)
+        state["removed"].append(app.identify(base + "removed"))
+        state["items"].append(dict(self.preview(base + "saved"), key=app.identify(base + "saved")))
+        app.store("save", snapshot)
+
+        def entry(slug, time="start", title="Codex"):
+            return (f"<item><link>{base}{slug}</link><title>{title}</title>"
+                    f"<pubDate>{self.rows[time]}</pubDate></item>")
+
+        rows = [entry("saved"), entry("web"), entry("new", "end", "Voice"), entry("missing"),
+                entry("new?src=rss"), entry("removed"), entry("early", "early"), entry("next", "next"),
+                entry("unknown", "day"), entry("other", title="Other")]
+        xml = "<rss><channel>" + "".join(rows) + "</channel></rss>"
+
+        def read(link, **kwargs):
+            if kwargs.get("feed"):
+                return dict(xml=xml)
+            if link == base + "missing":
+                raise ValueError("HTTP 503")
+            return self.preview(link)
+
+        self.replace("collect.stamp", return_value="2026-12-19 08:10")
+        self.replace("retry_articles.stamp", return_value="2026-12-19 08:10")
+        self.replace("collect.search", side_effect=[[dict(url=base + "web", title="Codex")], []])
+        fetch = self.replace("collect.preview", side_effect=read)
+        version = app.store("daily", app.collect_due(*app.due_settings()))
+        saved = self.saved()
+        record = saved["dailyHistory"][0]["sites"]["OpenAI"]
+        self.assertEqual(record["rssCheck"], {"total": 4, "missing": 1})
+        self.assertNotIn(base, str(record))
+        self.assertCountEqual([item["url"] for item in saved["items"]], [base + s for s in ("saved", "web", "new")])
+        self.assertCountEqual(self.sent, ["web", "new"])
+        self.assertEqual([c.args[0] for c in fetch.call_args_list if c.kwargs.get("feed")],
+                         ["https://openai.com/news/rss.xml"])
+
+        request = dict(version, day="2026-12-19")
+        selection = app.api("rss-preview", request)["entries"]
+        self.assertEqual([e["url"] for e in selection], [base + "missing"])
+        self.replace("retry_articles.preview", side_effect=self.preview)
+        self.replace("retry_articles.summarize", return_value=dict(summary="回収", tags=[]))
+        self.assertEqual(app.api("rss-recover", dict(request, selection=selection))["recovered"], 1)
+        self.assertEqual(self.saved()["dailyHistory"], saved["dailyHistory"])
+
+    def test_daily_rss_includes_overflow_and_checks_concurrent_edits_at_commit(self):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["OpenAI"], feeds=[], terms=["Codex"], officialRss=True)
+        app.store("save", snapshot)
+        links = [f"https://openai.com/index/article-{i}" for i in range(12)]
+        rows = "".join(f"<item><title>Codex</title><link>{link}</link>"
+                       f"<pubDate>2026-12-18T09:{i:02}:00+09:00</pubDate></item>"
+                       for i, link in enumerate(links))
+
+        def read(link, **kwargs):
+            if kwargs.get("feed"):
+                return dict(xml="<rss><channel>" + rows + "</channel></rss>")
+            return self.preview(link)
+
+        self.replace("collect.stamp", return_value="2026-12-19 08:10")
+        self.replace("collect.search", return_value=[])
+        fetch = self.replace("collect.preview", side_effect=read)
+        pending = app.collect_due(*app.due_settings())
+        self.assertEqual(fetch.call_count, 11)  # One feed and the ten newest articles.
+        self.assertCountEqual(self.sent, [f"article-{i}" for i in range(2, 12)])
+
+        # Another tab saves the oldest article and discards the newest before the daily write.
+        edit = app.store("load", {})
+        edit["state"]["items"].append(dict(self.preview(links[0]), key=app.identify(links[0])))
+        edit["state"]["removed"].append(app.identify(links[-1]))
+        app.store("save", edit)
+        app.store("daily", pending)
+        saved = self.saved()
+        self.assertCountEqual([item["url"] for item in saved["items"]], [links[0], *links[2:11]])
+        record = saved["dailyHistory"][0]["sites"]["OpenAI"]
+        self.assertEqual(record["stats"]["RSS候補上限"], 2)
+        self.assertEqual(record["rssCheck"], {"total": 11, "missing": 1})
+
+    def test_daily_rss_distinguishes_empty_feed_failure_and_unchecked_site(self):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["OpenAI", "Google DeepMind", "note"], feeds=[], terms=["AI"], officialRss=True)
+        app.store("save", snapshot)
+        self.replace("collect.search", return_value=[])
+        read = self.replace("collect.preview", side_effect=[dict(xml="<rss><channel/></rss>"), ValueError("503")])
+        app.store("daily", app.collect_due(*app.due_settings()))
+        sites = self.saved()["dailyHistory"][0]["sites"]
+        self.assertEqual(sites["OpenAI"]["rssCheck"], {"total": 0, "missing": 0})
+        self.assertIsNone(sites["Google DeepMind"]["rssCheck"])
+        self.assertNotIn("rssCheck", sites["note"])
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(self.sent, [])
 
     def test_manual_groups_apply_dates_per_row_and_recover_from_one_search_error(self):
         snapshot = app.store("load", {})
