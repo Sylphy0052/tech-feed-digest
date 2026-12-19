@@ -565,6 +565,7 @@ test('未保存率から対象件数と取得元全体の除外理由を開き�
  assert.equal(note.hidden,false)
  assert.match(grid.innerHTML,/class="problem".*>25%<\/button>/)
  grid.onclick({target:{closest:()=>({dataset:{run:'0',site:'0'},setAttribute(){}})}})
+ assert.doesNotMatch(info.innerHTML,/公開検索の内訳/)
  assert.match(info.innerHTML,/未保存1件／対象4件（25%）.*RSS候補12件.*取得元全体.*期間外.*6件.*除外語.*1件/)
  metric.value='rate'
  metric.onchange()
@@ -585,6 +586,7 @@ test('取得状況の更新で日次履歴が届き、選んだ日の内訳を�
  const metric=elements['daily-metric']={value:'added',selectedOptions:[{text:'新着'}]}
  const record={outcome:'取得失敗',fetched:3,added:2,updated:0,failures:1,summaries:2,summaryFailures:1,
   duplicates:0,skippedBodies:0,unknown:0,stats:{検索候補:4,期間外:1}}
+ record.searchGroups=[{candidates:4,selected:1},null,{candidates:0,selected:0}]
  const dailyHistory=[{day:'2026-12-19',clock:'08:00',sites:{note:record}},
   {day:'2026-12-18',clock:'08:00',sites:{OpenAI:{outcome:'中断のため未実行'}}}]
  await pollStatus({active:null,version:2,schedule:{state:'disabled'},sites:{},runs:[],dailyHistory})
@@ -593,6 +595,7 @@ test('取得状況の更新で日次履歴が届き、選んだ日の内訳を�
  metric.onchange()
  assert.match(grid.innerHTML,/>50% !</)
  grid.onclick({target:{closest:()=>({dataset:{run:'0',site:'0'},setAttribute(){}})}})
+ assert.match(info.innerHTML,/公開検索の内訳.*1行目　候補4件・選別後1件.*2行目　記録なし.*3行目　候補0件・選別後0件/)
  assert.match(info.innerHTML,/2026-12-19 note.*取得失敗1件.*要約成功1件／2件.*検索候補4件・期間外1件/)
 })
 

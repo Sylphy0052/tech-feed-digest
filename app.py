@@ -372,7 +372,8 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
         result = collect(query, state, current, deleted, publish_progress, new_only=hourly, period=period,
                          check_updates=check_updates,
                          checkpoint=checkpoint if scheduled else None,
-                         can_send=can_send if scheduled else None, rss_matches=rss_matches)
+                         can_send=can_send if scheduled else None, rss_matches=rss_matches,
+                         record_search_groups=scheduled and bool(daily))
         if result and rss_matches:
             result["rssMatches"] = rss_matches
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:

@@ -1,4 +1,5 @@
 """Posting windows with isolated storage, simulated feeds and recorded outbound calls."""
+import json
 import tempfile
 import unittest
 from datetime import datetime
@@ -93,6 +94,7 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual((run["day"], run["clock"]), ("2026-12-19", "08:00"))
         self.assertEqual(run["sites"]["note"], {"outcome": "検索語がないため未実行"})
         qiita = run["sites"]["Qiita"]
+        self.assertNotIn("searchGroups", qiita)
         self.assertEqual((qiita["added"], qiita["summaries"], qiita["summaryFailures"]), (2, 2, 1))
         search.assert_not_called()
         snapshot = app.store("load", {})
@@ -326,6 +328,56 @@ class PostingPeriods(unittest.TestCase):
         self.assertIn("通常取得 追加2件・過去記事 追加1件", self.saved()["runs"][0]["message"])
         self.assertEqual(len(self.saved()["undated"]), 3)
 
+    def test_daily_search_counts_before_merging_rows_and_applying_the_site_limit(self):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["note"], feeds=[], terms=[["python"], ["tts"], ["video"]], expanded=False)
+        app.store("save", snapshot)
+        links = [f"https://note.com/dev/n/n{i:012d}" for i in range(11)]
+        replies = iter([links + [links[0], "https://example.com/other"], [links[0]], []])
+
+        def search(prompt, *, search_term, **kwargs):
+            call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term))
+            hits = [dict(url=link, title="result") for link in next(replies)]
+            result = dict(type="tool_result", tool_use_id="first", content="Links: " + json.dumps(hits))
+            return [dict(type="assistant", message=dict(content=[call])),
+                    dict(type="user", message=dict(content=[result]))]
+
+        ask = self.replace("discovery.ask", side_effect=search)
+        read = self.replace("collect.preview", side_effect=lambda link, **kw:
+                            dict(self.preview(link), posted="2026-12-19T06:00+09:00"))
+        self.replace("collect.stamp", return_value="2026-12-19 08:10")
+        app.store("daily", app.collect_due(*app.due_settings()))
+        record = self.saved()["dailyHistory"][0]["sites"]["note"]
+        self.assertEqual(record["searchGroups"], [dict(candidates=13, selected=10),
+                                                  dict(candidates=1, selected=1),
+                                                  dict(candidates=0, selected=0)])
+        self.assertEqual((record["stats"]["検索候補"], record["stats"]["検索上限"]), (14, 1))
+        self.assertEqual((ask.call_count, read.call_count, record["added"]), (3, 10, 2))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_daily_search_keeps_missing_rows_distinct_from_empty_results(self):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["note"], feeds=[], terms=[["a" * 351], ["tts"], ["video"]])
+        app.store("save", snapshot)
+        search = self.replace("collect.search", side_effect=[ValueError("検索失敗"), []])
+        app.store("daily", app.collect_due(*app.due_settings()))
+        record = self.saved()["dailyHistory"][0]["sites"]["note"]
+        self.assertEqual(record["searchGroups"], [None, None, dict(candidates=0, selected=0)])
+        self.assertEqual([c.args[0] for c in search.call_args_list], ["tts", "video"])
+
+    def test_daily_search_keeps_completed_counts_on_usage_limit(self):
+        snapshot = app.store("load", {})
+        daily = snapshot["state"]["settings"]["daily"]
+        daily.update(sites=["note"], feeds=[], terms=[["python"], ["tts"], ["video"]])
+        app.store("save", snapshot)
+        search = self.replace("collect.search", side_effect=[[], UsageLimitError("利用制限")])
+        app.store("daily", app.collect_due(*app.due_settings()))
+        record = self.saved()["dailyHistory"][0]["sites"]["note"]
+        self.assertEqual(record["searchGroups"], [dict(candidates=0, selected=0), None, None])
+        self.assertEqual(search.call_count, 2)
+
     def test_daily_groups_share_site_limit_and_keep_newest_per_group(self):
         snapshot = app.store("load", {})
         settings = snapshot["state"]["settings"]["daily"]
@@ -372,6 +424,8 @@ class PostingPeriods(unittest.TestCase):
         self.assertIn("RSS候補1件", saved["siteStatus"]["OpenAI"]["details"])
         self.assertIn("RSS候補1件", saved["runs"][0]["message"])
         self.assertEqual(saved["dailyHistory"][0]["sites"]["OpenAI"]["stats"]["RSS候補"], 1)
+        self.assertEqual(saved["dailyHistory"][0]["sites"]["OpenAI"]["searchGroups"],
+                         [dict(candidates=0, selected=0), dict(candidates=0, selected=0)])
         self.assertEqual(saved["dailyHistory"][0]["sites"]["OpenAI"]["rssCheck"], {"total": 1, "missing": 0})
         app.collect_saved(saved, settings, hourly=True, scheduled=True)
         self.assertEqual(read.call_count, 2)
