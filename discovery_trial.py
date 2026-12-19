@@ -452,12 +452,25 @@ def is_valid_score(row: dict | None) -> bool:
     return (
         row is not None
         and all(
-            type(row.get(name)) is int and 0 <= row[name] <= limit
+            type(row.get(name)) in (int, float) and 0 <= row[name] <= limit
             for name, limit in SCORE_LIMITS.items()
         )
-        and type(row.get("promotion")) is bool
-        and type(row.get("duplicate")) is bool
+        # A flag that the model leaves out means that it does not apply.
+        and all(
+            type(row.get(name, False)) is bool for name in ("promotion", "duplicate")
+        )
     )
+
+
+def rejection(row: dict, score: float) -> str | None:
+    if row.get("duplicate"):
+        return "転載"
+    if row.get("promotion"):
+        return "宣伝"
+    # Rich procedures must not lift an article the reader has no use for.
+    if row["relevance"] < MIN_RELEVANCE:
+        return "関係が薄い"
+    return "点数不足" if score < MIN_SCORE else None
 
 
 def score_all(
@@ -505,16 +518,8 @@ def score_all(
             state["seen"].append(item["key"])
             points = {name: row[name] for name in SCORE_LIMITS}
             score = sum(points.values())
-            # Rich procedures must not lift an article the reader has no use for.
-            if row["duplicate"]:
-                reason = "転載"
-            elif row["promotion"]:
-                reason = "宣伝"
-            elif row["relevance"] < MIN_RELEVANCE:
-                reason = "関係が薄い"
-            elif score < MIN_SCORE:
-                reason = "点数不足"
-            else:
+            reason = rejection(row, score)
+            if reason is None:
                 state["pool"][item["key"]] = dict(item, score=score, points=points)
                 continue
             for method in item["methods"]:
