@@ -268,6 +268,67 @@ class PostingPeriods(unittest.TestCase):
         self.assertIn("通常取得 追加2件・過去記事 追加1件", self.saved()["runs"][0]["message"])
         self.assertEqual(len(self.saved()["undated"]), 3)
 
+    def test_daily_groups_share_site_limit_and_keep_newest_per_group(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["OpenAI"], feeds=[], terms=[["python", "codex"], ["tts"], ["video"]],
+                        expanded=False)
+        app.store("save", snapshot)
+        base = "https://openai.com/index/"
+        search = self.replace("collect.search", side_effect=[
+            [dict(url=base + name) for name in ("old", "new")],
+            [dict(url=base + "old?utm_source=feed"), dict(url=base + "voice")],
+            [dict(url=base + "video")]])
+        self.replace("collect.stamp", return_value="2026-12-19 08:10")
+
+        def preview(link):
+            hour = {"new": 7, "old": 6, "voice": 1, "video": 0}[link.split("/")[-1]]
+            return dict(self.preview(link), posted=f"2026-12-19T0{hour}:00+09:00")
+
+        read = self.replace("collect.preview", side_effect=preview)
+        app.store("daily", app.collect_due(*app.due_settings()))
+        self.assertEqual([c.args for c in search.call_args_list],
+                         [("python OR codex", "OpenAI"), ("tts", "OpenAI"), ("video", "OpenAI")])
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual(self.sent, ["new", "voice"])
+        self.assertCountEqual([i["title"] for i in self.saved()["items"]], ["new", "voice"])
+        app.collect_saved(self.saved(), settings, hourly=True, scheduled=True)
+        self.assertEqual(search.call_count, 3)
+
+    def test_manual_groups_apply_dates_per_row_and_recover_from_one_search_error(self):
+        snapshot = app.store("load", {})
+        prefs = snapshot["state"]["settings"]
+        prefs.update(sites=["Qiita"], feeds=[], exclude=[], expanded=True)
+        app.store("save", snapshot)
+        search = self.replace("collect.search", side_effect=[
+            [dict(url=url(str(i))) for i in range(10)], ValueError("検索エラー"),
+            [dict(url=url("voice")), dict(url=url("0"))]])
+        read = self.replace("collect.preview", side_effect=lambda link: dict(
+            self.preview(link), posted="2026-12-18T09:00+09:00"))
+        app.api("collect", dict(current=prefs, terms=[["a" * 310, "long term"], ["video"], ["tts"]],
+                                period=dict(first="2026-12-17", last="2026-12-18", basis="posted")))
+        bounds = " after:2026-12-15 before:2026-12-19"
+        self.assertEqual([c.args for c in search.call_args_list],
+                         [(q + bounds, "Qiita") for q in ("a" * 310, "video", "tts")])
+        self.assertEqual(read.call_count, 11)
+        self.assertEqual(self.sent, ["0", "voice"] + list("12345678"))
+        self.assertEqual(len(self.saved()["items"]), 10)
+        self.assertIn("検索2行目失敗", self.saved()["runs"][0]["message"])
+
+    def test_search_limit_stops_remaining_groups_and_sites(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["Qiita", "note"], feeds=[], terms=[["alpha"], ["beta"], ["gamma"]])
+        app.store("save", snapshot)
+        search = self.replace("collect.search", side_effect=[
+            [dict(url=url("a"))], UsageLimitError("利用制限")])
+        read = self.replace("collect.preview")
+        result = app.api("collect", dict(daily=settings))
+        self.assertEqual(result["stopReason"], "利用制限")
+        self.assertEqual([c.args for c in search.call_args_list], [("alpha", "Qiita"), ("beta", "Qiita")])
+        read.assert_not_called()
+        self.assertEqual(self.sent, [])
+
     def test_optional_history_uses_creation_time_and_excludes_current_window(self):
         snapshot = app.store("load", {})
         snapshot["state"]["settings"]["daily"]["backfill"] = True
