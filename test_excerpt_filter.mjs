@@ -12,7 +12,10 @@ function feed(items){
   value:'',checked:false,previousElementSibling:{},classList:{toggle(){}},setAttribute(){}
  }]))
  elements.basis={}
- elements.month={}
+ elements.month={value:'2026-12',checkValidity:()=>true}
+ elements['collect-from']={value:'2026-12-17'}
+ elements['collect-to']={value:'2026-12-17'}
+ elements['collection-range']={}
  elements.modal.showModal=()=>{elements.modal.open=true}
  elements.modal.close=()=>{elements.modal.open=false}
  elements.context.querySelector=()=>({getContext(){},isConnected:false})
@@ -279,6 +282,49 @@ test('投稿の境界をカレンダー、フィード、話題、ダイジェ�
  assert.equal(ui.cards().length,7)
  assert.equal(ui.digestInput(ui.today).total,7)
  assert.equal(JSON.stringify(ui.state),before)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('取得結果と記事数を分け、未確認の日や時刻設定の違いを成功と表示しない',async()=>{
+ const ui=feed([{key:'a'}])
+ const run={first:'2026-12-12',last:'2026-12-17',clock:'08:00',closed:'2026-12-17',kind:'定期実行',
+  stamp:'2026-12-17 08:05',observed:['2026-12-14','2026-12-17'],sources:['Qiita','Zenn'],problems:{}}
+ ui.state.trackedAfter='2026-12-10'
+ ui.state.collectionHistory=[
+  {...run,first:'2026-12-17',problems:{Qiita:'<通信失敗>'}},
+  {...run,first:'2026-12-16',last:'2026-12-16',problems:{Qiita:'失敗',Zenn:'失敗'}},
+  {...run,first:'2026-12-15',last:'2026-12-15',clock:'06:00',observed:['2026-12-15']},
+  {...run,first:'2026-12-13',last:'2026-12-13',closed:'2026-12-12'},run]
+ await ui.action('days')
+ const html=ui.elements.modal.innerHTML
+ for(const text of ['17分 1件 一部失敗','16分 0件 失敗','15分 0件 未確認','14分 0件 成功',
+  '13分 0件 途中まで','11分 0件 未実行','10分 0件 記録なし','Qiita　&lt;通信失敗&gt;'])assert.ok(html.includes(text),text)
+ assert.doesNotMatch(html,/<通信失敗>/)
+ ui.elements.basis.onchange({target:{value:'acquired'}})
+ await ui.action('days')
+ assert.doesNotMatch(ui.elements.modal.innerHTML,/取得日を選ぶ|一部失敗|未実行/)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('カレンダーで1日と月をまたぐ期間を選び、確認画面を閉じるまで送信しない',async()=>{
+ const ui=feed([])
+ const pick=day=>ui.action('pick-day',null,{dataset:{day}})
+ const {modal}=ui.elements
+ await ui.action('days')
+ await ui.action('start-pick')
+ await pick('2026-12-03')
+ await ui.action('review-period')
+ assert.equal(modal.innerHTML.match(/value="2026-12-03"/g)?.length,2)
+ await ui.action('close')
+ await ui.action('days')
+ await ui.action('start-pick')
+ await pick('2026-12-02')
+ await ui.action('month-prev')
+ await pick('2026-11-30')
+ await ui.action('review-period')
+ assert.match(modal.innerHTML,/id="collect-from"[^>]+value="2026-11-30"/)
+ assert.match(modal.innerHTML,/id="collect-to"[^>]+value="2026-12-02"/)
+ await ui.action('close')
  assert.deepEqual(ui.calls,[])
 })
 

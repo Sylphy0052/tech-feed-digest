@@ -223,6 +223,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     undated, dated = {}, set()
     started = monotonic()
     reports = {}
+    confirmed = set()
+    problems = {}
     total_summary_time = 0
     summary_count = 0
     page_count = 0
@@ -278,6 +280,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                     failures["検索", stop_reason] += 1
                     pages = ()
             else:
+                problems[site] = "検索語がないため未実行"
                 messages.append(f"{site} 検索語なしのため指定期間は未確認です。")
                 continue
         save_article = checkpoint if targets else None
@@ -389,11 +392,15 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         details += (f"・投稿時刻不明{unknown}件・{period.coverage(observed)}"
                     f"（{scope}と件数上限の範囲内。確認した日にも未取得の記事があり得ます）")
         errors = "、".join(filter(None, (reason, failure_report(summary_failures))))
+        confirmed.update(day for day in observed if period.contains(day))
+        if errors or stop_reason:
+            problems[site] = errors or stop_reason
         reports[site] = dict(stamp=stamp(), success=not failures and not stop_reason,
                              outcome=outcome, errors=errors, details=details)
         messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
             for skipped in settings["sites"][index:]:
+                problems[skipped] = "中断のため未実行"
                 messages.append(f"{skipped} 中断のため指定期間は未確認です。")
             break
     elapsed = monotonic() - started
@@ -408,6 +415,9 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         counts += f"・過去記事 追加{past}件"
     totals = f"{counts}　{period.label}　" + totals
     return {"items": added, "changes": changes, "undated": undated, "dated": sorted(dated),
+            "calendar": dict(first=period.first, last=period.last, clock=period.clock, closed=period.closed,
+                             observed=sorted(confirmed), problems=problems, sources=settings["sites"],
+                             fetched=page_count),
             "message": " / ".join([totals, *messages]),
             "stamp": stamp(), "stopReason": stop_reason, "sites": reports,
             "limitedSites": sorted(limited_sites), "failedFeeds": sorted(failed_feeds)}

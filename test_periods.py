@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import app
 import library
+from discovery import UsageLimitError
 from periods import collection_period, posting_day
 
 
@@ -173,6 +174,54 @@ class PostingPeriods(unittest.TestCase):
                 app.api("collect", dict(daily=self.settings, period=dict(first=first, last=last)))
         self.assertEqual(self.sent, [])
         self.pages.assert_not_called()
+
+    def test_calendar_retries_overlap_without_overwriting_other_days_or_repeating_summaries(self):
+        self.rows = dict(start=self.rows["start"], early=self.rows["early"])
+        self.pages.side_effect = ValueError("配信エラー")
+        app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-17", last="2026-12-19")))
+        original, = self.saved()["collectionHistory"]
+        self.assertEqual(original["observed"], ["2026-12-18", "2026-12-19"])
+        self.assertIn("配信エラー", original["problems"]["Qiita"])
+        self.pages.side_effect = None
+        self.sent.clear()
+        app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-19", last="2026-12-19")))
+        saved = self.saved()
+        latest, older = saved["collectionHistory"]
+        self.assertEqual(older, original)
+        self.assertEqual(latest["problems"], {})
+        self.assertEqual(latest["observed"], ["2026-12-19"])
+        self.assertEqual(len(saved["items"]), 2)
+        self.assertEqual(self.sent, [])
+
+    def test_calendar_keeps_prior_daily_failure_when_hourly_checks_rotate_the_log(self):
+        snapshot = app.store("load", {})
+        message = ("定期実行　通常取得 追加1件　2026-12-18 08:00以上〜2026-12-19 08:00未満（日本時間）"
+                   " / Qiita 取得失敗　本文取得失敗 / Zenn 取得成功　取得1件")
+        snapshot["state"]["runs"] = [dict(stamp="2026-12-19 08:05", message=message)]
+        app.store("save", snapshot)
+        record, = app.api("load", {})["state"]["collectionHistory"]
+        self.assertTrue(record["partial"])
+        self.assertEqual((record["first"], record["last"]), ("2026-12-19", "2026-12-19"))
+        self.rows = {}
+        state = self.saved()
+        hourly = app.collect_saved(state, self.settings, hourly=True, scheduled=True)
+        for _ in range(31):
+            app.apply_collection(state, self.settings, None, hourly, hourly=True)
+        self.assertEqual(len(state["runs"]), 30)
+        self.assertEqual(state["collectionHistory"], [record])
+        self.assertEqual(state["trackedAfter"], "2026-12-19")
+
+    def test_calendar_reports_interrupted_summary_and_skipped_sources(self):
+        snapshot = app.store("load", {})
+        settings = snapshot["state"]["settings"]["daily"]
+        settings["sites"].append("Zenn")
+        app.store("save", snapshot)
+        self.rows = dict(start=self.rows["start"])
+        self.replace("collect.summarize", side_effect=UsageLimitError("上限"))
+        app.api("collect", dict(daily=settings))
+        record, = self.saved()["collectionHistory"]
+        self.assertIn("上限", record["problems"]["Qiita"])
+        self.assertIn("中断", record["problems"]["Zenn"])
 
     def test_saved_dates_digest_and_question_do_not_rewrite_items(self):
         snapshot = app.store("load", {})

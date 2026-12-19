@@ -15,7 +15,7 @@ from feeds import SOURCES
 from reader import JST, prefer_posted, preview
 from notebook import destination, draft
 from library import answer
-from periods import article_day, collection_period, cutoff
+from periods import article_day, collection_period, cutoff, previous_collections
 
 ADDRESS = ("127.0.0.1", 8765)
 HOST = "%s:%d" % ADDRESS
@@ -123,6 +123,16 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     if (today or hourly) and settings.get("expanded") is True and settings.get("feeds"):
         state["lastFeedCheck"] = time.time()
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
+    if "calendar" in result:
+        history = previous_collections(state)
+        record = result["calendar"]
+        if not hourly:
+            # A single entry covers a whole range. Newest matching entry wins.
+            history = [r for r in history if r["clock"] != record["clock"]
+                       or r["first"] < record["first"] or r["last"] > record["last"]]
+            history.insert(0, dict(record, stamp=result["stamp"], kind=label))
+        state["collectionHistory"] = history
+        state.setdefault("trackedAfter", record["closed"])
     sites = state.setdefault("siteStatus", {})
     for site, latest in result.get("sites", {}).items():
         success = sites.get(site, {}).get("lastSuccess")
@@ -517,6 +527,7 @@ def api(command, payload):
         result = store(command, payload)
         # Keep original IDs for saved stars and topic references.
         if result.get("state"):
+            result["state"]["collectionHistory"] = previous_collections(result["state"])
             for item in result["state"]["items"]:
                 if item.get("url"):
                     key = identify(item["url"])

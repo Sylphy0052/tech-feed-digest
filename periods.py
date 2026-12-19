@@ -1,10 +1,33 @@
 """Posting windows are named for their exclusive end in Japan time."""
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from reader import posting_time, stamp
 
 DAY = timedelta(days=1)
+
+
+def previous_collections(state):
+    """Preserve recognizable pre-calendar logs without guessing results from article counts."""
+    if "collectionHistory" in state:
+        return state["collectionHistory"]
+    history = []
+    for run in state.get("runs", []):
+        message = run.get("message", "")
+        match = re.match(r"(定期実行|手動・現在の条件|手動・定期条件)　通常取得 追加\d+件(?:・過去記事 追加\d+件)?　"
+                         r"(\d{4}-\d\d-\d\d) (\d\d:\d\d)以上〜(\d{4}-\d\d-\d\d) \3未満（日本時間）", message)
+        if match:
+            kind, start, clock, last = match.groups()
+            try:
+                first = (date.fromisoformat(start) + DAY).isoformat()
+            except (ValueError, OverflowError):
+                continue
+            outcomes = re.findall(r" / [^ /　]+ (取得成功|取得失敗|中断)　", message)
+            failed = any(outcome != "取得成功" for outcome in outcomes)
+            history.append(dict(first=first, last=last, clock=clock, stamp=run["stamp"], kind=kind,
+                                legacy=message, failed=failed, partial=failed and "取得成功" in outcomes))
+    return history
 
 
 def cutoff(settings):
