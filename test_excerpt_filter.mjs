@@ -417,9 +417,11 @@ test('質問で開始日だけ指定したときは進行中の期間までを�
 test('noteを選んだ時だけ公開検索し、選択解除後も保存した記事を絞り込める',async()=>{
  const ui=feed([{key:'note1',s:'note'},{key:'other'}])
  const prefs=ui.state.settings
- assert.match(ui.sourceChoices(prefs,ui.community),/title="note.com"[^>]*><input[^>]* >note</)
+ const noteInput=()=>ui.sourceChoices(prefs,ui.community).match(/title="note\.com"><input([^>]*)>note<\/label>/)[1]
+ assert.doesNotMatch(noteInput(),/\bchecked\b/)
  assert.ok(!ui.searchSites(prefs).includes('note'))
  prefs.sites.push('note')
+ assert.match(noteInput(),/\bchecked\b/)
  assert.ok(ui.searchSites(prefs).includes('note'))
  const u=ui.publicURL('https://note.com/dev/n/n0123456789ab/?referrer=feed#section')
  assert.equal(u.href,'https://note.com/dev/n/n0123456789ab')
