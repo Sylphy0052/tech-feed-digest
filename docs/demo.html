@@ -2388,7 +2388,7 @@ function scheduleText(plan){
 }
 let logVersion,watchTimer,watchId=0
 function statusBox(){
- box('取得状況',(demo?'':'<p id="run-next" role="status">次の定期取得を確認中です。</p>')+
+ box('取得状況',(demo?'':'<p id="run-next" role="status" tabindex="-1" autofocus>次の定期取得を確認中です。</p>')+
   '<div id="run-active" role="status"></div><div id="daily-trend"></div><div id="run-log">'+
   runLog(state.siteStatus||{},state.runs)+'</div>')
  if(!demo)showDailyTrend(state.dailyHistory)
