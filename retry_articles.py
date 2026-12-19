@@ -110,6 +110,11 @@ def fetch_selected(state, pending, keys, check_version, *, rss=False):
                 entry["reason"] = "アクセス制限のため未実行"
             continue
         check_version()
+        # Older Qiita failures could store the draft date in both posted and day.
+        # The original period end cannot be recovered from such a record.
+        if entry.get("dayFromRetry") or (site == "Qiita" and not entry.get("qiitaPublished")
+                                         and posting_day(entry["posted"])):
+            entry.update(posted="", day=stamp()[:10], dayFromRetry=True)
         try:
             page = preview(url, check_length=True, same_article=True)
             if retry_url(site, page["url"]) != url:
@@ -128,6 +133,9 @@ def fetch_selected(state, pending, keys, check_version, *, rss=False):
         if not posting_day(posted):
             entry.update(stamp=stamp(), reason="投稿時刻不明", retry="登録・要約を見送り")
             continue
+        if site == "Qiita":
+            entry.update(posted=posted, day=posting_day(posted), qiitaPublished=True)
+            entry.pop("dayFromRetry", None)
         text = (page["title"] + " " + page["text"]).lower()
         if any(term in text for term in prefs.get("exclude", [])):
             entry.update(stamp=stamp(), reason="現在の除外語に該当", retry="登録・要約を見送り")

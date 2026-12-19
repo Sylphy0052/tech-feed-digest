@@ -69,6 +69,27 @@ class FeedRetry(unittest.TestCase):
             conn.return_value.getresponse.side_effect = replies
             return collect.collect(settings, dict(items=[], removed=[]), current, deleted)
 
+    def test_qiita_api_drafts_need_matching_article_publication(self):
+        settings = dict(sites=["Qiita"], terms=[], exclude=[], expanded=True,
+                        feeds=[dict(kind="qiitaTags", name="python", limit=5)])
+        rows, replies = [], []
+        for name, uuid, published in [("correct", "correct", "2026-01-01T00:00:00Z"),
+                                      ("wrong", "other", "2026-01-01T00:00:00Z"),
+                                      ("missing", "missing", None)]:
+            rows.append(dict(url="https://qiita.com/example/items/" + name, title=name, body="api",
+                             created_at="2025-10-31T00:00:00Z", updated_at="2026-01-01T05:00:00Z"))
+            store = dict(article=dict(article=dict(uuid=uuid, publishedAt=published)))
+            replies.append(response(
+                '<script type="application/ld+json">{"datePublished":"2025-10-31T00:00:00Z"}</script>'
+                '<script type="application/json" data-js-react-on-rails-store="AppStoreWithReactOnRails">'
+                + json.dumps(store) + '</script><div class="mdContent-inner">' + FULL_TEXT + '</div>'))
+        result = self.fetch(feed([]), response(json.dumps(rows), mime="application/json"), *replies,
+                            settings=settings)
+        self.assertEqual([(i["title"], i["posted"]) for i in result["items"]],
+                         [("correct", "2026-01-01T09:00:00+09:00")])
+        self.assertCountEqual([e["title"] for e in result["undated"].values()], ["wrong", "missing"])
+        self.assertEqual(self.sent, [FULL_TEXT])
+
     def official(self, site, links, *replies, enabled=True, terms=None, exclude=None):
         def search(prompt, *, search_term, **kwargs):
             call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term))

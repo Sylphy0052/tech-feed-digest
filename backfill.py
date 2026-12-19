@@ -6,7 +6,7 @@ from collect import article_failure, identify, known_keys
 from discovery import UsageLimitError, summarize
 from feeds import article_url, qiita_items_page, subscriptions
 from periods import posting_day
-from reader import RateLimited, posting_time, prefer_posted, preview, stamp
+from reader import RateLimited, preview, stamp
 
 
 DAILY_LIMIT = 5
@@ -16,12 +16,13 @@ PAGE_SIZE = 100
 def candidates(encoded_tag, cursor, known):
     # Keep the rest of this page stable even when new posts change page boundaries.
     urls = cursor.get("pending", [])
+    # Older cursors stored the API's created_at under "posted".
+    cursor.pop("posted", None)
     next_page = cursor.get("page", 1)
     if not urls:
         page = next_page
         rows = qiita_items_page(encoded_tag, page, PAGE_SIZE)
         urls = [row["url"] for row in rows]
-        cursor["posted"] = {article_url("Qiita", row["url"]): posting_time(row["posted"]) for row in rows}
         next_page = page + 1 if len(rows) == PAGE_SIZE and page < 100 else 1
     pending = {}
     for url in urls:
@@ -97,7 +98,7 @@ def collect_past(state, settings, result, current, deleted, progress, period):
             errors.append(f"本文取得失敗（{exc}）")
             retry = ("アクセス制限で中断" if isinstance(exc, RateLimited) else
                      "次の巡回で再試行" if url not in retried else "再試行の上限に到達")
-            entry = dict(url=url, posted=cursor.get("posted", {}).get(url, ""), sources=[label])
+            entry = dict(url=url, sources=[label])
             failure = article_failure("Qiita", entry, exc, retry, period)
             if failure:
                 result.setdefault("articleFailures", {})[identify(url)] = failure
@@ -112,10 +113,9 @@ def collect_past(state, settings, result, current, deleted, progress, period):
         if deleted(url) or any(t in text for t in settings["exclude"]):
             pending.remove(url)
             continue
-        page["posted"] = prefer_posted(page.get("posted", ""), cursor.get("posted", {}).get(url, ""))
-        day = posting_day(page["posted"], period.clock)
+        day = posting_day(page.get("posted"), period.clock)
         if not day:
-            result["undated"][identify(url)] = dict(s="Qiita", title=page["title"], url=url, posted=page["posted"])
+            result["undated"][identify(url)] = dict(s="Qiita", title=page["title"], url=url, posted=page.get("posted", ""))
             unknown += 1
         if not day or day >= period.first:
             pending.remove(url)
@@ -148,8 +148,6 @@ def collect_past(state, settings, result, current, deleted, progress, period):
         count += 1
 
     cursor["retry"] = [url for url in pending if url in retried]
-    dates = cursor.get("posted", {})
-    cursor["posted"] = {url: dates[url] for url in pending if url in dates}
     result["stamp"] = stamp()
     if errors and "calendar" in result:
         result["calendar"]["problems"][label] = "、".join(errors)

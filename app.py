@@ -184,8 +184,12 @@ def persist_vectors(state):
 
 def recover_articles(db, state):
     result = {"items": [], "changes": []}
+    qiita_keys = {x["key"] for x in state["items"] if x.get("s") == "Qiita"}
     for is_update, body in db.execute("SELECT is_update, body FROM feed_pending ORDER BY rowid"):
         entry = json.loads(body)
+        # A pre-upgrade checkpoint could use the creation time of a draft.
+        if entry.pop("checkpointVersion", 1) == 1 and (entry.get("s") == "Qiita" or entry["key"] in qiita_keys):
+            entry["posted"] = ""
         if is_update:
             # JSON converts the revision tuple to a list.
             entry["before"] = tuple(entry["before"])
@@ -207,6 +211,7 @@ def save_pending(db, settings, entry, is_update, checked_version):
             return
         if is_update and not any(item["key"] == entry["key"] for item in state["items"]):
             return
+    entry = dict(entry, checkpointVersion=2)
     db.execute("INSERT OR REPLACE INTO feed_pending VALUES (?,?,?)",
                (entry["key"], is_update, json.dumps(entry, ensure_ascii=False)))
 
