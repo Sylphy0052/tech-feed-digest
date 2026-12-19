@@ -207,6 +207,9 @@ def supplement_rss(site, groups, terms, period, stats, rss_matches=None):
             for hit in hits[key]:
                 if day:
                     hit["posted"] = posted
+                if site == "Mistral AI":
+                    # Localized links can redirect to the permalink listed in the feed.
+                    hit["rssUrl"] = entry["url"]
                 hit["sources"] = ["公式RSS"]
             continue
         index = rss_group(entry, terms)
@@ -310,6 +313,10 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
             rss_reads += 1
         try:
             if item.get("sources") and site in OFFICIAL_RSS:
+                if "rssUrl" in item:
+                    # Keep the search URL for legacy deletion checks, but retry the URL we read.
+                    url = item["rssUrl"]
+                    item = dict(item, url=url)
                 page = preview(retry_url(site, url) or official_url(url), same_article=True)
                 page["sources"] = item["sources"]
                 page["posted"] = prefer_posted(page.get("posted"), item.get("posted", ""))
