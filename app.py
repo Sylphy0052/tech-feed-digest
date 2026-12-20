@@ -628,6 +628,8 @@ def from_saved_data(command, payload):
 
 
 def api(command, payload):
+    if command == "weekly-usage":
+        return cli_usage.weekly(payload.get("day"))
     if command == "digest-delete":
         return digests.remove(HOME / "feed.sqlite", payload)
     if command == "digest-state":

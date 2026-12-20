@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from reader import JST
 
@@ -172,3 +172,43 @@ def snapshot(day):
             return dict(day=day, measured=True, incomplete=incomplete, rows=[dict(row) for row in rows])
     except (OSError, sqlite3.Error):
         return dict(day=day, unavailable=True)
+
+
+def weekly(day):
+    """Compare two JST weeks without counting requests skipped before launch."""
+    last = today()
+    if not isinstance(day, str) or len(day) != 10 or date.fromisoformat(day).isoformat() != day:
+        raise ValueError("週に含まれる日付を指定してください。")
+    selected = date.fromisoformat(day)
+    if day > last or selected.toordinal() <= 7:
+        raise ValueError("前週と比較できる日付を指定してください。")
+    monday = selected - timedelta(days=selected.weekday())
+    weeks = []
+    for start in (monday, monday - timedelta(days=7)):
+        weeks.append(dict(first=start.isoformat(), last=min(last, (start + timedelta(days=6)).isoformat()),
+                          rows=[]))
+    if _path is None:
+        return dict(weeks=weeks, unavailable=True)
+    try:
+        with closing(sqlite3.connect(_path, timeout=0.5)) as db:
+            db.row_factory = sqlite3.Row
+            first = db.execute("SELECT first_day FROM measurement WHERE id=1").fetchone()
+            if not first:
+                return dict(weeks=weeks, unavailable=True)
+            for week in weeks:
+                start = date.fromisoformat(week["first"])
+                days = [(start + timedelta(days=i)).isoformat() for i in range(7)]
+                week["measuredFrom"] = first[0]
+                week["incomplete"] = any(d in _incomplete_days or incomplete_marker(d).exists()
+                                         for d in days if d <= week["last"])
+                rows = db.execute("""
+                    SELECT purpose, site, topic, COUNT(*) AS calls,
+                           SUM(inputs) AS inputs, SUM(outputs) AS outputs,
+                           SUM(inputs IS NULL OR outputs IS NULL) AS missing
+                    FROM calls WHERE day BETWEEN ? AND ? AND status != 'skipped'
+                    GROUP BY purpose, site, topic ORDER BY purpose, site, topic
+                """, (week["first"], week["last"]))
+                week["rows"] = [dict(row) for row in rows]
+    except (OSError, sqlite3.Error):
+        return dict(weeks=weeks, unavailable=True)
+    return dict(weeks=weeks)
