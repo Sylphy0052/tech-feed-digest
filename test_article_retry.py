@@ -124,6 +124,30 @@ class ArticleRetry(unittest.TestCase):
         self.assertEqual(saved["items"][0]["url"], link)
         self.assertNotIn(key, saved["articleFailures"])
 
+    def test_anthropic_document_move_clears_only_the_old_failure(self):
+        snapshot = self.load()
+        settings = snapshot["state"]["settings"]["daily"]
+        settings.update(sites=["Anthropic"], feeds=[], terms=["AI"])
+        app.store("save", snapshot)
+        old = "https://www.anthropic.com/engineering/claude-code-best-practices"
+        docs = "https://code.claude.com/docs/en/best-practices"
+        self.mock("collect.search", return_value=[dict(url=old)])
+        read = self.mock("collect.preview", side_effect=[ValueError("HTTP 503")] + [dict(page("docs"), url=docs)] * 2)
+        summarize = self.mock("collect.summarize")
+        app.api("collect", dict(daily=settings))
+        before = self.load()["state"]
+        self.assertEqual(before["articleFailures"][identify(old)]["reason"], "HTTP 503")
+        app.api("collect", dict(daily=settings))
+        after = self.load()["state"]
+        self.assertEqual(set(after["articleFailures"]), {identify(url(n)) for n in "abc"})
+        self.assertEqual(after["items"], before["items"])
+        self.assertEqual(after["runs"][1:], before["runs"])
+        self.assertIn("Anthropic 取得成功", after["runs"][0]["message"])
+        self.assertIn("対象外URL1件", after["runs"][0]["message"])
+        self.assertEqual(app.api("search", dict(site="Anthropic", query="AI")), {"results": [], "failure": ""})
+        self.assertEqual(read.call_count, 3)
+        summarize.assert_not_called()
+
     def test_note_daily_search_retry_and_skip_saved_article(self):
         snapshot = self.load()
         settings = snapshot["state"]["settings"]["daily"]

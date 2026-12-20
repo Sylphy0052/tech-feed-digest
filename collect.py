@@ -277,7 +277,7 @@ def supplement_note(groups, feeds, period, stats, failures, current):
 
 
 def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None, *,
-               stats=None, rss_period=None, rss_matches=None, note_feeds=None, search_groups=None):
+               stats=None, rss_period=None, rss_matches=None, note_feeds=None, search_groups=None, recovered=None):
     # Check usage limits before fetching any pages. Share deduplication across searches.
     groups, terms = [], []
     for index, row in enumerate(queries, 1):
@@ -326,7 +326,7 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
                 stats["アクセス制限による見送り"] += sum(map(len, groups))
                 return ()
     return article_pages(site, groups, seen, failures, current, on_failure, skip_body,
-                         stats if stats is not None else Counter())
+                         stats if stats is not None else Counter(), recovered)
 
 
 def preview_note(url):
@@ -340,7 +340,16 @@ def preview_note(url):
     return page
 
 
-def article_pages(site, groups, seen, failures, current, on_failure, skip_body, stats):
+def moved_to_claude_docs(site, url, target):
+    return (site == "Anthropic"
+            and retry_url(site, url) in {
+                "https://www.anthropic.com/engineering/claude-code-best-practices",
+                "https://anthropic.com/engineering/claude-code-best-practices",
+            }
+            and target.removesuffix("/") == "https://code.claude.com/docs/en/best-practices")
+
+
+def article_pages(site, groups, seen, failures, current, on_failure, skip_body, stats, recovered):
     pending = [[] for _ in groups]
     visited = set()
     resolved = set()
@@ -408,6 +417,12 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
             continue
         page["date"], page["time"] = stamp().split()
         target = page["url"]
+        if moved_to_claude_docs(site, url, target):
+            stats["対象外URL"] += 1
+            if recovered is not None:
+                # Retire a previous failure for the old URL without saving the document.
+                recovered.add(identify(url))
+            continue
         if site in OFFICIAL and not article_path(target, site):
             body_failures[source] += 1
             failures["本文取得", "転送先が対象の公式記事ではありません。"] += 1
@@ -616,8 +631,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                     pages = candidates(site, queries, removed, failures, current,
                                        on_failure, skip_body, stats=stats,
                                        rss_period=period if note_feeds or settings.get("officialRss") is True else None,
-                                       note_feeds=note_feeds,
-                                       rss_matches=rss_matches, search_groups=search_groups)
+                                       note_feeds=note_feeds, rss_matches=rss_matches,
+                                       search_groups=search_groups, recovered=recovered)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
