@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, subscriptions
+from feeds import DIRECT_ONLY, article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, subscriptions
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -775,6 +775,9 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         if not defer_summaries:
             details += (f"・要約{summaries}件（失敗{summary_failures.total()}件）"
                         f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
+        if site in DIRECT_ONLY and targets:
+            counts = Counter(label for item in added if item["s"] == site for label in item["sources"])
+            details += "・" + "、".join(f"{label} 新着{counts[label]}件" for label, _ in targets.values())
         if targets and lookback_hours:
             late = sum(period.in_lookback(item["posted"], lookback_hours)
                        for item in added if item["s"] == site)

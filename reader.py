@@ -243,12 +243,16 @@ OFFICIAL_RSS = {
     "Mistral AI": "https://mistral.ai/news/rss",
 }
 NOTE_TAG_FEED = re.compile(r"https://note\.com/hashtag/[\w-]{1,80}/rss")
+BLOG_FEEDS = {"Rust Blog": "https://blog.rust-lang.org/feed.xml", "Go Blog": "https://go.dev/blog/feed.atom"}
+REPOSITORY = r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/(?!\.{1,2}(?:/|$))[a-zA-Z0-9._-]{1,100}"
+RELEASE_FEED = re.compile(rf"https://api\.github\.com/repos/({REPOSITORY})/releases\?per_page=([1-9]\d?|100)", re.ASCII)
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
 
 class RateLimited(ValueError):
-    def __init__(self, host):
-        super().__init__("アクセス制限のため取得を停止しました（HTTP 429）。")
+    def __init__(self, host, status=429):
+        super().__init__(f"アクセス制限のため取得を停止しました（HTTP {status}）。")
+        self.status = status
         self.host = host
 
 
@@ -297,6 +301,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     deadline = time.monotonic() + 15
     original = url
     origin = urlsplit(url).hostname
+    releases = feed and RELEASE_FEED.fullmatch(original)
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
@@ -310,7 +315,8 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                       or not re.fullmatch(r"/api/v2/tags/[^/]+/items", target.path)):
             raise ValueError("Qiita APIのURLを確認してください。")
         if feed:
-            fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url))
+            fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url)
+                                         or releases or url in BLOG_FEEDS.values())
             direct = target.scheme == "https" and host == origin and host in ("qiita.com", "zenn.dev")
             if not fixed and not direct:
                 raise ValueError("配信元のURLを確認してください。")
@@ -336,13 +342,15 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if target.scheme == "https":
                 conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
             accept = ", ".join(FEED_TYPES) if feed else "text/html"
-            if qiita:
+            if qiita or releases:
                 accept = "application/json"
             conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": accept})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if qiita:
                     raise ValueError("Qiita APIの転送先には接続できません。")
+                if feed and (releases or original in BLOG_FEEDS.values()):
+                    raise ValueError("購読先からの転送は許可していません。")
                 destination = urljoin(url, response.getheader("Location"))
                 if same_article and destination.rstrip("/") != url.rstrip("/"):
                     if not google_blog_redirect(url, destination):
@@ -350,11 +358,15 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     destination = destination.split("#", 1)[0].split("?", 1)[0]
                 url = destination
                 continue
-            if response.status == 429:
-                raise RateLimited(hostname)
+            if response.status == 429 or (releases and response.status == 403 and
+                                          response.getheader("X-RateLimit-Remaining") == "0"):
+                raise RateLimited(hostname, response.status)
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
-            if feed:
+            if releases:
+                if response.headers.get_content_type() != "application/json":
+                    raise ValueError("GitHubのリリース一覧を取得できませんでした。")
+            elif feed:
                 mime = response.headers.get_content_type()
                 if mime not in FEED_TYPES and not (url == OFFICIAL_RSS["Mistral AI"] and mime == "text/plain"):
                     raise ValueError("RSSまたはAtomを取得できませんでした。")
@@ -378,6 +390,13 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             html = decode_body(content, response.getheader("Content-Encoding", ""), limit)
             if qiita:
                 return qiita_items(html)
+            if releases:
+                if len(content) == limit:
+                    raise ValueError("リリース一覧が大きすぎます。対象件数を減らしてください。")
+                try:
+                    return {"releases": json.loads(html)}
+                except (ValueError, RecursionError) as exc:
+                    raise ValueError("GitHubのリリース一覧を読めませんでした。") from exc
             if feed:
                 return {"xml": html}
             qiita_id = None
@@ -445,7 +464,7 @@ def preview(url, *, feed=False, qiita=False, limited_hosts=(), timeout=15, visit
     if result.get("duplicate"):
         raise DuplicatePage()
     if "limited_host" in result:
-        raise RateLimited(result["limited_host"])
+        raise RateLimited(result["limited_host"], result.get("status", 429))
     if "error" in result:
         error = TemporaryConnectionError if result.get("temporary") else ValueError
         exc = error(result["error"])
@@ -460,7 +479,7 @@ def read_request(stream, *, feed):
     except DuplicatePage:
         return {"duplicate": True}
     except RateLimited as error:
-        return {"limited_host": error.host}
+        return {"limited_host": error.host, "status": error.status}
     except (OSError, http.client.HTTPException) as error:
         temporary = (isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead))
                      or isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)

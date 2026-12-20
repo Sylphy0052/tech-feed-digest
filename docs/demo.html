@@ -717,7 +717,9 @@ const official={
  'anthropic.com':'Anthropic','openai.com':'OpenAI','deepmind.google':'Google DeepMind',
  'mistral.ai':'Mistral AI','ai.meta.com':'Meta AI','api-docs.deepseek.com':'DeepSeek'
 }
-const domains={...community,...official}
+const directHosts={'api.github.com':'GitHub','blog.rust-lang.org':'Rust Blog','go.dev':'Go Blog'}
+const directOnly=Object.values(directHosts)
+const domains={...community,...official,...directHosts}
 const sites=Object.values(domains)
 function filterSites(){
  return ['',...sites.filter(s=>state.settings.sites.includes(s)||state.items.some(x=>x.s===s)||results.some(x=>x.s===s))]
@@ -1671,7 +1673,9 @@ function hasFeeds(prefs){
 }
 function searchDescription(prefs,groups){
  const targets=searchSites(prefs)
+ if(!prefs.sites.length)return '取得元がないため、手動・定期取得を休止します。取得元を選ぶか、フィードを追加してください。'
  if(!targets.length)return 'フィードの直接取得に検索語は不要です。'
+ if(!groups.length&&!hasFeeds(prefs))return '検索語も配信もないため、手動・定期取得を休止します。'
  const tags=activeNoteTags(prefs)
  const rss=groups.length?rssSites(prefs):[]
  const count=targets.length*groups.length
@@ -1773,13 +1777,22 @@ function sourceChoices(prefs,group){
 }
 const feedKinds={
  qiitaTags:['Qiita','タグ'],qiitaUsers:['Qiita','ユーザー'],
- zennTopics:['Zenn','トピック'],zennUsers:['Zenn','ユーザー']
+ zennTopics:['Zenn','トピック'],zennUsers:['Zenn','ユーザー'],
+ githubReleases:['GitHub','リリース'],rustBlog:['Rust Blog','公式Atom'],goBlog:['Go Blog','公式Atom']
+}
+const blogHosts={rustBlog:'blog.rust-lang.org',goBlog:'go.dev'}
+function feedName(kind,name=''){
+ const github=kind==='githubReleases'
+ const blog=blogHosts[kind]
+ return '<input type="text" maxlength="'+(github?140:80)+'" aria-label="'+
+  (github?'公開リポジトリ':blog?'ブログの配信元':'タグ、トピック、ユーザー名')+'" placeholder="'+
+  (github?'例：cli/cli':'例：python')+'" value="'+esc(blog||name)+'"'+(blog?' readonly':'')+'>'
 }
 function feedRow({kind='qiitaTags',name='',limit=2}={}){
  const options=Object.entries(feedKinds).map(([id,labels])=>
   '<option value="'+id+'" '+(id===kind?'selected':'')+'>'+labels.join('・')+'</option>').join('')
  return '<div class="subscription"><select aria-label="フィードの種類">'+options+'</select>'+
-  '<input type="text" maxlength="80" aria-label="タグ、トピック、ユーザー名" placeholder="例：python" value="'+esc(name)+'">'+
+  feedName(kind,name)+
   '<span class="feed-limit"><input type="number" min="1" max="100" step="1" aria-label="対象件数" value="'+esc(limit)+'">件</span>'+
   btn('remove-feed','外す','','text')+'</div>'
 }
@@ -1794,24 +1807,34 @@ function activeFeeds(prefs){
 }
 function searchSites(prefs){
  const direct=activeFeeds(prefs).map(f=>feedKinds[f.kind][0])
- return prefs.sites.filter(s=>!direct.includes(s))
+ return prefs.sites.filter(s=>!directOnly.includes(s)&&!direct.includes(s))
 }
 function feedDescription(prefs){
- return activeFeeds(prefs).map(f=>esc(feedKinds[f.kind].join('・')+'「'+f.name+'」 先頭'+f.limit+'件')).join('<br>')
+ return activeFeeds(prefs).map(f=>{
+  const target=f.kind==='githubReleases'?'api.github.com/repos/'+f.name+'/releases':blogHosts[f.kind]||f.name
+  return esc(feedKinds[f.kind].join('・')+'「'+target+'」 先頭'+f.limit+'件')
+ }).join('<br>')
 }
 function validateFeeds(feeds){
  const seen=new Set()
  for(const {kind,name,limit} of feeds){
-  if(!/^[\p{L}\p{N}_+#.-]{1,80}$/u.test(name)||name==='.'||name==='..')
+  if(kind==='githubReleases'){
+   if(!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/(?!\.{1,2}$)[a-zA-Z0-9._-]{1,100}$/.test(name))
+    throw Error('GitHubの公開リポジトリを所有者名/リポジトリ名で指定してください。')
+  }else if(!/^[\p{L}\p{N}_+#.-]{1,80}$/u.test(name)||name==='.'||name==='..')
    throw Error('フィードの名前を入力してください。URLや空白は使えません。')
   if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('対象件数は1〜100件の整数で指定してください。')
-  if(seen.has(kind+':'+name))throw Error('同じフィードは1行にまとめてください。')
-  seen.add(kind+':'+name)
+  const key=kind+':'+(kind==='githubReleases'?name.toLowerCase():name)
+  if(seen.has(key))throw Error('同じフィードは1行にまとめてください。')
+  seen.add(key)
  }
 }
 function readSettings(){
  const includeGroups=parseGroups($('include').value)
- return {feeds:readFeeds(),sites:sites.filter((_,i)=>$('check'+i).checked),auto:$('auto').checked,
+ const feeds=readFeeds()
+ const selected=sites.filter((site,i)=>$('check'+i).checked&&
+  (!directOnly.includes(site)||feeds.some(f=>feedKinds[f.kind][0]===site)))
+ return {feeds,sites:selected,auto:$('auto').checked,
   noteTags:parseNoteTags($('note-tags').value),
   officialRss:$('official-rss').checked,expanded:$('expanded').checked,includeGroups,include:includeGroups.flat(),exclude:words($('exclude').value),
   persistVectors:!demo&&$('persist-vectors').checked}
@@ -1866,7 +1889,10 @@ function settingsBox(){
  esc((prefs.noteTags||[]).map(row=>row.join(', ')).join('\n'))+'</textarea></label>'+
  '<small>noteを選ぶと、入力したタグをnote.comに送ります。「#」を付けず、分野ごとに改行して最大3行、各行8個までカンマで区切ります。手動・日次取得では公開検索と併用し、タグだけでも取得できます。「毎日取得する」と「取得範囲を広げる」を両方選ぶと、1時間ごとにRSSの新着も確認してClaudeで要約します。</small>'+
  '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+'</div>'+
- '<p class="note">種類・名前・対象件数（1〜100件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。期間外と分かる記事を除き、保存済みの記事も件数に含めます。上のチェックを外すと、そのサイトの取得を休止します。</p>'+
+ '<p class="note">種類・名前・対象件数（1〜100件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めます。GitHub以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
+ '<div>'+sourceChoices(prefs,directHosts)+'</div>'+
+ '<small>この3サイトは追加した配信だけを取得します。GitHubは公開リポジトリ名（例：cli/cli）をapi.github.comへ送り、認証なしで指定件数までのリリースを取得します。GitHubの通常の上限は同じIPアドレスから毎時60回です。RustとGoは各公式ブログのAtomを読みます。転送先や本文中のリンクには接続しません。</small><br>'+
+ '<small>要約する場合は配信に含まれる本文か抜粋をClaudeに送ります。毎日の自動要約は下の上限に従い、手動・毎時取得には上限を適用しません。</small>'+
  '<div id="subscriptions">'+(prefs.feeds||[]).map(feedRow).join('')+'</div>'+
  '<label><input type="checkbox" id="expanded" '+(prefs.expanded?'checked':'')+'> 取得範囲を広げる</label>'+
  '<p class="note">Qiitaのタグは配信が指定件数に足りないときに公開APIで補い、公開検索は各サイトの新規上限を2件から10件に増やします。毎日取得も有効にすると、起動中は1時間ごとに直接フィードの新着を確認します。通信量とClaudeの利用量が増えます。</p>'+
@@ -1883,7 +1909,12 @@ function settingsBox(){
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()
-  const kind=e.target.closest('.subscription').querySelector('select').value
+  const row=e.target.closest('.subscription')
+  const kind=row.querySelector('select').value
+  if(e.target.tagName==='SELECT'){
+   const input=row.querySelector('[type=text]')
+   input.outerHTML=feedName(kind,input.readOnly||kind==='githubReleases'?'':input.value)
+  }
   $('check'+sites.indexOf(feedKinds[kind][0])).checked=true
   previewSettings()
  }
@@ -1922,7 +1953,7 @@ function showCollection(scheduled=false,selection=null){
  const prefs=scheduled?daily:state.settings
  const {exclude}=prefs
  const terms=scheduled?dailyGroups(daily):searchGroups()
- if(!terms.length&&!hasFeeds(prefs))return settingsBox()
+ if(!prefs.sites.length||(!terms.length&&!hasFeeds(prefs)))return settingsBox()
  const closed=shift(currentDay(),-1)
  const field=(id,label,value)=>'<label>'+label+'<input id="collect-'+id+'" type="date" value="'+esc(value||closed)+'" max="'+currentDay()+'"></label>'
  box(scheduled?'調査実行':'取得・要約',
@@ -2063,7 +2094,9 @@ async function find(){
  const remote=$('scope').selectedIndex===1
  let found,info=''
  if(remote){
-  const {fresh,status}=await discover([term],state.settings.sites)
+  const targets=state.settings.sites.filter(s=>!directOnly.includes(s))
+  if(!targets.length)return toast('新着検索には、公開検索できるサイトを選択してください。')
+  const {fresh,status}=await discover([term],targets)
   found=fresh;info=status
  }else found=state.items.filter(x=>!x.members&&(searchable(x).includes(term)||x.purposes?.some(p=>p.includes(term))))
  results=found.filter(isNewOrStored)
@@ -3119,10 +3152,15 @@ async function action(act,x,b){
   }
   const prefs=readSettings()
   validateFeeds(prefs.feeds)
-  if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
+  // Removing the last direct subscription can leave a schedule with no targets.
+  const prior=state.settings
+  const canPause=prior.sites.some(s=>directOnly.includes(s))||!prior.sites.length||
+   (prior.daily&&!dailyGroups(prior.daily).length&&!hasFeeds(prior.daily))
+  if(!prefs.sites.length&&!canPause)throw Error('取得元を1つ以上選択してください。')
   if($('daily').checked){
    const terms=searchGroups(prefs)
-   if((!terms.length&&!hasFeeds(prefs))||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
+   if((!canPause&&!terms.length&&!hasFeeds(prefs))||!$('clock').value)
+    throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
    prefs.daily={summaryLimit,publicTermsOnly:true,officialRss:prefs.officialRss,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
     noteTags:activeNoteTags(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
@@ -3248,7 +3286,7 @@ async function collect(scheduled,selection,checkUpdates=false){
  const prefs=scheduled?daily:state.settings
  const {sites:targets,exclude}=prefs
  const terms=scheduled?dailyGroups(daily):searchGroups()
- if(!terms.length&&!hasFeeds(prefs))return settingsBox()
+ if(!prefs.sites.length||(!terms.length&&!hasFeeds(prefs)))return settingsBox()
  let added=0,updated=0,report,stopReason
  if(demo){
   const {fresh}=await discover(terms.flat(),searchSites(prefs))
