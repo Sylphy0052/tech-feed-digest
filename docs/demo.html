@@ -185,6 +185,9 @@ article .reason{color:#70d8c6;font-size:12px}
 .body .btn{margin-top:10px}.body .point{margin:8px 0}
 .body .refurl{color:#8ac9ff}
 .body .refurl:hover{text-decoration:underline}
+.rank-reasons{margin:12px 0;padding:10px 12px;border-left:3px solid #70d8c6;background:#142b38;border-radius:6px;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.rank-reasons b{color:#70d8c6}
+.rank-reasons .text{color:#9ad6ff;padding:4px 0 0}
 .body .note{font-size:12px}
 .body label{color:#d8caff;margin-bottom:6px}
 #context:not(:empty),.hint{background:#13243a;border:1px solid #233956;color:#a3d5fa}
@@ -1676,24 +1679,30 @@ function legacyTerms(settings,items){
  return selected
 }
 function matches(x,terms){return terms.filter(t=>searchable(x).includes(t))}
-function priority(x,terms){
- if(matches(x,state.settings.exclude).length)return []
- return matches(x,terms)
+function feedRank(x,terms){
+ const {include,exclude}=state.settings
+ const excluded=matches(x,exclude)
+ const matched=excluded.length?[]:matches(x,terms)
+ const added=[],inferred=[]
+ for(const term of matched){
+  if(include.includes(term))added.push(term)
+  else inferred.push(term)
+ }
+ const reading=state.reading&&!excluded.length?readingRanks.get(x.key):null
+ return {excluded,matched,added,inferred,reading,score:added.length*10+inferred.length}
 }
 function rankFeedAndPickArticles(list,terms){
- const weights=new Map(list.map(x=>[x,priority(x,terms)]))
- const score=x=>weights.get(x).reduce((n,t)=>n+(state.settings.include.includes(t)?10:1),0)
+ const ranks=new Map(list.map(x=>[x,feedRank(x,terms)]))
  const published=x=>basis==='posted'?postedLabel(x.posted):x.date+x.time
- const sorted=[...list].sort((a,b)=>score(b)-score(a)||published(b).localeCompare(published(a))||
+ const sorted=[...list].sort((a,b)=>ranks.get(b).score-ranks.get(a).score||published(b).localeCompare(published(a))||
   (b.date+b.time).localeCompare(a.date+a.time))
- const picks=digestPicks(sorted,weights)
+ const picks=digestPicks(sorted,ranks)
  if(state.reading){
   // A stable sort preserves the existing recommendation order for ties.
-  const ranks=new Map(list.map(x=>[x,matches(x,state.settings.exclude).length?
-   -Infinity:readingRanks.get(x.key)?.score??0]))
-  sorted.sort((a,b)=>ranks.get(b)-ranks.get(a))
+  const score=rank=>rank.excluded.length?-Infinity:rank.reading?.score??0
+  sorted.sort((a,b)=>score(ranks.get(b))-score(ranks.get(a)))
  }
- return {list:sorted,picks}
+ return {list:sorted,picks,ranks}
 }
 function sourceChoices(prefs,group){
  return Object.entries(group).map(([host,name])=>{
@@ -1886,10 +1895,10 @@ function summaryLabel(x){
  const failure=status==='failed'?(summary?'再要約失敗・前回の要約　':'要約失敗・'):''
  return failure+(summary||'抜粋　'+(x.text||'').slice(0,145))
 }
-function card(x,terms){
+function card(x,rank){
  const marked=x.star?'お気に入りを解除':'お気に入りに登録'
  const badge=x.saved.length?'<small>'+esc(x.saved.join('・'))+'</small>':''
- const reason=mode==='feed'?priority(x,terms):[]
+ const reason=rank?.matched||[]
  const action=x.history.length?btn('show','調査結果','spark','text invest'):btn('research','調査する','spark','text invest')
  return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
   '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
@@ -2050,13 +2059,13 @@ function pickReason(x,terms){
  }
  return best
 }
-function digestPicks(list,weights){
+function digestPicks(list,ranks){
  const candidates=[]
  for(const x of list){
   if(!hasSummary(x)||!x.title.trim())continue
   const purpose=(x.purposes??x.tags).find(t=>practicalPurposes.has(t))
-  if(!purpose||!weights.get(x).length)continue
-  const reason=pickReason(x,weights.get(x))
+  if(!purpose||!ranks.get(x).matched.length)continue
+  const reason=pickReason(x,ranks.get(x).matched)
   if(reason)candidates.push({x,purpose,...reason})
  }
  const picks=[],seen=new Set()
@@ -2308,7 +2317,7 @@ function render(){
  }
  const terms=preferenceGroups(state.settings,state.items).flat()
  const entries=base().filter(visible)
- const {list,picks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
+ const {list,picks,ranks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
  const shown=list.slice(0,cardLimit)
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
@@ -2320,13 +2329,13 @@ function render(){
  $('context').classList.toggle('signal',mode==='feed'&&!!date)
  if(mode==='feed'&&date)insight(list,terms)
  $('digest').innerHTML=digestView(picks)
- $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,terms)).join('')+
+ $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,ranks?.get(x))).join('')+
   (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
   '<div class="empty"><b>'+(mode==='feed'&&!date?'該当する保存済みの記事はありません':'表示できる項目がありません')+'</b>'+
   (mode==='feed'&&$('summary-filter').value?
    '<p>日付と取得元を変えずに、要約状態を「すべて」に戻せます。</p>'+btn('clear-summary-filter','要約状態の絞り込みを解除','','btn'):
    '<p>取得元・日付・検索条件を変えてください。</p>'+btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import'))+'</div>'
- detail(selected)
+ detail(selected,ranks?.get(selected))
 }
 
 let previewItem=null,chosen=null
@@ -2420,12 +2429,23 @@ function reference(p,i){
   '<div class="refs">'+link(p.url,p.name,'refurl')+'</div>'+
   '<small>'+esc(p.url)+'</small>'+btn('copy','URLをコピー','','text','data-url="'+esc(p.url)+'"')
 }
-function detail(x){
+function rankReasons({excluded,reading,added,inferred}){
+ const lines=[]
+ if(excluded.length)lines.push('除外語「'+esc(excluded.join('・'))+'」を含むため優先しません。')
+ if(reading?.reasons.length)lines.push('手動指定（読む順番）　'+esc(reading.reasons.join('・')))
+ if(added.length)lines.push('手動指定（追加語）　'+esc(added.join('・')))
+ if(inferred.length)lines.push('興味の推測　'+esc(inferred.join('・')))
+ const target=excluded.length?'exclude':reading?.reasons.length?'reading':added.length?'include':'auto'
+ return '<div class="rank-reasons"><b>現在のおすすめ順</b><div>'+(lines.join('<br>')||'通常順')+'</div>'+
+  btn('settings','取得設定を見直す','settings','text','data-field="'+target+'"')+'</div>'
+}
+function detail(x,rank){
  let html='<div class="ribbon"><svg aria-hidden="true" class="wave" viewBox="0 0 200 80" preserveAspectRatio="none">'+waves+
   '</svg><h2 class="row">'+ico('spark')+'深掘り調査</h2></div><div class="body">'
  if(!x)html+='<p>記事を選ぶか、話題やURLから調査を始めてください。</p>'
  else{
   html+='<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'
+  if(rank)html+=rankReasons(rank)
   if(x.purposes?.length)html+='<p class="note">用途　'+x.purposes.map(esc).join('・')+'</p>'
   if(x.sources?.length)html+='<p class="note">'+x.sources.map(esc).join('<br>')+'</p>'
   if(x.members)html+=x.members.map(k=>state.items.find(y=>y.key===k)).filter(Boolean).map(y=>link(y.url,y.title)).join('<br>')
@@ -2841,7 +2861,15 @@ async function action(act,x,b){
  case 'paste':return pasteDialog()
  case 'save-paste':await savePasted();break
  case 'load':case 'load-summary':await importFile(act==='load-summary');break
- case 'settings':return settingsBox()
+ case 'settings':
+  settingsBox()
+  if(b?.dataset.field){
+   const field=$(b.dataset.field)
+   if(field.id==='reading')field.tabIndex=-1
+   field.focus({preventScroll:true})
+   field.scrollIntoView({block:'center'})
+  }
+  return
  case 'add-feed':
   $('subscriptions').insertAdjacentHTML('beforeend',feedRow())
   $('subscriptions').lastElementChild.querySelector('input').focus()
