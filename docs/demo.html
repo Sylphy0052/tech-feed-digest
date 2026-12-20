@@ -261,6 +261,19 @@ dialog[open]{animation:rise .24s ease-out}
 #paste-list>div{padding:0 10px 12px 0;border-bottom:1px solid var(--line)}
 #paste-list textarea{margin-top:6px;font-size:14px}
 #paste-info{color:var(--blue);font-size:13px}
+dialog:has(#weekly){width:900px;max-height:88vh}
+#weekly .row{flex-wrap:wrap;margin:10px 0}
+#weekly input{width:auto}
+#weekly h3{font-size:16px;color:#8ef3df;margin:18px 0 5px}
+#weekly small{display:block;line-height:1.65}
+#weekly .scroll{overflow:auto;margin:8px 0}
+#weekly table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+#weekly th,#weekly td{text-align:right;white-space:nowrap;padding:5px 7px}
+#weekly th:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:95px}
+#weekly tr:nth-child(even){color:var(--muted);border-bottom:1px solid var(--line)}
+#weekly thead,#weekly tbody tr:first-child{background:var(--tint)}
+#weekly td button{padding:3px 6px;color:#8bdcff;text-decoration:underline}
+#weekly-links button{display:block;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:7px 0}
 dialog:has(#run-log){width:760px;max-height:84vh}
 #run-next,#run-active:not(:empty){background:var(--tint);color:var(--blue);padding:12px;border-radius:8px}
 #run-log h3{font-size:15px;margin:20px 0 10px}
@@ -811,10 +824,11 @@ function inPeriod(x,first,last,by=basis){
  const day=articleDay(x,by)
  return day&&(!first||day>=first)&&(!last||day<=last)
 }
+function heldForLimit(x){return x.summaryHold==='limit'||x.summaryHold==='updated'}
 function feedMatches(x){
  const filter=$('summary-filter').value
  if(filter==='excerpt')return x.excerpt===true&&hasSummary(x)
- if(filter==='hold')return x.summaryHold==='limit'||x.summaryHold==='updated'
+ if(filter==='hold')return heldForLimit(x)
  return !filter||summaryStatus(x)===filter
 }
 function undatedCandidates(){
@@ -2967,12 +2981,124 @@ function usageTable(usage){
   '<small>入力と出力は取得できたトークン数の合計です（キャッシュ分を除く）。「—」は値なし、欠測は片方でも不明な起動の回数です。</small>'+
   '<small>未確定には実行中と結果を記録できなかった起動を含みます。再試行や分割は起動ごとに数え、質問・深掘りの検索分は公開検索に含めます。</small>'
 }
+function weeklyTable(headings,body){
+ return '<div class="scroll"><table><thead><tr>'+headings.map(h=>'<th scope="col">'+h+'</th>').join('')+
+  '</tr></thead><tbody>'+body+'</tbody></table></div>'
+}
+function weeklyArticles(weeks){
+ const lists=weeks.map(w=>state.items.filter(x=>!x.members&&inPeriod(x,w.first,w.last,'acquired')))
+ const {daily,includeGroups,include}=state.settings
+ const fields=daily?dailyGroups(daily):includeGroups||(include.length?[include]:[])
+ const sources=[...new Set(lists.flat().map(x=>x.s))]
+ const groups=[['全体',lists],...sources.map(site=>[site,lists.map(items=>items.filter(x=>x.s===site))])]
+ if(fields.length){
+  const byField=lists.map(items=>items.map(x=>({x,text:searchable(x)})))
+  fields.forEach((terms,i)=>groups.push(['分野'+(i+1)+'　'+terms.join('、'),
+   byField.map(items=>items.filter(({text})=>terms.some(t=>text.includes(t))).map(({x})=>x))]))
+ }
+ const labels=['新規','評価済み',...feedbackValues.keys(),'未評価','上限で保留']
+ const links=[]
+ const rows=groups.map(([name,pair])=>pair.map((items,i)=>{
+  const week=i?'前週':'選択週'
+  const evaluated=items.filter(x=>feedbackValues.has(x.feedback))
+  const buckets=[items,evaluated,...[...feedbackValues.keys()].map(v=>evaluated.filter(x=>x.feedback===v)),
+   items.filter(x=>!feedbackValues.has(x.feedback)),items.filter(heldForLimit)]
+  return '<tr><th scope="row">'+esc(name)+'</th><td>'+week+'</td>'+buckets.map((bucket,j)=>{
+   if(!bucket.length)return '<td>0</td>'
+   const title=week+'・'+name+'・'+labels[j]+'　'+bucket.length+'件'
+   const index=links.push({title,bucket})-1
+   return '<td><button data-bucket="'+index+'" aria-label="'+esc(title)+'">'+bucket.length+'</button></td>'
+  }).join('')+'</tr>'
+ }).join('')).join('')
+ const target=$('weekly-articles')
+ target.innerHTML='<h3>初回取得した記事と現在の評価</h3>'+
+  '<small>保存中の記事だけを数えます。評価を変えると過去の週にも反映されます。件数を押すと記事を選べます。</small>'+
+  (!lists[1].length?'<p>前週の保存記事がないため、評価の比較はできません。</p>':'')+
+  weeklyTable(['内訳','週',...labels],rows)+
+  '<small>'+(fields.length?'分野は現在の'+(daily?'日次検索語':'追加語')+'の行ごとに、タイトル・タグ・要約・本文と照合します。複数の分野に該当しても全体では1件です。':'検索語が未設定のため、分野別の内訳はありません。')+'</small>'+
+  '<div id="weekly-links"></div>'
+ target.onclick=e=>{
+  const button=e.target.closest('[data-bucket]')
+  if(!button)return
+  const {title,bucket}=links[button.dataset.bucket]
+  const output=$('weekly-links')
+  output.innerHTML='<h3 tabindex="-1">'+esc(title)+'</h3>'+bucket.map(x=>
+   btn('weekly-show',esc(x.date+'　'+x.s+'　'+(x.title||x.url)+'　'+(x.feedback||'未評価')),'','text',
+    'data-pick="'+esc(x.key)+'"')).join('')
+  output.firstChild.focus()
+ }
+}
+function weeklyUsage({weeks,unavailable}){
+ const target=$('weekly-usage')
+ if(unavailable){
+  target.textContent='利用記録を読み込めないため、起動回数を比較できません。'
+  return
+ }
+ const warnings=weeks.map((w,i)=>{
+  const label=i?'前週':'選択週'
+  if(w.incomplete)return label+'の記録に欠落があります。'
+  if(w.measuredFrom>w.last)return label+'は未計測です。'
+  if(w.measuredFrom>w.first)return label+'は'+w.measuredFrom+'からの計測です。'
+  return ''
+ }).join('')
+ const sum=(rows,key)=>rows.reduce((n,r)=>n+r[key],0)
+ const diff=sum(weeks[0].rows,'calls')-sum(weeks[1].rows,'calls')
+ target.innerHTML='<div class="row"><h3>Claude Codeの利用状況</h3>'+
+  '<select aria-label="利用の内訳"><option value="purpose">用途別</option><option value="site">取得元別</option><option value="topic">検索行別</option></select></div>'+
+  '<p>'+(warnings?esc(warnings)+'起動回数は比較できません。':'前週との差　'+(diff>0?'+':'')+diff+'回')+'</p>'+
+  '<div id="weekly-calls"></div>'+
+  '<small>起動した日を基準に数え、起動前の見送りは除きます。入力・出力は計測できたトークンの合計（キャッシュ分を除く）、欠測は片方でも不明な起動の回数です。「—」は値がない項目です。</small>'+
+  '<small>検索行は起動時の行番号です。検索語は記録していないため、現在の分野と異なる場合があります。</small>'
+ const select=target.querySelector('select')
+ function draw(){
+  const key=select.value
+  const names=[...new Set(weeks.flatMap(w=>w.rows.map(r=>r[key])))].sort()
+  const rows=[null,...names].map(name=>weeks.map((w,i)=>{
+   const label=name===null?'全体':key!=='topic'?name:name?name+'行目':'行指定なし'
+   const entries=w.rows.filter(r=>name===null||r[key]===name)
+   const values=['calls','inputs','outputs','missing'].map(k=>{
+    if(w.measuredFrom>w.last||w.incomplete&&!entries.length)return '—'
+    if((k==='inputs'||k==='outputs')&&!entries.some(r=>r[k]!=null))return '—'
+    return sum(entries,k).toLocaleString('ja-JP')
+   })
+   return '<tr><th scope="row">'+esc(label)+'</th><td>'+(i?'前週':'選択週')+'</td><td>'+values.join('</td><td>')+'</td></tr>'
+  }).join('')).join('')
+  $('weekly-calls').innerHTML=weeklyTable([select.selectedOptions[0].textContent,'週','起動','入力','出力','欠測'],rows)
+ }
+ select.onchange=draw
+ draw()
+}
+async function weeklyBox(day){
+ box('週ごとの振り返り','<section id="weekly"><div class="row">'+btn('week-prev','前週')+
+  '<input id="week-day" type="date" aria-label="週に含まれる日付" required min="0001-01-08" max="'+currentDay()+'" value="'+esc(day)+'">'+
+  btn('week-next','翌週','','btn','disabled')+btn('week-today','今週')+btn('status','取得状況に戻る','','text')+
+  '</div><p id="week-range" role="status">集計中です。</p><div id="weekly-articles"></div><div id="weekly-usage"></div></section>')
+ modal.scrollTop=0
+ const input=$('week-day')
+ input.onchange=()=>{if(input.reportValidity())dispatch('weekly-date',null,input)}
+ let data
+ try{data=await api('weekly-usage',{day})}
+ catch(error){
+  if(input.isConnected&&input.value===day)$('week-range').textContent=error.message
+  return
+ }
+ if(!input.isConnected||!modal.open||input.value!==day)return
+ const [selected,previous]=data.weeks
+ const range=w=>w.first+'〜'+w.last
+ $('week-range').textContent='選択週　'+range(selected)+(selected.last===currentDay()?'（今日までの途中経過）':'')+
+  '　前週　'+range(previous)+'　日本時間・月曜始まり'
+ modal.querySelector('[data-act=week-prev]').disabled=previous.first<input.min
+ modal.querySelector('[data-act=week-next]').disabled=selected.last===currentDay()
+ weeklyArticles(data.weeks)
+ weeklyUsage(data)
+}
 let logVersion,watchTimer,watchId=0
 function statusBox(){
  box('取得状況',(demo?'':'<p id="run-next" role="status" tabindex="-1" autofocus>次の定期取得を確認中です。</p>')+
   '<div id="run-active" role="status"></div>'+
   (!demo&&rssSites(state.settings.daily).length&&state.settings.daily.publicTermsOnly&&dailyGroups(state.settings.daily).length?
    '<div class="row">'+btn('rss-start','公式RSSの未保存記事を探す…')+'</div>':'')+
+  (demo?'':btn('week-today','週ごとの振り返り','','btn primary'))+
   '<div id="daily-trend"></div>'+
   (demo?'':'<section id="cli-usage"><div class="row"><h3>Claude Codeの利用状況</h3>'+
    '<label>起動日（日本時間）　<input type="date" id="usage-day" max="'+now().slice(0,10)+'" value="'+now().slice(0,10)+'"></label></div>'+
@@ -3047,6 +3173,25 @@ async function action(act,x,b){
  case 'more-cards':cardLimit+=100;break
  case 'clear-summary-filter':$('summary-filter').value='';break
  case 'status':return statusBox()
+ case 'week-today':return weeklyBox(currentDay())
+ case 'weekly-date':return weeklyBox(b.value)
+ case 'week-prev':case 'week-next':{
+  const input=$('week-day')
+  if(!input.reportValidity())return
+  const next=shift(input.value,act==='week-prev'?-7:7)
+  return weeklyBox(next>currentDay()?currentDay():next)
+ }
+ case 'weekly-show':{
+  const draft=active===x.key?$('follow')?.value:''
+  modal.close()
+  changeView('feed')
+  basis='acquired';date=x.date;source='';active=x.key
+  render(active)
+  if(draft&&$('follow'))$('follow').value=draft
+  $('list').querySelector('.selected')?.focus()
+  if(matchMedia('(max-width:840px)').matches)$('detail').scrollIntoView()
+  return
+ }
  case 'rss-start':rssReview=null;return chooseRssDay()
  case 'rss-day':return chooseRssDay()
  case 'rss-preview':return scanRss()
