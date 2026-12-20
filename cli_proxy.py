@@ -82,7 +82,10 @@ async def main():
         async with server:
             port = server.sockets[0].getsockname()[1]
             os.environ["HTTPS_PROXY"] = f"http://127.0.0.1:{port}"
-            cli = await asyncio.create_subprocess_exec("/cli/claude", *sys.argv[2:])
+            cli = await asyncio.create_subprocess_exec("/cli/claude", *sys.argv[2:],
+                                                       stderr=subprocess.DEVNULL)
+            # A successful sandbox launch alone does not mean the CLI started.
+            os.write(2, b"\0")
             return await cli.wait()
 
     listener = socket.socket(fileno=int(sys.argv[1]))

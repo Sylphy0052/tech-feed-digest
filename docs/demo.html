@@ -250,9 +250,18 @@ dialog:has(#run-log){width:760px;max-height:84vh}
 #run-log summary{line-height:1.7}
 #run-log .problem{color:#ffbc91}
 #run-log .ok{color:var(--blue)}
-#daily-trend .row{flex-wrap:wrap;justify-content:space-between;margin:18px 0 6px}
-#daily-trend h3{margin:0;font-size:15px}
+#daily-trend .row,#cli-usage .row{flex-wrap:wrap;justify-content:space-between;margin:18px 0 6px}
+#daily-trend h3,#cli-usage h3{margin:0;font-size:15px}
 #daily-trend select{padding:5px 9px}
+#cli-usage{margin:18px 0;border-block:1px solid var(--line);padding-bottom:13px}
+#cli-usage input{width:auto;padding:5px 9px}
+#usage-data{overflow:auto;font-variant-numeric:tabular-nums}
+#usage-data p{margin:6px 0;font-size:14px}
+#usage-data table{width:100%;white-space:nowrap;font-size:13px;text-align:right;border-collapse:collapse}
+#usage-data th,#usage-data td{padding:6px 4px;border-bottom:1px solid var(--line)}
+#usage-data th:first-child{text-align:left}
+#usage-data th[scope=col]{font-weight:400;color:var(--muted)}
+#usage-data small{display:block;margin-top:8px}
 #daily-grid{overflow:auto;margin:8px 0;font-size:13px;font-variant-numeric:tabular-nums}
 #daily-grid table{border-spacing:3px;white-space:nowrap}
 #daily-grid th:first-child{text-align:left;position:sticky;left:0;background:#111b2e;padding-right:10px;z-index:1}
@@ -2369,7 +2378,7 @@ async function research(x){
   points=x.points||demoItems[0].points
   if(x.history.length)points=[{...points.at(-1),text:'回答例　'+points.at(-1).text}]
  }else{
-  const result=await api('research',{query:keywords,question,context})
+  const result=await api('research',{query:keywords,question,context,site:x.s})
   if(result.timedOut||result.failure){
    if(present(x))showResearchStop(result)
    return
@@ -2633,15 +2642,43 @@ function scheduleText(plan){
  return '次の定期取得の目安（日本時間）　'+(plan.at||'次の確認時')+'　'+kind+
   (plan.state==='waiting'?'（待機中）':'')
 }
+function usageTable(usage){
+ if(usage.unavailable)return '<p>利用記録を読み込めません。再接続中です。</p>'
+ if(!usage.measured)return '<p>この日は未計測です。</p>'
+ const {rows}=usage
+ const sum=key=>rows.reduce((n,row)=>n+row[key],0)
+ const count=n=>n==null?'—':n.toLocaleString('ja-JP')
+ const header='<p><strong>起動'+sum('calls')+'回</strong>　うち失敗'+sum('failed')+'回　｜　起動前の見送り'+sum('skipped')+'件</p>'
+ const warning=usage.incomplete?'<p class="reason">利用記録の保存に失敗したため、集計に欠落があります。</p>':''
+ if(!rows.length)return warning+(usage.incomplete?'':header)
+ const body=rows.map(r=>'<tr><th scope="row">'+esc(r.purpose)+'</th>'+
+  [r.calls,r.success,r.failed,r.interrupted,r.pending,r.skipped,r.inputs,r.outputs,r.missing].map(n=>'<td>'+count(n)+'</td>').join('')+'</tr>').join('')
+ return warning+header+'<table aria-label="用途別の起動回数とトークン数"><thead><tr>'+
+  ['用途','起動','成功','失敗','中断','未確定','見送り','入力','出力','欠測'].map(k=>'<th scope="col">'+k+'</th>').join('')+
+  '</tr></thead><tbody>'+body+'</tbody></table>'+
+  '<small>入力と出力は取得できたトークン数の合計です（キャッシュ分を除く）。「—」は値なし、欠測は片方でも不明な起動の回数です。</small>'+
+  '<small>未確定には実行中と結果を記録できなかった起動を含みます。再試行や分割は起動ごとに数え、質問・深掘りの検索分は公開検索に含めます。</small>'
+}
 let logVersion,watchTimer,watchId=0
 function statusBox(){
  box('取得状況',(demo?'':'<p id="run-next" role="status" tabindex="-1" autofocus>次の定期取得を確認中です。</p>')+
   '<div id="run-active" role="status"></div>'+
   (!demo&&rssSites(state.settings.daily).length&&state.settings.daily.publicTermsOnly&&dailyGroups(state.settings.daily).length?
    '<div class="row">'+btn('rss-start','公式RSSの未保存記事を探す…')+'</div>':'')+
-  '<div id="daily-trend"></div><div id="run-log">'+
+  '<div id="daily-trend"></div>'+
+  (demo?'':'<section id="cli-usage"><div class="row"><h3>Claude Codeの利用状況</h3>'+
+   '<label>起動日（日本時間）　<input type="date" id="usage-day" max="'+now().slice(0,10)+'" value="'+now().slice(0,10)+'"></label></div>'+
+   '<div id="usage-data" role="status">記録を確認中です。</div></section>')+
+  '<div id="run-log">'+
   runLog(state.siteStatus||{},state.runs)+'</div>')
- if(!demo)showDailyTrend(state.dailyHistory)
+ if(!demo){
+  showDailyTrend(state.dailyHistory)
+  $('usage-day').onchange=()=>{
+   delete $('usage-data').dataset.content
+   $('usage-data').textContent='記録を確認中です。'
+   watchCollection()
+  }
+ }
  logVersion=version
  updateStatus()
  if(!demo)watchCollection()
@@ -2651,12 +2688,23 @@ async function watchCollection(){
  const id=++watchId
  const runLogElement=modal.open?$('run-log'):null
  try{
-  const status=await api('collection-status',runLogElement?{version:logVersion}:{})
+  const usageDay=$('usage-day')?.value
+  const status=await api('collection-status',runLogElement?{version:logVersion,usageDay}:{})
   if(id!==watchId)return
   collection=status.active
   if(runLogElement?.isConnected){
    const next=$('run-next'),text=scheduleText(status.schedule)
    if(next.textContent!==text)next.textContent=text
+   if(status.usage){
+    const input=$('usage-day'),output=$('usage-data')
+    input.max=now().slice(0,10)
+    if(!input.value)input.value=status.usage.day
+    const content=usageTable(status.usage)
+    if(output.dataset.content!==content){
+     output.innerHTML=content
+     output.dataset.content=content
+    }
+   }
    if(status.runs){
     logVersion=status.version
     showDailyTrend(status.dailyHistory)
@@ -2668,7 +2716,11 @@ async function watchCollection(){
   if(id!==watchId)return
   collection=null
   updateStatus()
-  if(runLogElement?.isConnected)$('run-next').textContent='予定と進捗を確認できません。再接続中です。'
+  if(runLogElement?.isConnected){
+   $('run-next').textContent='予定と進捗を確認できません。再接続中です。'
+   $('usage-data').textContent='利用記録を確認できません。再接続中です。'
+   delete $('usage-data').dataset.content
+  }
  }finally{
   if(id===watchId)watchTimer=setTimeout(watchCollection,collecting||collection||runLogElement?1500:10000)
  }
@@ -2977,7 +3029,7 @@ async function collect(scheduled,selection,checkUpdates=false){
  toast((stopReason||'')+'追加'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
 }
 async function updateSummary(x){
- const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version})
+ const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version,site:x.s})
  if(!present(x))return result
  delete x.publicSummary
  if(result.failure){

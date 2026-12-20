@@ -2,6 +2,7 @@
 from time import monotonic
 from urllib.parse import quote, urlsplit
 
+import cli_usage
 from collect import article_failure, identify, known_keys
 from discovery import UsageLimitError, summarize
 from feeds import article_url, qiita_items_page, subscriptions
@@ -128,7 +129,8 @@ def collect_past(state, settings, result, current, deleted, progress, period):
                 result.setdefault("articleFailures", {})[identify(url)] = failure
         notify("要約中")
         try:
-            page.update(summarize(page["text"]))
+            with cli_usage.source("Qiita"):
+                page.update(summarize(page["text"]))
         except UsageLimitError as exc:
             result["stopReason"] = str(exc)
             errors.append(str(exc))

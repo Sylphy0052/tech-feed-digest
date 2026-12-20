@@ -7,6 +7,7 @@ from collections import Counter
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
 
+import cli_usage
 from cli_sandbox import run_claude
 from reader import note_url
 from search_guard import matches_query
@@ -89,6 +90,7 @@ class WebResearch:
     def remaining(self):
         seconds = self.deadline - time.monotonic()
         if seconds <= 0:
+            cli_usage.interrupt()
             raise ResearchTimeout(self.sources, self.notice)
         return seconds
 
@@ -107,6 +109,8 @@ def ask(prompt, *, search_term=None, before_send=None, research=None):
         proc = run_claude(args, prompt, before_send=before_send, research=research,
                           search_term=search_term)
     except (OSError, subprocess.TimeoutExpired) as error:
+        if isinstance(error, subprocess.TimeoutExpired):
+            cli_usage.interrupt()
         if research:
             research.remaining()
         raise ValueError("Claude Codeを起動できないか、時間切れです。") from error
@@ -122,6 +126,7 @@ def ask(prompt, *, search_term=None, before_send=None, research=None):
             event = json.loads(line)
             if not isinstance(event, dict):
                 raise ValueError("CLIの応答形式が異なります。")
+            cli_usage.read_usage(event)
             check_usage(event)
             events.append(event)
     except json.JSONDecodeError as error:
@@ -227,6 +232,7 @@ def article_path(url, site):
     return path
 
 
+@cli_usage.operation("公開検索")
 def search(query, site=None, *, before_send=None, research=None, stats=None):
     query = query.strip()
     if not query or len(query) > QUERY_LIMIT:
@@ -284,6 +290,7 @@ def generate(instruction, data, *, before_send=None, research=None):
 PURPOSES = ("精度改善", "比較検証", "活用事例", "実装の工夫", "ツール紹介", "入門解説", "公式発表")
 
 
+@cli_usage.operation("個別要約")
 def summarize(text, *, before_send=None):
     if not text.strip():
         raise ValueError("入力不足です。本文または抜粋が必要です。")
@@ -308,15 +315,16 @@ def daily_digest(summaries, check_version):
     while True:
         combined = []
         for start in range(0, len(summaries), 10):
-            result = generate(
-                '同じ期間の記事や投稿の要約を統合し、主な話題と具体的な内容を'
-                '日本語の3〜5行でまとめてください。無関係な話題を結び付けず、'
-                '資料にない事実は加えないでください。{"summary":"..."}',
-                summaries[start:start + 10], before_send=check_version)
-            summary = result.get("summary") if isinstance(result, dict) else None
-            if not isinstance(summary, str) or not summary.strip():
-                raise ValueError("日別ダイジェストを取得できません。再試行してください。")
-            combined.append(summary.strip()[:1600])
+            with cli_usage.operation("ダイジェスト"):
+                result = generate(
+                    '同じ期間の記事や投稿の要約を統合し、主な話題と具体的な内容を'
+                    '日本語の3〜5行でまとめてください。無関係な話題を結び付けず、'
+                    '資料にない事実は加えないでください。{"summary":"..."}',
+                    summaries[start:start + 10], before_send=check_version)
+                summary = result.get("summary") if isinstance(result, dict) else None
+                if not isinstance(summary, str) or not summary.strip():
+                    raise ValueError("日別ダイジェストを取得できません。再試行してください。")
+                combined.append(summary.strip()[:1600])
         if len(combined) == 1:
             return combined[0]
         summaries = combined
@@ -370,6 +378,7 @@ def investigate(payload):
     return {"points": points, "notice": f"公開ページ{len(sources)}件の本文を確認しました。" + research.notice}
 
 
+@cli_usage.operation("深掘り")
 def research_points(payload, research):
     sources = research.sources
     evidence = [p["text"][:6500] for p in sources]

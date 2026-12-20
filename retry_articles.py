@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import date as calendar_date
 from urllib.parse import urlsplit
 
+import cli_usage
 from collect import (failure_reason, identify, known_keys, matching_rss, official_entries, publication,
                      retry_url, revision, search_queries, seen_before, update_kind)
 from discovery import UsageLimitError, summarize
@@ -148,7 +149,8 @@ def fetch_selected(state, pending, keys, check_version, *, rss=False):
         if kind == "summarize":
             check_version()
             try:
-                page.update(summarize(page["text"], before_send=check_version))
+                with cli_usage.source(site):
+                    page.update(summarize(page["text"], before_send=check_version))
             except ValueError as exc:
                 entry.update(stamp=stamp(), reason="本文取得後の要約に失敗", retry="保存を見送り")
                 if isinstance(exc, UsageLimitError):
