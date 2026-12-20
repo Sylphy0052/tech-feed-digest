@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from reader import JST
 
@@ -130,3 +130,31 @@ def read_usage(event):
     # Only the final cumulative result. Intermediate messages can repeat usage.
     call.inputs = count("input_tokens")
     call.outputs = count("output_tokens")
+
+
+def snapshot(day):
+    """Read one JST day, including calls made outside scheduled collection."""
+    last = today()
+    if not day:
+        day = last
+    if not isinstance(day, str) or len(day) != 10 or date.fromisoformat(day).isoformat() != day:
+        raise ValueError("実行日を確認してください。")
+    if _path is None:
+        return dict(day=day, unavailable=True)
+    try:
+        with closing(sqlite3.connect(_path, timeout=0.5)) as db:
+            db.row_factory = sqlite3.Row
+            first = db.execute("SELECT first_day FROM measurement WHERE id=1").fetchone()
+            if not first or not first[0] <= day <= last:
+                return dict(day=day, measured=False)
+            rows = db.execute("""
+                SELECT purpose, COUNT(*) - SUM(status='skipped') AS calls,
+                       SUM(status='success') AS success, SUM(status='failed') AS failed,
+                       SUM(status='interrupted') AS interrupted, SUM(status='pending') AS pending,
+                       SUM(status='skipped') AS skipped, SUM(inputs) AS inputs, SUM(outputs) AS outputs,
+                       SUM(status!='skipped' AND (inputs IS NULL OR outputs IS NULL)) AS missing
+                FROM calls WHERE day=? GROUP BY purpose ORDER BY calls DESC, purpose
+            """, (day,))
+            return dict(day=day, measured=True, incomplete=_incomplete, rows=[dict(row) for row in rows])
+    except sqlite3.Error:
+        return dict(day=day, unavailable=True)

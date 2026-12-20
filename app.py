@@ -49,6 +49,8 @@ def collection_status(payload):
     response = dict(active=active)
     if "version" not in payload:
         return response
+    if "usageDay" in payload:
+        response["usage"] = cli_usage.snapshot(payload["usageDay"])
     # The open dialog polls frequently. Keep only scheduling inputs between writes.
     version = store("version", {})["version"]
     key, inputs = _schedule_cache
