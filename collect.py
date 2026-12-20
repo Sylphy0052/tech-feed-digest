@@ -3,7 +3,8 @@ import hashlib
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from dataclasses import replace
+from datetime import date, datetime, timedelta
 from itertools import zip_longest
 from threading import Event
 from time import monotonic
@@ -169,6 +170,54 @@ def search_queries(terms, bounds, messages):
     return queries if any(queries) else []
 
 
+def validate_frequency(daily):
+    rules = daily.get("searchFrequency", {})
+    if not isinstance(rules, dict) or any(
+        site not in daily.get("sites", []) or not isinstance(rows, list)
+        or len(rows) != len(daily.get("terms", []))
+        or any(value not in ("daily", "off", "月", "火", "水", "木", "金", "土", "日") for value in rows)
+        for site, rows in rules.items()
+    ):
+        raise ValueError("日次の公開検索の頻度を取得元と行ごとに確認してください。")
+
+
+def plan_search(site, settings, queries, history, period):
+    today = date.fromisoformat(period.last)
+    weekday = "月火水木金土日"[today.weekday()]
+    modes = settings.get("searchFrequency", {}).get(site, ["daily"] * len(queries))
+    plan = []
+    for index, row in enumerate(queries):
+        if not row:
+            plan.append(None)
+            continue
+        query, selected = row
+        mode = modes[index]
+        # Match the saved public terms, not just a row number that may have changed.
+        key = hashlib.sha256("\0".join(sorted(selected)).encode()).hexdigest()
+        previous = next((item for run in history if run["clock"] == period.clock
+                         for item in run["sites"].get(site, {}).get("searchPlan", [])
+                         if item and item["key"] == key), None)
+        start = period.last
+        if previous:
+            if previous["status"] != "成功":
+                start = previous["start"]
+            elif mode != "daily" or previous["mode"] != "daily":
+                start = (date.fromisoformat(previous["last"]) + timedelta(days=1)).isoformat()
+        scheduled = mode in ("daily", weekday)
+        status = "未実行" if scheduled else ("停止" if mode == "off" else "指定曜日外")
+        item = dict(key=key, mode=mode, start=start, last=period.last, status=status)
+        if scheduled:
+            first = max(start, (today - timedelta(days=29)).isoformat())
+            window = replace(period, first=first)
+            if len(query + window.search_bounds) > QUERY_LIMIT:
+                # Preserve every confirmed term, including when date bounds won't fit.
+                window = period
+                item["tooLong"] = True
+            item.update(first=window.first, bounds=window.search_bounds)
+        plan.append(item)
+    return plan
+
+
 def interleave(groups):
     for batch in zip_longest(*groups):
         for index, item in enumerate(batch):
@@ -280,9 +329,11 @@ def supplement_note(groups, feeds, period, stats, failures, current):
 
 
 def candidates(site, queries, seen, failures, current, on_failure=None, skip_body=None, *,
-               stats=None, rss_period=None, rss_matches=None, note_feeds=None, search_groups=None, recovered=None):
+               stats=None, rss_period=None, rss_matches=None, note_feeds=None, search_groups=None,
+               recovered=None, plan=None):
     # Check usage limits before fetching any pages. Share deduplication across searches.
     groups, terms = [], []
+    windows = {}
     for index, row in enumerate(queries, 1):
         if row is None:
             continue
@@ -290,6 +341,13 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
         if index > 1 and not current():
             return ()
         terms.append(selected)
+        entry = plan[index - 1] if plan else None
+        if entry:
+            if "first" not in entry:
+                # RSS still matches this row even when public search is paused.
+                groups.append([])
+                continue
+            query += entry["bounds"]
         try:
             counts = Counter()
             with cli_usage.source(site, index if selected else 0):
@@ -299,13 +357,27 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
             if search_groups is not None:
                 # Count before RSS additions and cross-row deduplication change the groups.
                 search_groups[index - 1] = dict(candidates=counts["検索候補"], selected=len(hits))
+            if entry:
+                entry["status"] = "成功"
+                for hit in hits:
+                    key = identify(hit["url"])
+                    windows[key] = min(windows.get(key, entry["first"]), entry["first"])
             groups.append([dict(hit, searchRow=index if selected else 0) for hit in hits])
         except UsageLimitError:
+            if entry:
+                entry["status"] = "中断"
             raise
         except ValueError as exc:
+            if entry:
+                entry["status"] = "失敗"
             stage = "検索" if len(queries) == 1 else f"検索{index}行目"
             failures[stage, str(exc)] += 1
             groups.append([])
+    # A shared search hit may first be read via a row with a shorter window.
+    if windows:
+        for group in groups:
+            for hit in group:
+                hit["searchFirst"] = windows[identify(hit["url"])]
     if note_feeds:
         if not supplement_note(groups, note_feeds, rss_period, stats, failures, current):
             return ()
@@ -444,6 +516,8 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
         visited.add(key)
         page["key"] = key
         page["searchRow"] = item.get("searchRow", 0)
+        if "searchFirst" in item:
+            page["searchFirst"] = item["searchFirst"]
         if site not in ARTICLE_SITES:
             yield page
             continue
@@ -599,7 +673,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             # Keep new subscriptions and more precise timestamps without replacing saved text.
             posted = prefer_posted(old.get("posted"), candidate.get("posted", ""))
             day = posting_day(posted, period.clock)
-            if period.contains(day):
+            if candidate.get("searchFirst", period.first) <= day <= period.last:
                 observed.add(day)
                 dated.add(key)
                 if candidate.get("sources") or posted != old.get("posted"):
@@ -614,7 +688,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         if not current():
             return None
         lookback_hours = 0
-        search_groups = None
+        search_groups = plan = None
+        search_added = Counter()
         note_feeds = None
         try:
             targets = subscriptions(settings, site)
@@ -634,12 +709,18 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             elif queries or note_feeds:
                 if record_search_groups and queries:
                     search_groups = [None] * len(queries)
+                    plan = plan_search(site, settings, queries, state.get("dailyHistory", []), period)
+                    if not (note_feeds or (settings.get("officialRss") and site in OFFICIAL_RSS)
+                            or any(row and "first" in row for row in plan)):
+                        metrics[site] = dict(outcome="検索見送り", searchGroups=search_groups, searchPlan=plan)
+                        messages.append(f"{site} 公開検索を設定に従って見送りました。")
+                        continue
                 try:
                     pages = candidates(site, queries, removed, failures, current,
                                        on_failure, skip_body, stats=stats,
                                        rss_period=period if note_feeds or settings.get("officialRss") is True else None,
                                        note_feeds=note_feeds, rss_matches=rss_matches,
-                                       search_groups=search_groups, recovered=recovered)
+                                       search_groups=search_groups, recovered=recovered, plan=plan)
                 except UsageLimitError as exc:
                     stop_reason = str(exc)
                     failures["検索", stop_reason] += 1
@@ -682,6 +763,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
 
         for page in pages:
             search_row = page.pop("searchRow", 0)
+            first = page.pop("searchFirst", period.first)
             if not targets and not page["fullText"]:
                 reason = "公開本文が不足しています。"
                 failures["本文取得", reason] += 1
@@ -707,7 +789,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             posted = prefer_posted(old.get("posted") if old else "", page.get("posted", ""))
             day = posting_day(posted, period.clock)
             if not day:
-                if period.excludes_date(posted, lookback_hours):
+                window = replace(period, first=first)
+                if window.excludes_date(posted, lookback_hours):
                     stats["期間外"] += 1
                     continue
                 unknown += 1
@@ -716,7 +799,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 continue
             observed.add(day)
             dated.add(key)
-            if not period.contains(day) and not period.in_lookback(posted, lookback_hours):
+            if not first <= day <= period.last and not period.in_lookback(posted, lookback_hours):
                 stats["期間外"] += 1
                 continue
             if not old and not targets and count >= search_limit:
@@ -750,6 +833,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             else:
                 added.append(page)
                 count += 1
+                if plan and search_row:
+                    search_added["both" if page.get("sources") else "only"] += 1
             if defer_summaries and page["text"].strip():
                 # The search group stays with the queued input, never in the saved article.
                 page["queueRow"] = search_row
@@ -785,8 +870,9 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             details += "・" + "・".join(f"{label}{n}件" for label, n in stats.items()
                                       if n or label in ("検索候補", "RSS候補"))
         scope = "配信" if targets or new_only else "検索結果"
-        if note_feeds:
-            scope = "検索結果と配信" if queries else "配信"
+        if note_feeds or (site in OFFICIAL_RSS and settings.get("officialRss")):
+            searched = any(search_groups) if plan else bool(queries)
+            scope = "検索結果と配信" if searched else "配信"
         details += (f"・投稿時刻不明{unknown}件・{period.coverage(observed)}"
                     f"（{scope}と件数上限の範囲内。確認した日にも未取得の記事があり得ます）")
         errors = "、".join(filter(None, (reason, failure_report(summary_failures))))
@@ -801,6 +887,11 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                              summaryFailures=summary_failures.total(), stats=dict(stats))
         if search_groups is not None:
             metrics[site]["searchGroups"] = search_groups
+            metrics[site]["searchPlan"] = plan
+            if any(search_groups):
+                incomplete = any(stage.startswith(("公式RSS", "note タグ")) for stage, _ in failures)
+                metrics[site]["searchAdded"] = dict(only=search_added["only"], both=search_added["both"],
+                                                    incomplete=incomplete)
         if not defer_summaries:
             messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
@@ -891,7 +982,8 @@ def summarize_ranked(result, reading, slots, checkpoint, can_send, progress):
         page.pop("summaryStop", None)
 
     total = sum(m.get("summaries", 0) for m in metrics.values())
-    result["message"] += f"・要約{total}件"
+    totals, separator, details = result["message"].partition(" / ")
+    result["message"] = f"{totals}・要約{total}件{separator}{details}"
     for site, report in reports.items():
         counts = metrics[site]
         report["details"] += (f"・要約{counts['summaries']}件（失敗{counts['summaryFailures']}件）"
