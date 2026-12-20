@@ -2167,7 +2167,9 @@ function announcement(x){
  const version=versions[0]
  // A modifier after the number can identify a different product (e.g. 3.5 Sonnet).
  const qualified=version&&/^\s+[a-z0-9]/.test(title.slice(version.index+version[0].length))
- const ambiguous=urls.size>1||versions.length>1||/比較|対決|\b(?:vs|versus|comparison)\b/.test(title)
+ // A migration title can omit the product before the second version.
+ const multipleVersions=new Set(title.match(/\d+(?:\.\d+)+(?:-[a-z0-9.]+)?/g)).size>1
+ const ambiguous=urls.size>1||versions.length>1||multipleVersions||/比較|対決|\b(?:vs|versus|comparison)\b/.test(title)
  const product=version&&!/^(v|version|release|ver|model|code|studio|pro|flash|sdk|api|cli|app)$/.test(version[1])
   &&!/(?:[a-z0-9][ -]|[.+#])$/.test(title.slice(0,version.index))
  // A qualified title can still cite the same announcement. Check for conflicting
