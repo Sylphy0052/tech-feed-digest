@@ -2325,7 +2325,7 @@ async function research(x){
   points=x.points||demoItems[0].points
   if(x.history.length)points=[{...points.at(-1),text:'回答例　'+points.at(-1).text}]
  }else{
-  const result=await api('research',{query:keywords,question,context})
+  const result=await api('research',{query:keywords,question,context,site:x.s})
   if(result.timedOut||result.failure){
    if(present(x))showResearchStop(result)
    return
@@ -2920,7 +2920,7 @@ async function collect(scheduled,selection,checkUpdates=false){
  toast((stopReason||'')+'追加'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
 }
 async function updateSummary(x){
- const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version})
+ const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version,site:x.s})
  if(!present(x))return result
  delete x.publicSummary
  if(result.failure){

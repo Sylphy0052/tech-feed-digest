@@ -1,12 +1,15 @@
 """Run each Claude invocation with a private filesystem and process namespace."""
 import json
 import os
+import select
 import shutil
 import stat
 import subprocess
+import time
 from contextlib import ExitStack
 from pathlib import Path
 
+import cli_usage
 from cli_proxy import gateway
 
 
@@ -78,6 +81,23 @@ def run_claude(args, prompt, *, before_send, research, search_term=None):
         if before_send:
             before_send()
         timeout = min(90, research.remaining()) if research else 90
-        return subprocess.run([*command, *args], input=prompt, env=env,
-                              pass_fds=(fd,), text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=timeout)
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen([*command, *args], env=env, pass_fds=(fd,), text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                # Only the inner launcher writes the NUL marker. Discard diagnostics.
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not select.select([proc.stderr], [], [], remaining)[0]:
+                        raise subprocess.TimeoutExpired(proc.args, timeout)
+                    chunk = os.read(proc.stderr.fileno(), 4096)
+                    if not chunk:
+                        raise ValueError("隔離環境でClaude Codeを起動できませんでした。")
+                    if b"\0" in chunk:
+                        break
+                cli_usage.started()
+                stdout, _ = proc.communicate(prompt, timeout=deadline - time.monotonic())
+                return subprocess.CompletedProcess(proc.args, proc.returncode, stdout)
+            except BaseException:
+                proc.kill()
+                raise

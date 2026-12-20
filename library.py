@@ -3,6 +3,7 @@ import re
 from collections import Counter
 from contextlib import nullcontext
 
+import cli_usage
 from discovery import WebResearch, generate, public_sources
 from periods import article_day
 
@@ -108,6 +109,7 @@ def records(items, groups, tokens, scan, *, basis="posted",
     return selected, report
 
 
+@cli_usage.operation("質問")
 def summarize_group(rows, prompt, check, research):
     result = generate(
         '質問に日本語で回答してください。今回の資料だけを根拠にし、過去の会話は質問の解釈にだけ使う。'

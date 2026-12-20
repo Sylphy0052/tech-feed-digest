@@ -9,6 +9,7 @@ from threading import Event
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
+import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, subscriptions
@@ -289,13 +290,14 @@ def candidates(site, queries, seen, failures, current, on_failure=None, skip_bod
         terms.append(selected)
         try:
             counts = Counter()
-            hits = search(query, site, stats=counts)
+            with cli_usage.source(site, index if selected else 0):
+                hits = search(query, site, stats=counts)
             if stats is not None:
                 stats.update(counts)
             if search_groups is not None:
                 # Count before RSS additions and cross-row deduplication change the groups.
                 search_groups[index - 1] = dict(candidates=counts["検索候補"], selected=len(hits))
-            groups.append(hits)
+            groups.append([dict(hit, searchRow=index if selected else 0) for hit in hits])
         except UsageLimitError:
             raise
         except ValueError as exc:
@@ -439,6 +441,7 @@ def article_pages(site, groups, seen, failures, current, on_failure, skip_body, 
         resolved.add(key)
         visited.add(key)
         page["key"] = key
+        page["searchRow"] = item.get("searchRow", 0)
         if site not in ARTICLE_SITES:
             yield page
             continue
@@ -499,7 +502,7 @@ def summarize_batch(jobs, checkpoint, can_send):
     stopped = Event()
 
     def run(job):
-        page, change = job
+        page, change, search_row = job
 
         def before_send():
             if (can_send and not can_send(page["url"])) or stopped.is_set():
@@ -508,7 +511,8 @@ def summarize_batch(jobs, checkpoint, can_send):
         failure = None
         try:
             try:
-                page.update(summarize(page["text"], before_send=before_send))
+                with cli_usage.source(page["s"], search_row):
+                    page.update(summarize(page["text"], before_send=before_send))
             except SummarySkipped:
                 return None
             except ValueError as exc:
@@ -651,7 +655,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             start = monotonic()
             finished = start
             answers = summarize_batch(jobs, save_article, can_send if save_article else None)
-            for (page, change), answer in zip(jobs, answers):
+            for (page, change, _), answer in zip(jobs, answers):
                 if answer is None:
                     if change is None:
                         added.remove(page)
@@ -674,6 +678,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             notify("取得中")
 
         for page in pages:
+            search_row = page.pop("searchRow", 0)
             if not targets and not page["fullText"]:
                 reason = "公開本文が不足しています。"
                 failures["本文取得", reason] += 1
@@ -743,7 +748,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 added.append(page)
                 count += 1
             if page["text"]:
-                jobs.append((page, change))
+                jobs.append((page, change, search_row))
                 if not save_article or len(jobs) == 2:
                     flush_summaries()
             elif save_article:

@@ -1,4 +1,5 @@
 """Single-user loopback server. Launch with python3 app.py."""
+import cli_usage
 import digests
 import json
 import os
@@ -10,7 +11,7 @@ from backfill import collect_past
 from collect import collect, fresh_articles, identify, known_keys, preview_note, publication, revision, seen_before
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from discovery import (ARTICLE_SITES, OFFICIAL, ResearchTimeout, UsageLimitError, article_path, daily_digest,
+from discovery import (ARTICLE_SITES, OFFICIAL, SITES, ResearchTimeout, UsageLimitError, article_path, daily_digest,
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
@@ -628,20 +629,23 @@ def api(command, payload):
                 raise ValueError("保存内容が変わりました。再読み込みしてからやり直してください。")
 
         try:
-            return summarize(payload["text"], before_send=check_version)
+            with cli_usage.source(payload.get("site")):
+                return summarize(payload["text"], before_send=check_version)
         except UsageLimitError as exc:
             return {"failure": str(exc), "stopped": True}
         except ValueError as exc:
             check_version()
             return {"failure": str(exc)}
     if command == "research":
-        return investigate(payload)
+        with cli_usage.source(payload.get("site")):
+            return investigate(payload)
     if command == "search":
         try:
             if payload["site"] in ARTICLE_SITES:
                 state = store("load", {})["state"] or dict(items=[], removed=[])
                 return fresh_articles(payload["site"], payload["query"], state)
-            return {"results": search(payload["query"], payload["site"])}
+            with cli_usage.source(payload["site"]):
+                return {"results": search(payload["query"], payload["site"])}
         except UsageLimitError as exc:
             return {"results": [], "failure": str(exc), "stopped": True}
     if command in ("load", "save", "history"):
@@ -710,5 +714,6 @@ if __name__ == "__main__":
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     print(f"http://{HOST}/")
     server = ThreadingHTTPServer(ADDRESS, Handler)
+    cli_usage.initialize(HOME, SITES)
     Thread(target=schedule, daemon=True).start()
     server.serve_forever()
