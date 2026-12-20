@@ -9,21 +9,31 @@ from datetime import date, datetime
 from reader import JST
 
 _path = None
-_incomplete = False
+_incomplete_days = set()
 _sites = frozenset()
 _source = ContextVar("usage_source", default=("共通", 0))
 _current = ContextVar("usage_call", default=None)
 
 
+def incomplete_marker(day):
+    return _path.with_name(f"cli_usage-{day}.incomplete")
+
+
 @contextmanager
-def record():
-    # An unavailable log must not turn a valid answer into a failed summary.
-    global _incomplete
+def handle_recording_error(day):
+    # A locked database must not turn a valid answer into a failed summary.
     try:
         yield
     except sqlite3.Error:
-        _incomplete = True
-        logging.warning("Claude Codeの利用記録を保存できません。集計に欠落があります。")
+        _incomplete_days.add(day)
+        logging.warning("%sのClaude Code利用記録に欠落があります。", day)
+        try:
+            # Remember the gap across restarts even if the log itself is unavailable.
+            incomplete_marker(day).touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            pass
+        except OSError:
+            logging.warning("%sの集計の欠落を示す印も保存できません。", day)
 
 
 def initialize(home, sites):
@@ -31,9 +41,10 @@ def initialize(home, sites):
     global _path, _sites
     _path = home / "cli_usage.sqlite"
     _sites = frozenset(sites)
-    with record(), closing(sqlite3.connect(_path)) as db, db:
+    day = today()
+    with handle_recording_error(day), closing(sqlite3.connect(_path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS measurement (id INTEGER PRIMARY KEY, first_day TEXT)")
-        db.execute("INSERT OR IGNORE INTO measurement VALUES (1, ?)", (today(),))
+        db.execute("INSERT OR IGNORE INTO measurement VALUES (1, ?)", (day,))
         db.execute("""CREATE TABLE IF NOT EXISTS calls (
             id INTEGER PRIMARY KEY, day TEXT NOT NULL, purpose TEXT NOT NULL,
             site TEXT NOT NULL, topic INTEGER NOT NULL, status TEXT NOT NULL,
@@ -59,7 +70,7 @@ def source(site, topic=0):
 @dataclass
 class Call:
     purpose: str
-    launched: bool = False
+    day: str | None = None
     row: int | None = None
     inputs: int | None = None
     outputs: int | None = None
@@ -68,12 +79,9 @@ class Call:
     def insert(self, status):
         with closing(sqlite3.connect(_path)) as db, db:
             return db.execute("INSERT INTO calls(day,purpose,site,topic,status) VALUES (?,?,?,?,?)",
-                              (today(), self.purpose, *_source.get(), status)).lastrowid
+                              (self.day, self.purpose, *_source.get(), status)).lastrowid
 
     def finish(self, status):
-        if not self.launched:
-            self.insert("skipped")
-            return
         if self.row is None:
             return
         with closing(sqlite3.connect(_path)) as db, db:
@@ -98,16 +106,21 @@ def operation(purpose):
         raise
     finally:
         _current.reset(token)
-        with record():
-            call.finish(status)
+        if call.day is None:
+            call.day = today()
+            with handle_recording_error(call.day):
+                call.insert("skipped")
+        else:
+            with handle_recording_error(call.day):
+                call.finish(status)
 
 
 def started():
     call = _current.get()
     if call is not None:
         # Leave this row unconfirmed if the app dies before it can record the result.
-        call.launched = True
-        with record():
+        call.day = today()
+        with handle_recording_error(call.day):
             call.row = call.insert("pending")
 
 
@@ -142,10 +155,11 @@ def snapshot(day):
     if _path is None:
         return dict(day=day, unavailable=True)
     try:
+        incomplete = day in _incomplete_days or incomplete_marker(day).exists()
         with closing(sqlite3.connect(_path, timeout=0.5)) as db:
             db.row_factory = sqlite3.Row
             first = db.execute("SELECT first_day FROM measurement WHERE id=1").fetchone()
-            if not first or not first[0] <= day <= last:
+            if not incomplete and (not first or not first[0] <= day <= last):
                 return dict(day=day, measured=False)
             rows = db.execute("""
                 SELECT purpose, COUNT(*) - SUM(status='skipped') AS calls,
@@ -155,6 +169,6 @@ def snapshot(day):
                        SUM(status!='skipped' AND (inputs IS NULL OR outputs IS NULL)) AS missing
                 FROM calls WHERE day=? GROUP BY purpose ORDER BY calls DESC, purpose
             """, (day,))
-            return dict(day=day, measured=True, incomplete=_incomplete, rows=[dict(row) for row in rows])
-    except sqlite3.Error:
+            return dict(day=day, measured=True, incomplete=incomplete, rows=[dict(row) for row in rows])
+    except (OSError, sqlite3.Error):
         return dict(day=day, unavailable=True)
