@@ -9,10 +9,15 @@ from xml.etree import ElementTree
 
 from discovery import SITES, article_path
 from periods import posting_day
-from reader import (NOTE_TAG_FEED, OFFICIAL_RSS, Article, RateLimited, TemporaryConnectionError,
+from reader import (BLOG_FEEDS, NOTE_TAG_FEED, OFFICIAL_RSS, RELEASE_FEED, REPOSITORY,
+                    Article, RateLimited, TemporaryConnectionError,
                     note_url, posting_time, prefer_posted, preview, stamp)
 
+DIRECT_ONLY = {"GitHub", *BLOG_FEEDS}
 SOURCES = {
+    "GitHub": (("githubReleases", "リリース", ""),),
+    "Rust Blog": (("rustBlog", "公式Atom", ""),),
+    "Go Blog": (("goBlog", "公式Atom", ""),),
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
     "Zenn": (("zennTopics", "トピック", "topics/"), ("zennUsers", "ユーザー", "")),
 }
@@ -29,10 +34,20 @@ def subscriptions(settings, site):
             value, limit = feed["name"], feed["limit"]
             if type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError("対象件数は1〜100件の整数で指定してください。")
-            if not re.fullmatch(r"[\w+#.-]{1,80}", value) or value in (".", ".."):
+            if site == "GitHub":
+                if not isinstance(value, str) or not re.fullmatch(REPOSITORY, value):
+                    raise ValueError("公開リポジトリを所有者名/リポジトリ名で指定してください。")
+                url = f"https://api.github.com/repos/{value.lower()}/releases?per_page={limit}"
+            elif site in BLOG_FEEDS:
+                url = BLOG_FEEDS[site]
+                value = urlsplit(url).hostname
+            elif not re.fullmatch(r"[\w+#.-]{1,80}", value) or value in (".", ".."):
                 raise ValueError(f"{site}の{label}を確認してください。")
-            url = f"https://{HOSTS[site]}/{prefix}{quote(value, safe='')}/feed"
+            else:
+                url = f"https://{HOSTS[site]}/{prefix}{quote(value, safe='')}/feed"
             targets[url] = (f"{site} {label}「{value}」", limit)
+    if site in DIRECT_ONLY and not targets:
+        raise ValueError("購読先が設定されていません。")
     return targets
 
 
@@ -153,8 +168,47 @@ def qiita_items_page(encoded_tag, page, limit):
     return preview(api, qiita=True)["items"]
 
 
+def published_entries(site, url, data):
+    # These endpoints supply the article itself. Never follow links in the feed.
+    if site == "GitHub":
+        repo = RELEASE_FEED.fullmatch(url)[1]
+        releases = data["releases"]
+        if not isinstance(releases, list):
+            raise ValueError("GitHubのリリース一覧の形式を確認してください。")
+        fields = ("html_url", "name", "body", "published_at", "tag_name")
+        for row in releases:
+            if (not isinstance(row, dict) or type(row.get("draft")) is not bool
+                    or any(row.get(k) is not None and not isinstance(row[k], str) for k in fields)):
+                raise ValueError("GitHubのリリース情報を読めませんでした。")
+            if row["draft"]:
+                continue
+            link = row.get("html_url") or ""
+            if not re.fullmatch(rf"https://github\.com/{re.escape(repo)}/releases/tag/[^?#\\\s]+", link, re.I | re.ASCII):
+                raise ValueError("購読中のリポジトリのリリースURLを確認できませんでした。")
+            text = (row.get("body") or "").strip()
+            title = row.get("name") or row.get("tag_name") or ""
+            yield dict(url=link, title=title[:200], user=repo, posted=posting_time(row.get("published_at") or ""),
+                       text=text[:32000], fullText=bool(text))
+        return
+
+    pattern = (r"https://blog\.rust-lang\.org/\d{4}/\d{2}/\d{2}/[\w.-]+/" if site == "Rust Blog"
+               else r"https://go\.dev/blog/[\w.-]+")
+    for entry in feed_elements(data["xml"]):
+        link = next((e.get("href") for e in entry.findall("{*}link") if e.get("rel", "alternate") == "alternate"), "")
+        if not re.fullmatch(pattern, link or "", re.ASCII):
+            raise ValueError("公式ブログの記事URLを確認できませんでした。")
+        article = Article()
+        content = entry.findtext("{*}content") or ""
+        article.feed(content or entry.findtext("{*}summary") or "")
+        article.close()
+        text = "\n".join(article.body)
+        yield dict(url=link, title=(entry.findtext("{*}title") or "").strip()[:200],
+                   posted=posting_time(entry.findtext("{*}published") or ""), text=text[:32000],
+                   fullText=bool(text and content))
+
+
 def feed_entries(site, url, limit, expanded, current, period, observed, lookback_hours=0):
-    xml = preview(url, feed=True)["xml"]
+    data = preview(url, feed=True)
     seen = set()
     outside_period = set()
 
@@ -171,7 +225,8 @@ def feed_entries(site, url, limit, expanded, current, period, observed, lookback
 
     # Defer late arrivals so they cannot displace current entries in an unsorted feed.
     late = {}
-    for entry in parse_feed(site, xml):
+    entries = published_entries(site, url, data) if site in DIRECT_ONLY else parse_feed(site, data["xml"])
+    for entry in entries:
         if period.in_lookback(entry["posted"], lookback_hours):
             late.setdefault(entry["url"], entry)
             continue
@@ -273,7 +328,10 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
         if is_removed(page) or (skip_body and skip_body(page)):
             continue
         stage = "、".join(page["sources"]) + " 本文取得"
-        if site in limited_sites:
+        if site in DIRECT_ONLY:
+            if not page["text"]:
+                failures[stage, "配信に本文がありません。"] += 1
+        elif site in limited_sites:
             failures[stage, "HTTP 429のため本文取得を見送りました。"] += 1
             if on_failure:
                 on_failure(page, RateLimited(HOSTS[site]), "アクセス制限で接続を見送り")

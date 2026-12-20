@@ -815,6 +815,6 @@ if __name__ == "__main__":
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     print(f"http://{HOST}/")
     server = ThreadingHTTPServer(ADDRESS, Handler)
-    cli_usage.initialize(HOME, SITES)
+    cli_usage.initialize(HOME, SITES.keys() | SOURCES.keys())
     Thread(target=schedule, daemon=True).start()
     server.serve_forever()
