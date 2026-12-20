@@ -192,6 +192,34 @@ class FeedRetry(unittest.TestCase):
         self.assertEqual(len(self.events), 2)
         self.assertFalse(self.sent)
 
+    def test_anthropic_document_move_does_not_consume_the_failure_budget(self):
+        old = "https://www.anthropic.com/engineering/claude-code-best-practices"
+        docs = "https://code.claude.com/docs/en/best-practices"
+        news = "https://www.anthropic.com/news/"
+        html = '<meta property="article:published_time" content="2026-01-01T12:00Z">' + FULL_TEXT
+        result = self.official("Anthropic", [news + "a", news + "b", old, news + "c"],
+                               response(status=503), response(status=404),
+                               response(status=308, location=docs), response("Documentation " + html),
+                               response(html))
+        metrics = result["metrics"]["Anthropic"]
+        self.assertEqual(metrics["failures"], 2)
+        self.assertEqual(metrics["stats"]["対象外URL"], 1)
+        self.assertEqual([i["url"] for i in result["items"]], [news + "c"])
+        self.assertEqual(self.sent, [FULL_TEXT])
+        self.assertNotIn(collect.identify(old), result["articleFailures"])
+
+    def test_other_anthropic_redirects_still_fail(self):
+        old = "https://www.anthropic.com/engineering/claude-code-best-practices"
+        docs = "https://code.claude.com/docs/en/best-practices"
+        for source, target in [(old + "-other", docs), (old, docs + "-other"),
+                               (old, docs.replace("claude.com", "claude.com.example"))]:
+            with self.subTest(source=source, target=target):
+                result = self.official("Anthropic", [source], response(status=308, location=target),
+                                       response(FULL_TEXT))
+                self.assertEqual(result["metrics"]["Anthropic"]["failures"], 1)
+                self.assertEqual(result["articleFailures"][collect.identify(source)]["reason"], "転送先の検証に失敗")
+                self.assertFalse(self.sent)
+
     def test_search_diagnostics_distinguish_empty_and_excluded_results(self):
         empty = self.official("X", [])
         excluded = self.official("X", ["https://x.com/account", "https://other.example/path"])
