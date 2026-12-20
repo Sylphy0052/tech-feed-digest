@@ -213,6 +213,17 @@ dialog:has(#digest-exclusions){width:560px;max-height:84vh}
 #digest-exclusions li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 #digest-exclusions small{display:block;color:var(--muted);margin-bottom:3px}
 #digest p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;line-height:1.85}
+.morning-bar{margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#modal:has(#morning-list){width:700px;max-height:88vh}
+#morning-list .row{margin-top:4px;flex-wrap:wrap}
+#morning-list label{flex:1;min-width:110px;font-size:13px;margin-top:0}
+#morning-list input{margin:4px 0}
+#morning-list h3{margin-top:20px;font-size:16px;color:#8ef3df}
+#morning-list ol{list-style:none;margin:6px 0 14px;padding:0}
+#morning-list li{border-top:1px solid var(--line);padding:9px 0;font-size:14px}
+#morning-list li b{font-size:12px;color:#91aaca}
+#morning-list li small{width:90px;overflow-wrap:anywhere}
+.morning-title{flex:1;min-width:120px;justify-content:flex-start;text-align:left;overflow-wrap:anywhere;line-height:1.6}
 .picks{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
 .picks b{font-size:13px;color:#91aaca}
 .pick{display:flex;width:100%;align-items:center;gap:12px;text-align:left;padding:8px;margin-top:3px;border:0;border-radius:6px;background:transparent;color:#dce9ff;font-size:14px}
@@ -2119,6 +2130,110 @@ function savedDigest(scope,ready){
   (excluded?'・対象外　'+excluded:'')+(extra?'・追加あり '+extra+'件':'')+'</small><p>'+esc(row.summary)+'</p>'+
   sections+btn('delete-digest','この結果を削除','','text','data-scope="'+scope+'"')+'</section>'
 }
+const morningDefaults={minutes:10,count:10,percent:20}
+function morningButton(){
+ const {minutes,count}=state.morning||morningDefaults
+ return '<div class="row morning-bar">'+btn('morning','朝の一覧','','btn primary','aria-haspopup="dialog"')+
+  '<small>読む時間の目安 '+esc(minutes)+'分　最大'+esc(count)+'件・同じ発表は1件にまとめます</small></div>'
+}
+// Keep only individual articles from the official sections used by the collector.
+const announcementSections={
+ 'anthropic.com':['news','research','engineering'],'openai.com':['index'],'deepmind.google':['blog'],
+ 'mistral.ai':['news'],'ai.meta.com':['blog'],'api-docs.deepseek.com':['news']
+}
+function announcementURL(value){
+ let u
+ try{u=publicURL(value)}catch{return ''}
+ const host=u.hostname.replace(/^www\./,'')
+ const path=u.pathname.replace(/^\/[a-z]{2}(?:-[a-zA-Z]{2})?\//,'/').replace(/\/+$/,'')
+ const [,section,slug]=path.split('/')
+ if(!announcementSections[host]?.includes(section)||!/^\/[a-z]+\/[\w-]+$/.test(path))return ''
+ if(/^(rss|feed|archive|index|page|category|tags?)$/i.test(slug))return ''
+ if(host==='anthropic.com'&&section==='news'&&/^(announcements|features|partnerships|policy|product|safeguards|security)$/i.test(slug))return ''
+ return host+path
+}
+function announcement(x){
+ const direct=announcementURL(x.url)
+ const urls=new Set(direct?[direct]:[])
+ if(!direct){
+  for(const [value] of (x.text||'').matchAll(/https?:\/\/[^\s<>"'、。）」】]+/gi)){
+   const url=announcementURL(value.replace(/[.,;)\]]+$/,''))
+   if(url)urls.add(url)
+  }
+ }
+ // Comparisons, unversioned names and conflicting references stay separate.
+ const title=x.title.normalize('NFKC').toLowerCase()
+ const versions=[...title.matchAll(/\b([a-z][a-z0-9+#]*(?:[ -][a-z][a-z0-9+#]*){0,3})[ -]v?(\d+(?:\.\d+)+(?:-[a-z0-9.]+)?)(?![\w.-])/g)]
+ const version=versions[0]
+ // A modifier after the number can identify a different product (e.g. 3.5 Sonnet).
+ const qualified=version&&/^\s+[a-z0-9]/.test(title.slice(version.index+version[0].length))
+ const ambiguous=urls.size>1||versions.length>1||/比較|対決|\b(?:vs|versus|comparison)\b/.test(title)
+ const product=version&&!/^(v|version|release|ver|model|code|studio|pro|flash|sdk|api|cli|app)$/.test(version[1])
+  &&!/(?:[a-z0-9][ -]|[.+#])$/.test(title.slice(0,version.index))
+ // A qualified title can still cite the same announcement. Check for conflicting
+ // versions at that URL, but never group a qualified title by version alone.
+ const identity=!ambiguous&&product?version[1]+' '+version[2]:''
+ return {x,direct,url:ambiguous?'':[...urls][0],identity,edition:qualified?'':identity}
+}
+function morningGroups(list,ranks){
+ const articles=list.filter(x=>x.url&&!ranks.get(x).excluded.length).map(announcement)
+ const urlsByEdition=new Map(),editionsByURL=new Map()
+ function record(index,key,value){
+  if(!index.has(key))index.set(key,new Set())
+  index.get(key).add(value)
+ }
+ for(const {edition,identity,url} of articles){
+  if(edition&&url)record(urlsByEdition,edition,url)
+  if(identity&&url)record(editionsByURL,url,identity)
+ }
+ const groups=new Map()
+ for(const entry of articles){
+  const {edition,url,direct}=entry
+  const urls=urlsByEdition.get(edition)
+  const ref=url||(urls?.size===1?[...urls][0]:'')
+  const key=ref&&!(editionsByURL.get(ref)?.size>1)?ref:!url&&!urls?edition:''
+  const id=key||entry
+  if(!groups.has(id))groups.set(id,{articles:[],official:false})
+  const group=groups.get(id)
+  if(direct)group.official=true
+  group.articles.push(entry)
+ }
+ return [...groups.values()]
+}
+function morningList(list,ranks,{count,percent}){
+ const groups=morningGroups(list,ranks)
+ const prioritized=groups.filter(g=>g.official)
+ const others=groups.filter(g=>!g.official)
+ const ordered=[...prioritized,...others]
+ const explore=ordered.slice(count).filter(g=>!g.official).slice(0,Math.floor(count*percent/100))
+ const main=ordered.slice(0,count-explore.length)
+ return [['公式発表',main.filter(g=>g.official)],['おすすめ',main.filter(g=>!g.official)],['普段と違う話題',explore]]
+}
+function morningBox(){
+ const prefs=state.morning||morningDefaults
+ const terms=preferenceGroups(state.settings,state.items).flat()
+ const {list,ranks}=rankFeedAndPickArticles(base().filter(visible),terms)
+ const sections=morningList(list,ranks,prefs)
+ const rows=sections.map(([title,groups],i)=>{
+  if(!groups.length)return ''
+  const intro=i===2?'<small>通常の上位'+esc(prefs.count)+'件に入らなかった話題から選びました。</small>':''
+  return '<h3>'+title+'　'+groups.length+'件</h3>'+intro+'<ol>'+groups.map(({articles})=>{
+   const links=articles.sort((a,b)=>Number(!!b.direct)-Number(!!a.direct)).map(({x,direct})=>
+    '<div class="row"><small>'+esc(direct?'公式・'+provider(new URL(x.url)):x.s)+'</small>'+
+    btn('morning-show',esc(x.title||x.url),'','morning-title','data-pick="'+esc(x.key)+'"')+link(x.url,'原文')+'</div>').join('')
+   return '<li>'+(articles.length>1?'<b>同じ発表の出典 '+articles.length+'件</b>':'')+links+'</li>'
+  }).join('')+'</ol>'
+ }).join('')
+ const fields=[['minutes','読む時間の目安（分）',1,1440],['count','表示件数',1,100],['percent','探索の割合（%）',0,100]]
+ const inputs=fields.map(([key,label,min,max])=>'<label>'+label+
+  '<input type="number" required min="'+min+'" max="'+max+'" id="morning-'+key+'" value="'+esc(prefs[key])+'"></label>').join('')
+ box('朝の一覧　'+dateLabel(date),'<div id="morning-list"><div class="row">'+inputs+'</div>'+
+  '<div class="row"><small>探索は最大'+Math.floor(prefs.count*prefs.percent/100)+'件。候補が足りないときはおすすめで補います。</small>'+
+  btn('morning-save',demo?'反映':'保存して反映')+'</div>'+
+  '<p class="note">絞り込み中の一覧から選びます。除外語に一致する記事は表示しません。タイトルで詳細、「原文」で掲載元を開きます。</p>'+
+  (rows||'<p>条件に合う記事がありません。</p>')+
+  btn('morning-all','この日の全件一覧を見る')+'</div>')
+}
 function digestView(picks){
  if(mode!=='feed'||!date)return ''
  const {ready,excluded,label,total}=digestInput(date)
@@ -2126,7 +2241,7 @@ function digestView(picks){
  const saved=savedDigest('public',pub)+savedDigest('all',ready)
  if(!total&&!saved)return ''
  const count='対象外'+excluded.length+'件'
- return '<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small>'+
+ return morningButton()+'<div class="row"><b>日別ダイジェスト</b><small>'+label+'</small>'+
   (excluded.length?btn('digest-exclusions',count,'','text excluded','aria-haspopup="dialog"'):'<small>'+count+'</small>')+
   '<span class="fill"></span>'+
   (!demo?btn('digest-public','公開記事のみ（'+pub.length+'件）','','btn',pub.length?'':'disabled'):'')+
@@ -2787,6 +2902,35 @@ async function action(act,x,b){
  case 'erase-chat':
   state.chats=state.chats.filter(c=>c.id!==chatId)
   modal.close();chatId='';await save();break
+ case 'morning':return morningBox()
+ case 'morning-save':{
+  const prefs={}
+  for(const key of Object.keys(morningDefaults)){
+   const input=$('morning-'+key)
+   if(!input.reportValidity())return
+   prefs[key]=input.valueAsNumber
+  }
+  state.morning=prefs
+  await save()
+  // Keep the open article and its question draft intact.
+  $('digest').querySelector('.morning-bar').outerHTML=morningButton()
+  return morningBox()
+ }
+ case 'morning-all':case 'morning-show':{
+  const previous=active,draft=$('follow')?.value
+  modal.close()
+  if(act==='morning-all'){source='';$('summary-filter').value=''}
+  else active=x?.key
+  cardLimit=Math.max(cardLimit,base().length)
+  render()
+  if(draft&&active===previous&&$('follow'))$('follow').value=draft
+  $('list').scrollIntoView()
+  if(act==='morning-show'){
+   $('list').querySelector('.selected')?.focus()
+   if(matchMedia('(max-width:840px)').matches)$('detail').scrollIntoView()
+  }
+  return
+ }
  case 'digest-exclusions':return digestExclusions()
  case 'yesterday-digest':basis='posted';date=shift(currentDay(),-1);active=null;break
  case 'digest':return digestBox('all')
