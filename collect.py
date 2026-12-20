@@ -698,16 +698,18 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 continue
             posted = prefer_posted(old.get("posted") if old else "", page.get("posted", ""))
             day = posting_day(posted, period.clock)
-            if day:
-                observed.add(day)
-                dated.add(key)
-            else:
+            if not day:
+                if period.excludes_date(posted, lookback_hours):
+                    stats["期間外"] += 1
+                    continue
                 unknown += 1
                 if not old:
                     undated[key] = dict(s=site, title=page["title"], url=page["url"], posted=posted)
+                continue
+            observed.add(day)
+            dated.add(key)
             if not period.contains(day) and not period.in_lookback(posted, lookback_hours):
-                if day:
-                    stats["期間外"] += 1
+                stats["期間外"] += 1
                 continue
             if not old and not targets and count >= search_limit:
                 stats["登録上限"] += 1
@@ -765,6 +767,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             late = sum(period.in_lookback(item["posted"], lookback_hours)
                        for item in added if item["s"] == site)
             details += f"・新着のうち期間開始前{lookback_hours}時間の補完{late}件"
+        if targets and stats["期間外"]:
+            details += f"・期間外{stats['期間外']}件"
         if not targets and stats:
             details += "・" + "・".join(f"{label}{n}件" for label, n in stats.items()
                                       if n or label in ("検索候補", "RSS候補"))
