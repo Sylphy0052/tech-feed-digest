@@ -58,6 +58,10 @@ label{display:block;font-weight:600;margin-top:14px}
 label input,label textarea{font-weight:400}
 #modal{width:530px}fieldset{border:0;margin:14px 0;padding:0}
 #modal .check{display:inline-flex;align-items:center;gap:2px;margin:5px 14px 6px 0}
+#reading{border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+#reading legend{font-weight:700;padding:0 5px}
+#reading .note{margin-top:4px}
+#reading select{margin-left:12px}
 #modal input[type=checkbox]{accent-color:var(--blue);width:16px;height:16px}
 #modal .bottom{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
 #modal .tag{margin:4px 4px 0 0}
@@ -1720,6 +1724,33 @@ function readSettings(){
   officialRss:$('official-rss').checked,expanded:$('expanded').checked,includeGroups,include:includeGroups.flat(),exclude:words($('exclude').value),
   persistVectors:!demo&&$('persist-vectors').checked}
 }
+function readingOptions(){
+ const prefs=state.reading||{}
+ return '<fieldset id="reading"><legend>読む順番（このPCのみ）</legend>'+
+  '<p class="note">フィードのおすすめ順に使います。公開検索語や取得対象は変わりません。興味の推測をオフにしても、この指定は有効です。</p>'+
+  '<label>優先する分野<input id="reading-first" maxlength="350" placeholder="例：Python, 音声生成" value="'+esc((prefs.first||[]).join(', '))+'"></label>'+
+  '<label>優先度を低めにする分野<input id="reading-last" maxlength="350" placeholder="例：画像生成" value="'+esc((prefs.last||[]).join(', '))+'"></label>'+
+  '<small>分野を表す語をカンマで区切ります。指定のない分野は通常の優先度です。</small>'+
+  '<label>優先する難易度<select id="reading-level"><option value="">指定なし</option>'+
+  ['入門','中級','上級'].map(level=>'<option '+(level===prefs.level?'selected':'')+'>'+level+'</option>').join('')+'</select></label>'+
+  '<fieldset><legend>優先する記事の種類（複数可）</legend>'+
+  ['手順','比較','実測'].map(kind=>'<label class="check"><input type="checkbox" value="'+kind+'" '+
+   (prefs.kinds?.includes(kind)?'checked':'')+'>'+kind+'</label>').join('')+
+  '</fieldset><p class="note">タイトル、タグ、本文から難易度や種類を判断できない場合、その項目は順位に影響しません。除外語を含む記事は優先しません。</p>'+
+  btn('clear-reading','読む順番の指定を解除','','text')+'</fieldset>'
+}
+function readingPreferences(){
+ const first=words($('reading-first').value),last=words($('reading-last').value)
+ if(first.some(term=>last.includes(term)))throw Error('同じ分野を「優先」と「低め」の両方には指定できません。')
+ const level=$('reading-level').value
+ const kinds=Array.from($('reading').querySelectorAll('input:checked'),input=>input.value)
+ if(first.length||last.length||level||kinds.length)return {first,last,level,kinds}
+}
+function collectionInputs(){
+ return JSON.stringify([...modal.querySelectorAll('input,textarea,select')]
+  .filter(el=>!el.closest('#reading')).map(el=>el.type==='checkbox'?el.checked:el.value))
+}
+let initialCollection
 function previewSettings(){
  let prefs
  try{prefs=readSettings()}
@@ -1754,7 +1785,8 @@ function settingsBox(){
  '<div class="hint" id="preview"></div>'+dailyOptions()+
  (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
  '<p class="note">資料のベクトルをこのPCに保存します。チェックを外して保存するか、記事を削除すると、保存したベクトルをすべて消去します。</p>')+
- '<b>おすすめの根拠</b><p class="note">PC内のおすすめには、取り込んだいいねやブックマーク、ストックも反映します。公開検索に使いたい語は「追加語」に入力してください。</p>'+
+ (demo?'':readingOptions())+
+ '<b>おすすめの根拠</b><p class="note">興味の推測がオンのときは、取り込んだいいねやブックマーク、ストックもPC内のおすすめに反映します。公開検索に使いたい語は「追加語」に入力してください。</p>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()
@@ -1769,6 +1801,7 @@ function settingsBox(){
   previewSettings()
  }
  previewSettings()
+ if(!demo)initialCollection=collectionInputs()
 }
 function dailyGroups(daily){
  if(daily.publicTermsOnly===true&&Array.isArray(daily.terms[0]))return daily.terms
@@ -2740,7 +2773,17 @@ async function action(act,x,b){
   sites.forEach((name,i)=>$('check'+i).checked=Object.values(official).includes(name))
   previewSettings()
   return
+ case 'clear-reading':
+  $('reading-first').value=$('reading-last').value=$('reading-level').value=''
+  for(const input of $('reading').querySelectorAll('input:checked'))input.checked=false
+  return
  case 'prefs':{
+  const reading=demo?undefined:readingPreferences()
+  // Saving only the reading order must not refresh inferred public search terms.
+  if(!demo&&JSON.stringify(reading)!==JSON.stringify(state.reading)&&collectionInputs()===initialCollection){
+   state.reading=reading
+   modal.close();await save();toast('読む順番を保存しました');break
+  }
   const prefs=readSettings()
   validateFeeds(prefs.feeds)
   if(!prefs.sites.length)throw Error('取得元を1つ以上選択してください。')
@@ -2753,6 +2796,7 @@ async function action(act,x,b){
   }
   const consent=$('auto-digest')?.checked
   if(consent&&!prefs.daily)throw Error('自動作成には「毎日取得する」が必要です。')
+  state.reading=reading
   state.settings=prefs
   if(date===latestDay||date>currentDay())date=currentDay()
   modal.close();await save(consent?'claude-public-v1':false);toast('設定を保存しました');break
