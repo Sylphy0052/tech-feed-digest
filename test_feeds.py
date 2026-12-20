@@ -197,16 +197,20 @@ class FeedRetry(unittest.TestCase):
         docs = "https://code.claude.com/docs/en/best-practices"
         news = "https://www.anthropic.com/news/"
         html = '<meta property="article:published_time" content="2026-01-01T12:00Z">' + FULL_TEXT
-        result = self.official("Anthropic", [news + "a", news + "b", old, news + "c"],
-                               response(status=503), response(status=404),
-                               response(status=308, location=docs), response("Documentation " + html),
-                               response(html))
-        metrics = result["metrics"]["Anthropic"]
-        self.assertEqual(metrics["failures"], 2)
-        self.assertEqual(metrics["stats"]["対象外URL"], 1)
-        self.assertEqual([i["url"] for i in result["items"]], [news + "c"])
-        self.assertEqual(self.sent, [FULL_TEXT])
-        self.assertNotIn(collect.identify(old), result["articleFailures"])
+        for source in (old, old.replace("www.", "")):
+            for target in (docs, docs + "/"):
+                with self.subTest(source=source, target=target):
+                    links = [news + "a", news + "b", source, news + "c"]
+                    result = self.official("Anthropic", links,
+                                           response(status=503), response(status=404),
+                                           response(status=308, location=target), response("Documentation " + html),
+                                           response(html))
+                    metrics = result["metrics"]["Anthropic"]
+                    self.assertEqual(metrics["failures"], 2)
+                    self.assertEqual(metrics["stats"]["対象外URL"], 1)
+                    self.assertEqual([i["url"] for i in result["items"]], [news + "c"])
+                    self.assertEqual(self.sent, [FULL_TEXT])
+                    self.assertNotIn(collect.identify(source), result["articleFailures"])
 
     def test_other_anthropic_redirects_still_fail(self):
         old = "https://www.anthropic.com/engineering/claude-code-best-practices"
