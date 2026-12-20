@@ -110,6 +110,75 @@ class PostingPeriods(unittest.TestCase):
         self.assertEqual(sites["DeepSeek"], {"outcome": "中断のため未実行"})
         self.assertEqual([c.args[1] for c in search.call_args_list], ["note", "OpenAI"])
 
+    def test_old_official_dates_do_not_add_or_remove_pending_candidates(self):
+        snapshot = app.store("load", {})
+        state = snapshot["state"]
+        daily = state["settings"]["daily"]
+        daily.update(sites=["Meta AI", "DeepSeek"], feeds=[], terms=["AI"])
+        audio = "https://ai.meta.com/blog/audiobox/"
+        voice = "https://ai.meta.com/blog/voicebox/"
+        vision = "https://api-docs.deepseek.com/zh-cn/news/news260821/"
+        dates = {audio: "2023-11-30", voice: "2023-06-16", vision: ""}
+        pending = {app.identify(audio): dict(s="Meta AI", url=audio, title="previous", posted=dates[audio])}
+        state["undated"] = pending
+        app.store("save", snapshot)
+        self.replace("collect.stamp", return_value="2026-12-20 08:08")
+        self.replace("collect.search", side_effect=[[], [], [dict(url=audio), dict(url=voice)], [dict(url=vision)]])
+        app.store("daily", app.collect_due(daily, "2026-12-19"))
+        previous, = self.saved()["dailyHistory"]
+        self.replace("collect.preview", side_effect=lambda link: dict(
+            url=link, title="current", text="body", fullText=True, posted=dates[link]))
+        app.store("daily", app.collect_due(daily, "2026-12-20"))
+        saved = self.saved()
+        sites = saved["dailyHistory"][0]["sites"]
+        for site, count in [("Meta AI", 2), ("DeepSeek", 1)]:
+            self.assertEqual(sites[site]["stats"].get("期間外"), count)
+            self.assertEqual(sites[site]["unknown"], 0)
+        self.assertEqual(saved["dailyHistory"][1:], [previous])
+        self.assertEqual(saved["undated"], pending)
+        self.assertEqual(saved["items"], [])
+        self.assertEqual(self.sent, [])
+
+    def test_date_only_must_overlap_the_window_even_at_extreme_offsets(self):
+        # Dec 17 can last until Dec 18 21:00 JST. Dec 20 can start at Dec 19 19:00 JST.
+        for clock, posted, outside in [("21:00", "2026-12-17", True), ("20:59", "2026-12-17", False),
+                                       ("19:00", "2026-12-20", True), ("19:01", "2026-12-20", False)]:
+            with self.subTest(clock=clock, posted=posted):
+                period = collection_period(dict(daily=dict(time=clock)), daily="2026-12-19")
+                self.assertEqual(period.excludes_date(posted), outside)
+
+    def test_calendar_keeps_adjacent_dates_and_unresolved_times(self):
+        self.rows = dict(old="2026-12-16", before="2026-12-17", after="2026-12-19", future="2026-12-20",
+                         naive="2023-01-01T09:00", missing="", invalid="2026-02-30")
+        app.api("collect", dict(daily=self.settings, period=dict(first="2026-12-18", last="2026-12-18",
+                                                               basis="posted")))
+        saved = self.saved()
+        self.assertCountEqual([x["title"] for x in saved["undated"].values()],
+                              ["before", "after", "naive", "missing", "invalid"])
+        self.assertIn("期間外2件", saved["runs"][0]["message"])
+        self.assertEqual(saved["collectionHistory"][0]["observed"], [])
+        self.assertEqual(saved["items"], [])
+        self.assertEqual(self.sent, [])
+
+    def test_article_time_can_correct_an_old_feed_date_before_filtering(self):
+        self.rows = dict(corrected="2023-11-30")
+        self.read.side_effect = lambda link, **kw: (self.preview(link, **kw) if kw.get("feed") else
+                                                  dict(self.preview(link), posted="2026-12-18T08:00+09:00"))
+        app.store("daily", app.collect_due(*app.due_settings()))
+        saved = self.saved()
+        self.assertEqual([x["title"] for x in saved["items"]], ["corrected"])
+        self.assertEqual(self.sent, ["corrected"])
+        self.assertNotIn("期間外", saved["dailyHistory"][0]["sites"]["Qiita"]["stats"])
+
+    def test_hourly_zenn_date_only_can_overlap_just_the_lookback(self):
+        daily = self.zenn_settings(["python"])
+        rows = dict(near="2026-12-17", far="2026-12-16")
+        self.read.side_effect = lambda link, **kw: self.zenn_feed(rows) if kw.get("feed") else self.preview(link)
+        result = app.collect_saved(self.saved(), daily, hourly=True, scheduled=True)
+        self.assertEqual([x["title"] for x in result["undated"].values()], ["near"])
+        self.assertEqual(result["metrics"]["Zenn"]["unknown"], 1)
+        self.assertEqual(self.sent, [])
+
     def test_late_daily_and_next_hourly_partition_the_boundary(self):
         due = app.due_settings()
         self.assertEqual(due, (self.settings, "2026-12-19"))

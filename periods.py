@@ -93,6 +93,23 @@ class Period:
     def contains(self, day):
         return self.first <= day <= self.last
 
+    def excludes_date(self, posted, lookback_hours=0):
+        """Rule out a date only if no publication time on it can fall in the window."""
+        value = posting_time(posted or "")
+        if len(value) != 10:
+            return False
+        # Compare relative to midnight to avoid overflowing at the limits of the date range.
+        midnight = datetime.fromisoformat(value)
+        clock = self.clock or "00:00"
+        start = datetime.fromisoformat(f"{self.first}T{clock}") - midnight
+        end = datetime.fromisoformat(f"{self.last}T{clock}") - midnight
+        if self.clock:
+            start -= DAY + timedelta(hours=lookback_hours)
+        else:
+            end += DAY
+        # UTC+14 through UTC-12 span [previous day 19:00, following day 21:00) in Japan.
+        return end <= -timedelta(hours=5) or start >= DAY + timedelta(hours=21)
+
     def in_lookback(self, posted, hours):
         """Only timestamps with a known offset can precede a scheduled window by a known duration."""
         if not hours or not self.clock:
