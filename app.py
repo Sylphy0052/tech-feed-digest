@@ -14,6 +14,7 @@ from discovery import (ARTICLE_SITES, OFFICIAL, ResearchTimeout, UsageLimitError
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
+from reading import reading_ranks, validate_reading
 from retry_articles import missing_rss, recover_rss, retry_articles
 from notebook import destination, draft
 from library import answer
@@ -274,6 +275,9 @@ def store(command, payload):
             previous = json.loads(body) if row else {"items": []}
             # Retry targets and daily results are owned by the scheduler/collector.
             if command == "save":
+                if "reading" in state:
+                    validate_reading(state["reading"])
+                changed = state["items"]
                 prior = {x["key"]: x for x in previous["items"]}
                 for item in state["items"]:
                     digests.protect_source(item, prior.get(item["key"]))
@@ -316,6 +320,11 @@ def store(command, payload):
                     "stopReason": payload["result"].get("stopReason")}
         if command == "history":
             return dict(version=version + 1, state=state)
+        if command == "save" and state.get("reading"):
+            # Release the writer lock before classifying the merged feed.
+            db.commit()
+            items = state["items"] if previous.get("reading") != state["reading"] else changed
+            return dict(version=version + 1, readingRanks=reading_ranks(items, state["reading"]))
         return dict(version=version + 1)
 
 
@@ -649,8 +658,11 @@ def api(command, payload):
         result["digests"] = api("digest-state", {})
         # Keep original IDs for saved stars and topic references.
         if result.get("state"):
-            result["state"]["collectionHistory"] = previous_collections(result["state"])
-            for item in result["state"]["items"]:
+            state = result["state"]
+            if state.get("reading"):
+                result["readingRanks"] = reading_ranks(state["items"], state["reading"])
+            state["collectionHistory"] = previous_collections(state)
+            for item in state["items"]:
                 if item.get("url"):
                     key = identify(item["url"])
                     if key != item["key"]:
