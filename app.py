@@ -8,7 +8,8 @@ import time
 from datetime import datetime, timedelta
 from threading import Lock, Thread
 from backfill import collect_past
-from collect import collect, fresh_articles, identify, known_keys, preview_note, publication, revision, seen_before
+from collect import (collect, fresh_articles, identify, known_keys, preview_note, publication, revision,
+                     seen_before, summarize_ranked)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import (ARTICLE_SITES, OFFICIAL, SITES, ResearchTimeout, UsageLimitError, article_path, daily_digest,
@@ -104,6 +105,10 @@ def apply_articles(state, result):
         page = change["page"]
         for field in ("text", "fullText", "excerpt", "summary", "summaryFailed", "title"):
             item[field] = page[field]
+        if "summaryHold" in page:
+            item["summaryHold"] = page["summaryHold"]
+        else:
+            item.pop("summaryHold", None)
         item["publicSummary"] = digests.ready(page)
         item["purposes"] = page.get("purposes", [])
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
@@ -186,7 +191,7 @@ def persist_vectors(state):
     return state.get("settings", {}).get("persistVectors") is True
 
 
-def recover_articles(db, state):
+def pending_articles(db, state):
     result = {"items": [], "changes": []}
     qiita_keys = {x["key"] for x in state["items"] if x.get("s") == "Qiita"}
     for is_update, body in db.execute("SELECT is_update, body FROM feed_pending ORDER BY rowid"):
@@ -196,32 +201,77 @@ def recover_articles(db, state):
             entry["posted"] = ""
         if is_update:
             # JSON converts the revision tuple to a list.
-            entry["before"] = tuple(entry["before"])
+            if "before" in entry:
+                entry["before"] = tuple(entry["before"])
             result["changes"].append(entry)
         else:
             result["items"].append(entry)
+    return result
+
+
+def recover_articles(db, state):
+    result = pending_articles(db, state)
+    for entry in result["items"] + result["changes"]:
+        page = entry.get("page", entry)
+        if page.pop("queueRow", None) is not None:
+            page["summaryHold"] = "interrupted"
+        page.pop("summaryStop", None)
     apply_articles(state, result)
     db.execute("DELETE FROM feed_pending")
+    db.execute("DELETE FROM daily_plan")
 
 
-def save_pending(db, settings, entry, is_update, checked_version):
+def collection_inputs(settings):
+    return {k: v for k, v in (settings or {}).items() if k != "summaryLimit"}
+
+
+def stage_daily(db, day, result, checked_version):
+    # The plan and all its inputs are committed together before the first CLI call.
+    version, = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
+    if version != checked_version:
+        raise ValueError("保存内容が変わりました。日次取得をやり直します。")
+    metadata = {k: v for k, v in result.items() if k not in ("items", "changes")}
+    db.execute("INSERT INTO daily_plan VALUES (1, ?, ?, 0)", (day, json.dumps(metadata, ensure_ascii=False)))
+    db.execute("DELETE FROM feed_pending")
+    for field in ("items", "changes"):
+        for entry in result[field]:
+            write_pending(db, entry, field == "changes")
+
+
+def save_pending(db, settings, entry, is_update, checked_version, reserve_day=None):
     # Only reload the whole feed if another writer committed during the network call.
     version, = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
     if version != checked_version:
         state = json.loads(db.execute("SELECT body FROM feed WHERE id=1").fetchone()[0])
-        if state["settings"].get("daily") != settings:
+        latest = state["settings"].get("daily")
+        if latest != settings and (reserve_day or collection_inputs(latest) != collection_inputs(settings)):
             raise ValueError("定期設定が変更されました。")
         if entry["key"] in state["removed"]:
             return
         if is_update and not any(item["key"] == entry["key"] for item in state["items"]):
             return
+    if reserve_day:
+        # Reserve before sending. An interrupted answer must not free a slot on restart.
+        row = db.execute("UPDATE daily_plan SET used=used+1 WHERE day=? AND (? IS NULL OR used<?)",
+                         (reserve_day, settings.get("summaryLimit"), settings.get("summaryLimit")))
+        if not row.rowcount:
+            return False
+    write_pending(db, entry, is_update)
+    return True
+
+
+def write_pending(db, entry, is_update):
     entry = dict(entry, checkpointVersion=2)
-    db.execute("INSERT OR REPLACE INTO feed_pending VALUES (?,?,?)",
+    db.execute("INSERT INTO feed_pending VALUES (?,?,?) "
+               "ON CONFLICT(key) DO UPDATE SET body=excluded.body, is_update=excluded.is_update",
                (entry["key"], is_update, json.dumps(entry, ensure_ascii=False)))
 
 
 def discard_pending(db, previous, state):
-    if previous.get("settings", {}).get("daily") != state.get("settings", {}).get("daily"):
+    old = previous.get("settings", {}).get("daily")
+    new = state.get("settings", {}).get("daily")
+    if collection_inputs(old) != collection_inputs(new):
+        db.execute("DELETE FROM daily_plan")
         db.execute("DELETE FROM feed_pending")
         return
     removed = set(state.get("removed", [])) - set(previous.get("removed", []))
@@ -237,17 +287,25 @@ def discard_pending(db, previous, state):
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
-        if command in ("save", "retry", "history", "daily", "manual", "checkpoint", "recover"):
+        if command in ("save", "retry", "history", "daily", "manual", "checkpoint", "recover", "stage"):
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS feed_pending "
                        "(key TEXT PRIMARY KEY, is_update INTEGER NOT NULL, body TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS daily_plan "
+                       "(id INTEGER PRIMARY KEY, day TEXT NOT NULL, metadata TEXT NOT NULL, used INTEGER NOT NULL)")
+        if command == "stage":
+            return stage_daily(db, **payload)
         if command == "version":
             row = db.execute("SELECT version FROM feed WHERE id=1").fetchone()
             return {"version": row[0] if row else 0}
         if command == "checkpoint":
             return save_pending(db, **payload)
-        if command == "recover" and not db.execute("SELECT 1 FROM feed_pending LIMIT 1").fetchone():
-            return
+        if command == "recover":
+            plan = db.execute("SELECT day FROM daily_plan WHERE id=1").fetchone()
+            if plan and plan[0] == datetime.now(JST).date().isoformat():
+                return
+            if not plan and not db.execute("SELECT 1 FROM feed_pending LIMIT 1").fetchone():
+                return
         row = db.execute("SELECT version, body FROM feed WHERE id=1").fetchone()
         version, body = row or (0, "null")
         if command == "load":
@@ -263,8 +321,9 @@ def store(command, payload):
             state = json.loads(body)
             before = len(state["items"])
             updated = apply_collection(state, **{k: v for k, v in payload.items() if k != "consent"})
-            if command == "daily":
+            if command == "daily" and updated is not None:
                 db.execute("DELETE FROM feed_pending")
+                db.execute("DELETE FROM daily_plan")
             if updated is None:
                 if command == "manual":
                     raise ValueError("設定が変更されたため調査結果を保存しませんでした。")
@@ -278,6 +337,11 @@ def store(command, payload):
             previous = json.loads(body) if row else {"items": []}
             # Retry targets and daily results are owned by the scheduler/collector.
             if command == "save":
+                daily = state.get("settings", {}).get("daily") or {}
+                if "summaryLimit" in daily:
+                    limit = daily["summaryLimit"]
+                    if type(limit) is not int or not 0 <= limit < 2**53:
+                        raise ValueError("自動要約の上限は0以上の整数で指定してください。")
                 if "reading" in state:
                     validate_reading(state["reading"])
                 changed = state["items"]
@@ -374,20 +438,40 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
         return (latest["settings"].get("daily") == settings
                 and not seen_before(url, set(latest["removed"])))
 
-    def checkpoint(entry, is_update):
+    def checkpoint(entry, is_update, *, reserve=False):
         if entry["key"] not in removed:
-            store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
-                                     checked_version=checked_version))
+            return store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
+                                            checked_version=checked_version, reserve_day=daily if reserve else None))
 
+    result = None
+    used = 0
+    if scheduled and daily:
+        with sqlite3.connect(HOME / "feed.sqlite") as db:
+            plan = db.execute("SELECT metadata, used FROM daily_plan WHERE day=?", (daily,)).fetchone()
+            if plan:
+                result = json.loads(plan[0])
+                result.update(pending_articles(db, state))
+                used = plan[1]
+    deferred = scheduled and bool(daily) and (result is not None or "summaryLimit" in settings)
     rss_matches = {} if scheduled and daily else None
     try:
-        result = collect(query, state, current, deleted, publish_progress, new_only=hourly, period=period,
-                         check_updates=check_updates,
-                         checkpoint=checkpoint if scheduled else None,
-                         can_send=can_send if scheduled else None, rss_matches=rss_matches,
-                         record_search_groups=scheduled and bool(daily))
-        if result and rss_matches:
-            result["rssMatches"] = rss_matches
+        if result is None:
+            result = collect(query, state, current, deleted, publish_progress, new_only=hourly, period=period,
+                             check_updates=check_updates, defer_summaries=deferred,
+                             checkpoint=checkpoint if scheduled else None,
+                             can_send=can_send if scheduled else None, rss_matches=rss_matches,
+                             record_search_groups=scheduled and bool(daily))
+            if result and rss_matches:
+                result["rssMatches"] = rss_matches
+            if result and deferred:
+                store("stage", dict(day=daily, result=result, checked_version=checked_version))
+        if result and deferred:
+            if not current():
+                return None
+            remaining = max(0, settings["summaryLimit"] - used) if "summaryLimit" in settings else None
+            summarize_ranked(result, state.get("reading", {}), remaining, checkpoint, can_send, publish_progress)
+            if not current():
+                return None
         if result and scheduled and not hourly and "Qiita" not in result["limitedSites"]:
             collect_past(state, settings, result, current, deleted, publish_progress, period)
         return result
@@ -534,7 +618,7 @@ def from_saved_data(command, payload):
             raise ValueError("日付を選択してください。")
         ready = [x for x in state["items"]
                  if not x.get("members") and article_day(x, basis) == date_key
-                 and x.get("summary", "").strip() and not x.get("summaryFailed")]
+                 and digests.ready(x)]
         if "keys" in payload and payload["keys"] != [x["key"] for x in ready]:
             raise ValueError("対象記事が一致しません。再読み込みしてからやり直してください。")
         result = {"summary": daily_digest([x["summary"] for x in ready], check_version)}
