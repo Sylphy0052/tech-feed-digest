@@ -1842,6 +1842,39 @@ function collectionInputs(){
  return JSON.stringify([...modal.querySelectorAll('input,textarea,select')]
   .filter(el=>!el.closest('#reading')&&el.id!=='summary-limit').map(el=>el.type==='checkbox'?el.checked:el.value))
 }
+const frequencyNames={daily:'毎日',月:'毎週月曜',火:'毎週火曜',水:'毎週水曜',木:'毎週木曜',金:'毎週金曜',土:'毎週土曜',日:'毎週日曜',off:'停止'}
+const frequencyDraft=new Map()
+const fieldKey=(site,terms)=>JSON.stringify([site,...[...terms].sort()])
+function frequencyOptions(prefs,groups){
+ const targets=searchSites(prefs)
+ if(!$('daily').checked||!groups.length||!targets.length)return ''
+ const rss=rssSites(prefs)
+ return '<fieldset><legend>日次の公開検索の頻度</legend>'+
+  '<small>取得元と検索語の行ごとに選びます。並べ替えても頻度は変わりません。推測を含め、語を追加・削除した行は「毎日」に戻るため、保存前に確認してください。手動取得と毎時の新着確認には影響しません。</small>'+
+  targets.map(site=>{
+   const note=rss.includes(site)?'検索を止めても、すべての行の語で公式RSSを照合します。':
+    site==='note'&&activeNoteTags(prefs).length?'検索を止めても、指定タグのRSSは取得します。':
+    '直接取得がないため、停止した行からは新着が届きません。'
+   return '<p><b>'+esc(site)+'</b><br><small>'+note+'</small></p>'+groups.map((terms,i)=>{
+    const key=fieldKey(site,terms)
+    const mode=frequencyDraft.get(key)||'daily'
+    const choices=Object.entries(frequencyNames).map(([value,label])=>
+     '<option value="'+value+'" '+(mode===value?'selected':'')+'>'+label+'</option>').join('')
+    return '<label>'+esc((i+1)+'行目　'+terms.join('、'))+
+     ' <select data-site="'+esc(site)+'" data-field="'+esc(key)+'">'+choices+'</select></label>'
+   }).join('')
+  }).join('')+
+  '<small>検索を休んだ期間は、再開時に直近30日分までまとめて検索します。日付条件を加えると350文字を超える場合は当日分だけです。指定期間と補えなかった期間は取得状況の日次推移で確認できます。</small></fieldset>'
+}
+function searchFrequency(){
+ const rules={}
+ for(const input of $('search-frequency').querySelectorAll('select')){
+  const {site}=input.dataset
+  rules[site]??=[]
+  rules[site].push(input.value)
+ }
+ return rules
+}
 let initialCollection
 function previewSettings(){
  if(!demo)$('summary-limit').disabled=!$('daily').checked
@@ -1849,7 +1882,9 @@ function previewSettings(){
  try{prefs=readSettings()}
  catch(error){$('preview').textContent=error.message;return}
  $('backfill').disabled=!$('daily').checked||!prefs.expanded||!activeFeeds(prefs).some(f=>f.kind==='qiitaTags')
- $('preview').innerHTML=searchDescription(prefs,searchGroups(prefs))
+ const groups=searchGroups(prefs)
+ $('preview').innerHTML=searchDescription(prefs,groups)
+ if(!demo)$('search-frequency').innerHTML=frequencyOptions(prefs,groups)
 }
 function settingsBox(){
  const prefs=state.settings
@@ -1893,6 +1928,13 @@ function settingsBox(){
   modal.querySelector('[role=alert]')?.remove()
   previewSettings()
  }
+ if(!demo){
+  frequencyDraft.clear()
+  for(const [site,modes] of Object.entries(prefs.daily?.searchFrequency||{})){
+   dailyGroups(prefs.daily).forEach((terms,i)=>frequencyDraft.set(fieldKey(site,terms),modes[i]))
+  }
+  $('search-frequency').onchange=e=>frequencyDraft.set(e.target.dataset.field,e.target.value)
+ }
  previewSettings()
  if(!demo)initialCollection=collectionInputs()
 }
@@ -1926,7 +1968,7 @@ function showCollection(scheduled=false,selection=null){
  const closed=shift(currentDay(),-1)
  const field=(id,label,value)=>'<label>'+label+'<input id="collect-'+id+'" type="date" value="'+esc(value||closed)+'" max="'+currentDay()+'"></label>'
  box(scheduled?'調査実行':'取得・要約',
- (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ取得元・検索条件で、指定した投稿日を対象にします。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
+ (scheduled?'<p>毎日'+esc(daily.time)+'の定期実行と同じ取得元・検索語で、指定した投稿日を対象にします。手動では曜日や停止の設定を適用せず、全行を検索します。定期実行の予定は変わりません。</p>':'<p>現在の取得設定と興味を使います。</p>')+
  '<div class="row"><b>投稿日（日本時間）</b><span class="fill"></span>'+btn('past-month','過去30日分','','text')+'</div>'+
  '<div class="period-input">'+field('from','開始日',selection?.first)+field('to','終了日',selection?.last)+'</div><p id="collection-range" class="hint"></p>'+
  (selection?'<p>一覧の絞り込みは取得対象に適用しません。以下の取得元と条件で実行します。</p>':'')+
@@ -2690,6 +2732,7 @@ function runLog(sites,runs){
   (history?'<h3>実行履歴（直近30回）</h3>'+history:'<p>まだ取得結果はありません。</p>')
 }
 function dailyCell(record,metric){
+ if(record.outcome==='検索見送り')return '見送り'
  if(record.fetched==null)return '未実行'
  if(metric==='rssMissing'){
   const check=record.rssCheck
@@ -2703,21 +2746,40 @@ function dailyCell(record,metric){
   Math.round(100*(record.summaries-record.summaryFailures)/record.summaries)+'%':'—'
  return record[metric]??record.stats[metric]??'—'
 }
+function searchBreakdown(record,clock){
+ if(!record.searchGroups)return ''
+ const added=record.searchAdded
+ const rows=record.searchGroups.map((row,i)=>{
+  const plan=record.searchPlan?.[i]
+  const count=row?'候補'+esc(row.candidates)+'件・選別後'+esc(row.selected)+'件':''
+  const label=(i+1)+'行目　'
+  if(!plan)return label+(count||'記録なし（検索失敗・未実行）')
+  const info=[frequencyNames[plan.mode]]
+  if(plan.mode!=='off')info.push(plan.status)
+  if(plan.first){
+   info.push(shift(plan.first,-1)+' '+clock+'以上〜'+plan.last+' '+clock+'未満')
+   if(plan.first>plan.start)info.push((plan.tooLong?'文字数上限':'30日上限')+'で対象外　'+
+    shift(plan.start,-1)+' '+clock+'以上〜'+shift(plan.first,-1)+' '+clock+'未満')
+  }else info.push(shift(plan.start,-1)+' '+clock+'から未検索')
+  return label+esc(info.join('・'))+(count?'　'+count:'')
+ })
+ return '<p><strong>公開検索の内訳</strong>（取得時の設定順）<br>'+rows.join('<br>')+
+  (added?'<br>新着のうち'+(added.incomplete?'RSSの取得失敗で重複不明':'検索だけで見つかった記事')+
+   esc(added.only)+'件・RSSと重複'+esc(added.both)+'件':'')+
+  (record.searchGroups.some(Boolean)?'<br><small>選別後は対象外URLと行内の重複を除いた最大10件です。RSSの追加や本文取得の前に数えます。</small>':'')+'</p>'
+}
 function dailyDetail(run,site){
  const record=run.sites[site]
  const title='<strong>'+esc(run.day+' '+site)+'</strong>　'+esc(record.outcome)+
-  '　<small>前日'+esc(run.clock)+'から当日同時刻の直前まで（日本時間）</small>'
- if(record.fetched==null)return title
+  '　<small>基本期間は前日'+esc(run.clock)+'から当日同時刻の直前まで（日本時間）</small>'
+ const groups=searchBreakdown(record,run.clock)
+ if(record.fetched==null)return title+groups
  const check=record.rssCheck
  let rss=''
  if(check===null)rss='<p>公式RSSを取得できなかったため、未保存率は分かりません。</p>'
  else if(check)rss='<p><strong>公式RSS　'+(check.total?
   '未保存'+esc(check.missing)+'件／対象'+esc(check.total)+'件（'+esc(dailyCell(record,'rssMissing'))+'）':
   '照合対象の記事なし')+'</strong></p>'
- const groups=record.searchGroups?'<p><strong>公開検索の内訳</strong>（取得時の設定順）<br>'+
-  record.searchGroups.map((row,i)=>(i+1)+'行目　'+(row?
-   '候補'+esc(row.candidates)+'件・選別後'+esc(row.selected)+'件':'記録なし（検索失敗・未実行）')).join('<br>')+
-  '<br><small>選別後は対象外URLと行内の重複を除いた最大10件です。RSSの追加や本文取得の前に数えます。</small></p>':''
  const candidates=['検索候補','RSS候補']
  const stats=Object.entries(record.stats).filter(([key,n])=>n||candidates.includes(key))
  const counts='取得'+record.fetched+'件・新着'+record.added+'件・更新'+record.updated+'件・取得失敗'+record.failures+
@@ -3124,6 +3186,7 @@ async function action(act,x,b){
    const terms=searchGroups(prefs)
    if((!terms.length&&!hasFeeds(prefs))||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
    prefs.daily={summaryLimit,publicTermsOnly:true,officialRss:prefs.officialRss,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
+    searchFrequency:demo?undefined:searchFrequency(),
     noteTags:activeNoteTags(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
   }
@@ -3321,7 +3384,7 @@ function dailyOptions(){
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
-  (demo?'':'<label>毎日の自動要約の上限（全取得元の合計）<input id="summary-limit" inputmode="numeric" placeholder="空欄で全件" value="'+esc(daily?.summaryLimit)+'"></label>'+
+  (demo?'':'<div id="search-frequency"></div><label>毎日の自動要約の上限（全取得元の合計）<input id="summary-limit" inputmode="numeric" placeholder="空欄で全件" value="'+esc(daily?.summaryLimit)+'"></label>'+
    '<small>空欄なら全件を要約し、0なら記事の保存だけを行います。件数を指定すると「読む順番」に沿って上位から要約します。失敗も1件に数えます。残りは「未要約」で絞り、記事の「…」から要約できます。</small>'+
    '<p class="note">毎時の新着確認、手動取得、過去記事の追加は上限の対象外です。公開検索やダイジェスト作成にもClaudeを使います。</p>'+
    '<label><input type="checkbox" id="auto-digest" '+(archive.enabled?'checked':'')+'> 公開記事のダイジェストを毎日作成する</label>'+

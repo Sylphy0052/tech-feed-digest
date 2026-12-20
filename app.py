@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from threading import Lock, Thread
 from backfill import collect_past
 from collect import (collect, fresh_articles, identify, known_keys, preview_note, publication, revision,
-                     seen_before, summarize_ranked)
+                     seen_before, summarize_ranked, validate_frequency)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import (ARTICLE_SITES, OFFICIAL, SITES, ResearchTimeout, UsageLimitError, article_path, daily_digest,
@@ -338,6 +338,7 @@ def store(command, payload):
             # Retry targets and daily results are owned by the scheduler/collector.
             if command == "save":
                 daily = state.get("settings", {}).get("daily") or {}
+                validate_frequency(daily)
                 if "summaryLimit" in daily:
                     limit = daily["summaryLimit"]
                     if type(limit) is not int or not 0 <= limit < 2**53:
