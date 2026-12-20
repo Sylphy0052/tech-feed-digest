@@ -16,7 +16,7 @@ from discovery import (ARTICLE_SITES, OFFICIAL, SITES, ResearchTimeout, UsageLim
                        investigate, search, summarize)
 from feeds import SOURCES
 from reader import JST, prefer_posted, preview
-from reading import reading_ranks, validate_reading
+from reading import KINDS, reading_ranks, validate_reading
 from retry_articles import missing_rss, recover_rss, retry_articles
 from notebook import destination, draft
 from library import answer
@@ -746,6 +746,8 @@ def api(command, payload):
     if command in ("load", "save", "history"):
         result = store(command, payload)
         result["digests"] = api("digest-state", {})
+        if command in ("load", "history"):
+            result["readingKinds"] = KINDS
         # Keep original IDs for saved stars and topic references.
         if result.get("state"):
             state = result["state"]

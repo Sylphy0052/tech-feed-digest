@@ -188,6 +188,11 @@ article .reason{color:#70d8c6;font-size:12px}
 .rank-reasons{margin:12px 0;padding:10px 12px;border-left:3px solid #70d8c6;background:#142b38;border-radius:6px;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .rank-reasons b{color:#70d8c6}
 .rank-reasons .text{color:#9ad6ff;padding:4px 0 0}
+.feedback{margin:12px 0}
+.feedback legend{font-size:14px;font-weight:700}
+.feedback button{padding:5px 8px;font-size:12px;margin:4px 4px 0 0;border:1px solid #46567b;border-radius:6px}
+.feedback [aria-pressed=true]{color:#111b2e;background:#70d8c6;border-color:#70d8c6}
+.feedback small{display:block;margin-top:6px}
 .body .note{font-size:12px}
 .body label{color:#d8caff;margin-bottom:6px}
 #context:not(:empty),.hint{background:#13243a;border:1px solid #233956;color:#a3d5fa}
@@ -1028,6 +1033,7 @@ function signatures(items){
 }
 let persisted=new Map()
 const readingRanks=new Map()
+let readingKinds={}
 let version=0,writing=Promise.resolve(),failed=false
 async function save(digestConsent){
  if(demo)return
@@ -1679,7 +1685,45 @@ function legacyTerms(settings,items){
  return selected
 }
 function matches(x,terms){return terms.filter(t=>searchable(x).includes(t))}
-function feedRank(x,terms){
+const feedbackValues=new Map([['初めて知って役立った',1],['後で試したい',1],['既知',-1],['興味がない',-1]])
+const genericWords=new Set('how to use using with and for the from in of on an is vs guide getting started'.split(' '))
+function feedbackFeatures(x){
+ const title=[x.title,...x.tags].join(' ').toLowerCase()
+ const clues=Object.entries(readingKinds)
+ const classify=text=>clues.filter(([,words])=>words.some(word=>text.includes(word))).map(([kind])=>kind)
+ let kinds=classify(title)
+ if(!kinds.length)kinds=classify((x.text||'').toLowerCase())
+ if(!kinds.length)kinds=x.purposes||[]
+ // A shared format label alone (e.g. "benchmark") is not a shared topic.
+ const subjects=topics(x).filter(t=>!genericWords.has(t)&&!clues.some(([,words])=>words.includes(t))&&
+  !practicalPurposes.has(t)&&!kinds.includes(t))
+ return subjects.flatMap(topic=>kinds.map(kind=>({topic,kind,key:JSON.stringify([topic,kind])})))
+}
+function feedbackIndex(){
+ const index=new Map()
+ if(!state.settings.auto)return index
+ for(const item of state.items){
+  if(item.members||!feedbackValues.has(item.feedback))continue
+  for(const {key} of feedbackFeatures(item)){
+   if(!index.has(key))index.set(key,[])
+   index.get(key).push(item)
+  }
+ }
+ return index
+}
+function feedbackFor(x,index){
+ if(!index.size)return null
+ const votes=new Map()
+ for(const {topic,kind,key} of feedbackFeatures(x)){
+  for(const source of index.get(key)||[]){
+   if(source.key!==x.key)votes.set(source.key,{topic,kind,value:feedbackValues.get(source.feedback)})
+  }
+ }
+ // An article votes once even if multiple topics match. Opposite votes cancel.
+ const direction=Math.sign([...votes.values()].reduce((total,v)=>total+v.value,0))
+ return direction?[...votes.values()].find(v=>v.value===direction):null
+}
+function feedRank(x,terms,index){
  const {include,exclude}=state.settings
  const excluded=matches(x,exclude)
  const matched=excluded.length?[]:matches(x,terms)
@@ -1689,18 +1733,23 @@ function feedRank(x,terms){
   else inferred.push(term)
  }
  const reading=state.reading&&!excluded.length?readingRanks.get(x.key):null
- return {excluded,matched,added,inferred,reading,score:added.length*10+inferred.length}
+ const feedback=excluded.length?null:feedbackFor(x,index)
+ return {excluded,matched,added,inferred,reading,feedback,score:added.length*10+inferred.length}
 }
 function rankFeedAndPickArticles(list,terms){
- const ranks=new Map(list.map(x=>[x,feedRank(x,terms)]))
+ const index=feedbackIndex()
+ const ranks=new Map(list.map(x=>[x,feedRank(x,terms,index)]))
  const published=x=>basis==='posted'?postedLabel(x.posted):x.date+x.time
  const sorted=[...list].sort((a,b)=>ranks.get(b).score-ranks.get(a).score||published(b).localeCompare(published(a))||
   (b.date+b.time).localeCompare(a.date+a.time))
  const picks=digestPicks(sorted,ranks)
- if(state.reading){
-  // A stable sort preserves the existing recommendation order for ties.
+ if(state.reading||sorted.some(x=>ranks.get(x).feedback)){
+  // Preserve the existing picks. Apply feedback only inside the same explicit priority.
   const score=rank=>rank.excluded.length?-Infinity:rank.reading?.score??0
-  sorted.sort((a,b)=>score(ranks.get(b))-score(ranks.get(a)))
+  sorted.sort((a,b)=>{
+   const left=ranks.get(a),right=ranks.get(b)
+   return score(right)-score(left)||right.score-left.score||(right.feedback?.value??0)-(left.feedback?.value??0)
+  })
  }
  return {list:sorted,picks,ranks}
 }
@@ -1819,7 +1868,7 @@ function settingsBox(){
  (demo?'':'<label><input type="checkbox" id="persist-vectors" '+(prefs.persistVectors===true?'checked':'')+'> ハイブリッド検索の計算結果を再起動後も使う</label>'+
  '<p class="note">資料のベクトルをこのPCに保存します。チェックを外して保存するか、記事を削除すると、保存したベクトルをすべて消去します。</p>')+
  (demo?'':readingOptions())+
- '<b>おすすめの根拠</b><p class="note">興味の推測がオンのときは、取り込んだいいねやブックマーク、ストックもPC内のおすすめに反映します。公開検索に使いたい語は「追加語」に入力してください。</p>'+
+ '<b>おすすめの根拠</b><p class="note">興味の推測がオンのときは、記事の評価、取り込んだいいねやブックマーク、ストックもPC内のおすすめに反映します。公開検索に使いたい語は「追加語」に入力してください。</p>'+
  (evidence||'<p>同じ話題を含む記事を2件以上保存すると表示します。</p>'),'prefs','保存')
  $('subscriptions').oninput=e=>{
   modal.querySelector('[role=alert]')?.remove()
@@ -2304,7 +2353,7 @@ async function sendAsk(){
 }
 
 let cardLimit=100
-function render(){
+function render(keepKey){
  navigation()
  $('sources').hidden=false
  $('sources').previousElementSibling.hidden=false
@@ -2319,6 +2368,7 @@ function render(){
  const entries=base().filter(visible)
  const {list,picks,ranks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
+ if(keepKey===active&&active)cardLimit=Math.max(cardLimit,list.findIndex(x=>x.key===active)+1)
  const shown=list.slice(0,cardLimit)
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
  const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
@@ -2327,7 +2377,7 @@ function render(){
   '<small>前期 '+esc(periodLabel(shift(date,1-2*period),shift(date,-period)))+'</small></div>':
   mode==='search'?esc(notice):''
  $('context').classList.toggle('signal',mode==='feed'&&!!date)
- if(mode==='feed'&&date)insight(list,terms)
+ if(mode==='feed'&&date)insight(list,terms,ranks)
  $('digest').innerHTML=digestView(picks)
  $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,ranks?.get(x))).join('')+
   (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
@@ -2429,13 +2479,23 @@ function reference(p,i){
   '<div class="refs">'+link(p.url,p.name,'refurl')+'</div>'+
   '<small>'+esc(p.url)+'</small>'+btn('copy','URLをコピー','','text','data-url="'+esc(p.url)+'"')
 }
-function rankReasons({excluded,reading,added,inferred}){
+function feedbackControls(x){
+ const options=[...feedbackValues.keys()].map(value=>
+  btn('feedback',value,'','','aria-pressed="'+(value===x.feedback)+'" value="'+value+'"')).join('')
+ return '<fieldset class="feedback"><legend>この記事の評価　'+(feedbackValues.has(x.feedback)?esc(x.feedback):'未評価')+'</legend>'+
+  options+(x.feedback?btn('feedback','評価を解除','','','value=""'):'')+
+  '<small>星はお気に入り用です。評価はこのPCだけに保存し、検索語には使いません。</small>'+
+  '<small>'+(state.settings.auto?'同じ話題・種類の別記事は「初めて知って役立った」「後で試したい」で優先し、「既知」「興味がない」で優先度を下げます。':'興味の推測がオフのため、評価は順位に反映しません。')+
+  '</small></fieldset>'
+}
+function rankReasons({excluded,reading,added,inferred,feedback}){
  const lines=[]
  if(excluded.length)lines.push('除外語「'+esc(excluded.join('・'))+'」を含むため優先しません。')
  if(reading?.reasons.length)lines.push('手動指定（読む順番）　'+esc(reading.reasons.join('・')))
  if(added.length)lines.push('手動指定（追加語）　'+esc(added.join('・')))
  if(inferred.length)lines.push('興味の推測　'+esc(inferred.join('・')))
- const target=excluded.length?'exclude':reading?.reasons.length?'reading':added.length?'include':'auto'
+ if(feedback)lines.push('別記事の評価　'+esc(feedback.topic+'・'+feedback.kind)+(feedback.value>0?'を優先':'の優先度を下げました'))
+ const target=excluded.length?'exclude':reading?.reasons.length?'reading':feedback?'auto':added.length?'include':'auto'
  return '<div class="rank-reasons"><b>現在のおすすめ順</b><div>'+(lines.join('<br>')||'通常順')+'</div>'+
   btn('settings','取得設定を見直す','settings','text','data-field="'+target+'"')+'</div>'
 }
@@ -2446,6 +2506,7 @@ function detail(x,rank){
  else{
   html+='<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'
   if(rank)html+=rankReasons(rank)
+  if(!demo&&rank)html+=feedbackControls(x)
   if(x.purposes?.length)html+='<p class="note">用途　'+x.purposes.map(esc).join('・')+'</p>'
   if(x.sources?.length)html+='<p class="note">'+x.sources.map(esc).join('<br>')+'</p>'
   if(x.members)html+=x.members.map(k=>state.items.find(y=>y.key===k)).filter(Boolean).map(y=>link(y.url,y.title)).join('<br>')
@@ -2837,6 +2898,17 @@ async function action(act,x,b){
   if(!present(previewItem))throw Error('削除済みです。')
   merge(previewItem);changeView('feed');date=articleDay(previewItem);active=previewItem.key
   modal.close();await save();break
+ case 'feedback':{
+  if(feedbackValues.has(b.value))x.feedback=b.value
+  else delete x.feedback
+  await save()
+  const draft=$('follow')?.value
+  const key=active
+  render(key)
+  if(draft&&active===key&&$('follow'))$('follow').value=draft
+  toast(x.feedback?'評価を保存しました':'評価を解除しました')
+  return
+ }
  case 'star':
   if(x.pending)return previewBox(x.url,x.s)
   x.star=!x.star;merge(x);active=x.key;await save()
@@ -2851,7 +2923,7 @@ async function action(act,x,b){
  case 'approve':await research(chosen);break
  case 'copy':await navigator.clipboard.writeText(b.dataset.url);return toast('URLをコピーしました')
  case 'options':return options(x)
- case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、関連する調査履歴、この項目を含む日別ダイジェストとAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
+ case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、評価、関連する調査履歴、この項目を含む日別ダイジェストとAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
  case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
  case 'import':return importDialog()
  case 'likes':return likesDialog()
@@ -2987,6 +3059,7 @@ function loadState(data){
  const follow=!version||date===latestDay
  version=data.version
  archive=data.digests
+ readingKinds=data.readingKinds||{}
  if(data.state)state=data.state
  readingRanks.clear()
  for(const [key,rank] of Object.entries(data.readingRanks||{}))readingRanks.set(key,rank)
@@ -3168,11 +3241,12 @@ async function postDraft(){
  toast(demo?'デモのため実際の送信は行っていません':'NoteDockに下書きを保存しました')
 }
 
-function insight(list,terms){
+function insight(list,terms,ranks){
  const top=grouped(list)[0]
  const heading=top?esc(top[0].toUpperCase())+'に関する記事が'+top[1].length+'件':'興味のある技術を登録しよう'
  const target=top?'mode-trend':'settings'
  const intro=state.reading?'おすすめ順　読む順番の指定を反映中':
+  list.some(x=>ranks.get(x).feedback)?'おすすめ順　記事の評価を反映中':
   terms.length?'おすすめ順　'+esc(terms.slice(0,3).join(' / ')):'新着順'
  $('context').innerHTML='<canvas aria-hidden="true"></canvas><div class="insight"><div class="kicker">FEED INSIGHTS</div><strong>'+
  heading+'</strong>'+btn(target,top?'話題の傾向を見る':'取得条件を設定','','')+'　'+intro+'</div>'
