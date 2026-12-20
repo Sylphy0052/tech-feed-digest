@@ -1013,6 +1013,7 @@ function signatures(items){
  return new Map(items.map(x=>[x.key,JSON.stringify(x)]))
 }
 let persisted=new Map()
+const readingRanks=new Map()
 let version=0,writing=Promise.resolve(),failed=false
 async function save(digestConsent){
  if(demo)return
@@ -1026,6 +1027,9 @@ async function save(digestConsent){
     const saved=await api('save',{state:snapshot,version,discard,digestConsent})
     version=saved.version
     archive=saved.digests
+    if(!snapshot.reading)readingRanks.clear()
+    for(const key of discard)readingRanks.delete(key)
+    for(const [key,rank] of Object.entries(saved.readingRanks||{}))readingRanks.set(key,rank)
     persisted=next
    }catch(error){
     failed=true
@@ -1670,7 +1674,14 @@ function rankFeedAndPickArticles(list,terms){
  const published=x=>basis==='posted'?postedLabel(x.posted):x.date+x.time
  const sorted=[...list].sort((a,b)=>score(b)-score(a)||published(b).localeCompare(published(a))||
   (b.date+b.time).localeCompare(a.date+a.time))
- return {list:sorted,picks:digestPicks(sorted,weights)}
+ const picks=digestPicks(sorted,weights)
+ if(state.reading){
+  // A stable sort preserves the existing recommendation order for ties.
+  const ranks=new Map(list.map(x=>[x,matches(x,state.settings.exclude).length?
+   -Infinity:readingRanks.get(x.key)?.score??0]))
+  sorted.sort((a,b)=>ranks.get(b)-ranks.get(a))
+ }
+ return {list:sorted,picks}
 }
 function sourceChoices(prefs,group){
  return Object.entries(group).map(([host,name])=>{
@@ -2873,6 +2884,8 @@ function loadState(data){
  version=data.version
  archive=data.digests
  if(data.state)state=data.state
+ readingRanks.clear()
+ for(const [key,rank] of Object.entries(data.readingRanks||{}))readingRanks.set(key,rank)
  if(follow||date>currentDay())date=currentDay()
  for(const item of state.items){
   item.tags=labelList(item.tags)
@@ -3051,7 +3064,8 @@ function insight(list,terms){
  const top=grouped(list)[0]
  const heading=top?esc(top[0].toUpperCase())+'に関する記事が'+top[1].length+'件':'興味のある技術を登録しよう'
  const target=top?'mode-trend':'settings'
- const intro=terms.length?'おすすめ順　'+esc(terms.slice(0,3).join(' / ')):'新着順'
+ const intro=state.reading?'おすすめ順　読む順番の指定を反映中':
+  terms.length?'おすすめ順　'+esc(terms.slice(0,3).join(' / ')):'新着順'
  $('context').innerHTML='<canvas aria-hidden="true"></canvas><div class="insight"><div class="kicker">FEED INSIGHTS</div><strong>'+
  heading+'</strong>'+btn(target,top?'話題の傾向を見る':'取得条件を設定','','')+'　'+intro+'</div>'
  animateSignal($('context').querySelector('canvas'))
