@@ -14,7 +14,9 @@ from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMI
                        article_path, search, summarize)
 from feeds import article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, subscriptions
 from periods import collection_period, posting_day
-from reader import OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, prefer_posted, preview, stamp
+from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
+                    prefer_posted, preview, stamp)
+from reading import rank_article
 
 
 def legacy_key(url):
@@ -535,7 +537,8 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
-            checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None, record_search_groups=False):
+            checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None,
+            record_search_groups=False, defer_summaries=False):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
     article_failures = {}
@@ -747,7 +750,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             else:
                 added.append(page)
                 count += 1
-            if page["text"]:
+            if defer_summaries and page["text"].strip():
+                # The search group stays with the queued input, never in the saved article.
+                page["queueRow"] = search_row
+            elif not defer_summaries and page["text"]:
                 jobs.append((page, change, search_row))
                 if not save_article or len(jobs) == 2:
                     flush_summaries()
@@ -765,9 +771,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                          if targets else "")
         details = (f"取得{fetched}件（新着{count}件・更新{updated}件・重複{duplicates}件）"
                    f"・本文取得を省略{skipped_bodies}件"
-                   f"・取得失敗{failures.total()}件{retry_details}"
-                   f"・要約{summaries}件（失敗{summary_failures.total()}件）"
-                   f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
+                   f"・取得失敗{failures.total()}件{retry_details}")
+        if not defer_summaries:
+            details += (f"・要約{summaries}件（失敗{summary_failures.total()}件）"
+                        f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
         if targets and lookback_hours:
             late = sum(period.in_lookback(item["posted"], lookback_hours)
                        for item in added if item["s"] == site)
@@ -794,7 +801,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                              summaryFailures=summary_failures.total(), stats=dict(stats))
         if search_groups is not None:
             metrics[site]["searchGroups"] = search_groups
-        messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
+        if not defer_summaries:
+            messages.append(f"{site} {outcome}　{details}" + (f"　{errors}" if errors else ""))
         if stop_reason:
             for skipped in settings["sites"][index:]:
                 problems[skipped] = "中断のため未実行"
@@ -804,6 +812,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     elapsed = monotonic() - started
     totals = (f"取得{page_count}件・要約{summary_count}件・計{elapsed:.1f}秒"
               f"（取得等{elapsed - total_summary_time:.1f}秒・要約{total_summary_time:.1f}秒）")
+    if defer_summaries:
+        totals = f"取得{page_count}件・取得等{elapsed:.1f}秒"
     past = 0
     if period.historical:
         past = sum(posting_day(item["posted"], period.clock) < period.closed for item in added)
@@ -820,3 +830,79 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             "message": " / ".join([totals, *messages]),
             "stamp": stamp(), "stopReason": stop_reason, "sites": reports, "metrics": metrics,
             "limitedSites": sorted(limited_sites), "failedFeeds": sorted(failed_feeds)}
+
+
+def summarize_ranked(result, reading, slots, checkpoint, can_send, progress):
+    """Resume only queued inputs. Reserved inputs count even if their reply was lost."""
+    metrics, reports = result["metrics"], result["sites"]
+    jobs = []
+    for site in reports:
+        metrics[site].update(held=0, interrupted=0)
+    for entry in result["items"] + result["changes"]:
+        page = entry.get("page", entry)
+        if "queueRow" in page:
+            jobs.append((page, entry if page is not entry else None, page.pop("queueRow")))
+        elif page.get("summaryHold") == "interrupted":
+            metrics[page["s"]]["interrupted"] += 1
+        elif page.get("summary") or page.get("summaryFailed"):
+            counts = metrics[page["s"]]
+            counts["summaries"] += 1
+            counts["summaryFailures"] += int(page["summaryFailed"])
+            if page.get("summaryStop"):
+                result["stopReason"] = page.pop("summaryStop")
+
+    def order(job):
+        page = job[0]
+        return rank_article(page, reading)["score"], posting_time(page.get("posted", ""))
+
+    jobs.sort(key=order, reverse=True)
+    started = monotonic()
+    sites = result["calendar"]["sources"]
+    for index, (page, change, row) in enumerate(jobs):
+        site = page["s"]
+        counts = metrics[site]
+        if slots is not None and index >= slots:
+            page["summaryHold"] = "updated" if change else "limit"
+            counts["held"] += 1
+            continue
+        page["summaryHold"] = "interrupted"
+        if result["stopReason"] or not can_send(page["url"]):
+            counts["interrupted"] += 1
+            continue
+        if not checkpoint(change or page, is_update=change is not None, reserve=True):
+            counts["interrupted"] += 1
+            continue
+        progress(dict(site=site, index=sites.index(site) + 1, total=len(sites), stage="要約中",
+                      started=started, fetched=result["calendar"]["fetched"],
+                      summaries=sum(m.get("summaries", 0) for m in metrics.values())))
+        del page["summaryHold"]
+        answer, = summarize_batch([(page, change, row)], None, can_send)
+        if answer is None:
+            page["summaryHold"] = "interrupted"
+            counts["interrupted"] += 1
+            continue
+        counts["summaries"] += 1
+        _, failure = answer
+        if failure:
+            counts["summaryFailures"] += 1
+            if isinstance(failure, UsageLimitError):
+                page["summaryStop"] = result["stopReason"] = str(failure)
+        checkpoint(change or page, is_update=change is not None)
+        page.pop("summaryStop", None)
+
+    total = sum(m.get("summaries", 0) for m in metrics.values())
+    result["message"] += f"・要約{total}件"
+    for site, report in reports.items():
+        counts = metrics[site]
+        report["details"] += (f"・要約{counts['summaries']}件（失敗{counts['summaryFailures']}件）"
+                              f"・上限で保留{counts['held']}件・中断{counts['interrupted']}件")
+        if counts["summaryFailures"] or counts["interrupted"]:
+            reason = result["stopReason"] or ("要約を中断しました。" if counts["interrupted"] else "要約に失敗しました。")
+            report["errors"] = "、".join(filter(None, (report["errors"], reason)))
+            result["calendar"]["problems"][site] = report["errors"]
+            if result["stopReason"] or counts["interrupted"]:
+                report.update(success=False, outcome="中断")
+                counts["outcome"] = "中断"
+        result["message"] += f" / {site} {report['outcome']}　{report['details']}"
+        if report["errors"]:
+            result["message"] += "　" + report["errors"]

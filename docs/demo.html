@@ -348,7 +348,8 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 <label id="excerpt-filter">要約状態
  <select id="summary-filter">
   <option value="">すべて</option><option value="excerpt">抜粋のみ</option>
-  <option value="failed">要約失敗</option><option value="unsummarized">未要約</option><option value="missing">入力不足</option>
+  <option value="failed">要約失敗</option><option value="unsummarized">未要約</option>
+  <option value="hold">上限で保留</option><option value="missing">入力不足</option>
  </select>
 </label>
 <div id="dates"></div></div>
@@ -792,6 +793,7 @@ function inPeriod(x,first,last,by=basis){
 function feedMatches(x){
  const filter=$('summary-filter').value
  if(filter==='excerpt')return x.excerpt===true&&hasSummary(x)
+ if(filter==='hold')return x.summaryHold==='limit'||x.summaryHold==='updated'
  return !filter||summaryStatus(x)===filter
 }
 function undatedCandidates(){
@@ -970,7 +972,7 @@ function meta(x){
   (x.members?'':posted?' · 投稿 '+esc(posted):' · 投稿日時不明')
 }
 function visible(x){return !source||x.s===source}
-function hasSummary(x){return Boolean(x.summary?.trim())&&!x.summaryFailed}
+function hasSummary(x){return Boolean(x.summary?.trim())&&!x.summaryFailed&&!x.summaryHold}
 function summaryStatus(x){
  if(hasSummary(x))return 'ready'
  if(!x.text?.trim())return 'missing'
@@ -1142,6 +1144,7 @@ function mergeImports(entries){
   if(x.example||(!x.fullText&&item.text&&!item.excerpt))continue
   if((x.fullText&&!item.fullText)||summaryInput(x.text)!==summaryInput(item.text)){
    delete item.publicSummary
+   delete item.summaryHold
    item.summary=''
    item.purposes=[]
    item.summaryFailed=false
@@ -1747,7 +1750,7 @@ function readSettings(){
 function readingOptions(){
  const prefs=state.reading||{}
  return '<fieldset id="reading"><legend>読む順番（このPCのみ）</legend>'+
-  '<p class="note">フィードのおすすめ順に使います。公開検索語や取得対象は変わりません。興味の推測をオフにしても、この指定は有効です。</p>'+
+  '<p class="note">フィードのおすすめ順と、上限を指定したときに毎日どの記事をClaudeに送って要約するかを決めます。公開検索語や取得対象は変わりません。興味の推測をオフにしても、この指定は有効です。</p>'+
   '<label>優先する分野<input id="reading-first" maxlength="350" placeholder="例：Python, 音声生成" value="'+esc((prefs.first||[]).join(', '))+'"></label>'+
   '<label>優先度を低めにする分野<input id="reading-last" maxlength="350" placeholder="例：画像生成" value="'+esc((prefs.last||[]).join(', '))+'"></label>'+
   '<small>分野を表す語をカンマで区切ります。指定のない分野は通常の優先度です。</small>'+
@@ -1768,10 +1771,11 @@ function readingPreferences(){
 }
 function collectionInputs(){
  return JSON.stringify([...modal.querySelectorAll('input,textarea,select')]
-  .filter(el=>!el.closest('#reading')).map(el=>el.type==='checkbox'?el.checked:el.value))
+  .filter(el=>!el.closest('#reading')&&el.id!=='summary-limit').map(el=>el.type==='checkbox'?el.checked:el.value))
 }
 let initialCollection
 function previewSettings(){
+ if(!demo)$('summary-limit').disabled=!$('daily').checked
  let prefs
  try{prefs=readSettings()}
  catch(error){$('preview').textContent=error.message;return}
@@ -1860,6 +1864,7 @@ function showCollection(scheduled=false,selection=null){
  (demo?'':'<label><input type="checkbox" id="check-updates"> 本文取得済みの記事も更新を確認する（今回のみ）</label>'+
   '<small>通常は保存済みの記事ページを開きません。抜粋のみ、本文なし、本文取得に失敗した記事は再取得します。</small>')+
  '<p class="note">投稿時刻が分からない新規候補は登録・要約しません。配信や検索で確認できる範囲には限りがあります。</p>'+
+ (daily?.summaryLimit!=null?'<p class="hint">手動取得には毎日の自動要約の上限を適用しません。</p>':'')+
  (prefs.daily?.backfill||prefs.backfill?'<p>毎日の自動巡回の続きは取得しません。</p>':'')+
  (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
  (activeFeeds(prefs).length?'<p><b>直接取得</b><br>'+feedDescription(prefs)+'</p>':'')+
@@ -1871,9 +1876,12 @@ function showCollection(scheduled=false,selection=null){
  $('collect-from').oninput=$('collect-to').oninput=updateRange
  updateRange()
 }
+const exclusionReasons={failed:'要約失敗',unsummarized:'未要約',missing:'入力不足',
+ limit:'上限で保留',updated:'本文更新後、上限で保留',interrupted:'中断で未要約'}
 function summaryLabel(x){
  const status=summaryStatus(x)
  if(status==='missing'&&!x.pending&&!x.members)return '入力不足（本文・抜粋なし）'
+ if(x.summaryHold)return exclusionReasons[x.summaryHold]+'。「…」から要約できます。抜粋　'+x.text.slice(0,145)
  const summary=x.summary?.trim()
  const failure=status==='failed'?(summary?'再要約失敗・前回の要約　':'要約失敗・'):''
  return failure+(summary||'抜粋　'+(x.text||'').slice(0,145))
@@ -2003,18 +2011,24 @@ function digestInput(day){
  for(const item of items){
   const status=summaryStatus(item)
   if(status==='ready')ready.push(item)
-  else excluded.push({item,status})
+  else excluded.push({item,status:item.summaryHold||status})
  }
  const label='全取得元の'+items.length+'件中'+ready.length+'件が対象'
  return {ready,excluded,label,total:items.length,signature:JSON.stringify([basis,items.map(x=>[x.key,x.summary,x.summaryFailed])])}
 }
+function exclusionCounts(excluded){
+ const counts=[]
+ for(const [status,name] of Object.entries(exclusionReasons)){
+  const count=excluded.filter(x=>x.status===status).length
+  if(count||['failed','unsummarized','missing'].includes(status))counts.push(name+count+'件')
+ }
+ return counts
+}
 function digestExclusions(){
  const {excluded}=digestInput(date)
- const reasons={failed:'要約失敗',unsummarized:'未要約',missing:'入力不足'}
- const counts=Object.entries(reasons).map(([status,name])=>
-  name+excluded.filter(x=>x.status===status).length+'件').join('・')
+ const counts=exclusionCounts(excluded).join('・')
  const rows=excluded.map(({item,status})=>
-  '<li><small>'+esc(item.s)+'・'+reasons[status]+'</small>'+esc(item.title?.trim()||item.url||item.key)+'</li>')
+  '<li><small>'+esc(item.s)+'・'+exclusionReasons[status]+'</small>'+esc(item.title?.trim()||item.url||item.key)+'</li>')
  box('ダイジェスト対象外の'+excluded.length+'件',
   '<p>'+esc(periodLabel(date))+'・全取得元</p><p>'+counts+'</p>'+
   '<ul id="digest-exclusions">'+rows.join('')+'</ul>')
@@ -2117,8 +2131,7 @@ function digestBox(scope){
  const targets=ready.filter(x=>scope==='all'||x.publicSummary)
  if(!targets.length)return
  pendingDigest={date,basis,scope,signature,previous:archive.records[[date,basis,scope].join('/')]?.id,keys:targets.map(x=>x.key)}
- const counts=[['要約失敗','failed'],['入力不足','missing'],['未要約','unsummarized']].map(([name,status])=>
-  name+excluded.filter(x=>x.status===status).length+'件')
+ const counts=exclusionCounts(excluded)
  if(scope==='public')counts.push('公開由来を確認できない'+(ready.length-targets.length)+'件')
  box('日別ダイジェストを作成','<p>'+esc(periodLabel(date))+'・'+digestScopes[scope]+'　対象'+targets.length+'件</p>'+
   '<p>対象外　'+counts.join('・')+'</p>'+
@@ -2437,8 +2450,9 @@ function detail(x){
 
 function options(x){
  chosen=x
+ const action=x.summaryFailed?'要約を再試行':hasSummary(x)?'再要約':'要約'
  box('項目の操作','<p>'+esc(x.title)+'</p><div class="rule"></div>'+
-  (!x.members&&!x.pending&&x.text?.trim()?btn('summary',x.summaryFailed?'本文をClaudeに送って要約を再試行':'本文をClaudeに送って再要約','update','opt'):'')+
+  (!x.members&&!x.pending&&x.text?.trim()?btn('summary',(x.excerpt?'抜粋':'本文')+'をClaudeに送って'+action,'update','opt'):'')+
   (x.history.length?btn('again','新しい質問で調査','spark','opt'):'')+
   btn('confirm','この項目を削除','trash','opt danger'))
 }
@@ -2509,7 +2523,8 @@ function dailyDetail(run,site){
  const candidates=['検索候補','RSS候補']
  const stats=Object.entries(record.stats).filter(([key,n])=>n||candidates.includes(key))
  const counts='取得'+record.fetched+'件・新着'+record.added+'件・更新'+record.updated+'件・取得失敗'+record.failures+
-  '件・要約'+(record.summaries?'成功'+(record.summaries-record.summaryFailures)+'件／'+record.summaries+'件':'未実施')
+  '件・要約'+(record.summaries?'成功'+(record.summaries-record.summaryFailures)+'件／'+record.summaries+'件':'未実施')+
+  (record.held!=null?'・上限で保留'+record.held+'件':'')+(record.interrupted?'・中断'+record.interrupted+'件':'')
  const reasons=stats.filter(([key,n])=>n>0&&!candidates.includes(key)).sort((a,b)=>b[1]-a[1])
  const bars=reasons.length>1?'<p>除外・見送り（公開検索を含む取得元全体）</p><div class="reasons">'+reasons.map(([key,n])=>
   '<span>'+esc(key)+'</span><i aria-hidden="true" style="width:'+100*n/reasons[0][1]+'%"></i><span>'+esc(n)+'件</span>').join('')+'</div>':''
@@ -2842,10 +2857,19 @@ async function action(act,x,b){
   return
  case 'prefs':{
   const reading=demo?undefined:readingPreferences()
-  // Saving only the reading order must not refresh inferred public search terms.
-  if(!demo&&JSON.stringify(reading)!==JSON.stringify(state.reading)&&collectionInputs()===initialCollection){
+  const limit=$('summary-limit')
+  let summaryLimit
+  if(limit&&!limit.disabled&&limit.value!==''){
+   if(!/^\d+$/.test(limit.value)||!Number.isSafeInteger(Number(limit.value)))
+    throw Error('毎日の自動要約の上限は0以上の整数で指定してください。全件を要約する場合は空欄にします。')
+   summaryLimit=Number(limit.value)
+  }
+  // A change to reading preferences or the limit alone must not refresh public search terms.
+  const limitChanged=summaryLimit!==state.settings.daily?.summaryLimit
+  if(!demo&&(limitChanged||JSON.stringify(reading)!==JSON.stringify(state.reading))&&collectionInputs()===initialCollection){
    state.reading=reading
-   modal.close();await save();toast('読む順番を保存しました');break
+   if(limitChanged)state.settings.daily.summaryLimit=summaryLimit
+   modal.close();await save();toast(limitChanged?'設定を保存しました':'読む順番を保存しました');break
   }
   const prefs=readSettings()
   validateFeeds(prefs.feeds)
@@ -2853,7 +2877,7 @@ async function action(act,x,b){
   if($('daily').checked){
    const terms=searchGroups(prefs)
    if((!terms.length&&!hasFeeds(prefs))||!$('clock').value)throw Error('毎日の検索語またはフィードと、時刻を設定してください。')
-   prefs.daily={publicTermsOnly:true,officialRss:prefs.officialRss,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
+   prefs.daily={summaryLimit,publicTermsOnly:true,officialRss:prefs.officialRss,expanded:prefs.expanded,sites:prefs.sites,feeds:activeFeeds(prefs),
     noteTags:activeNoteTags(prefs),
     backfill:!$('backfill').disabled&&$('backfill').checked,terms,exclude:prefs.exclude,time:$('clock').value}
   }
@@ -3032,6 +3056,7 @@ async function updateSummary(x){
  const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version,site:x.s})
  if(!present(x))return result
  delete x.publicSummary
+ delete x.summaryHold
  if(result.failure){
   x.summaryFailed=true
  }else{
@@ -3049,13 +3074,16 @@ function dailyOptions(){
  return '<label><input id="daily" type="checkbox" '+(daily?'checked':'')+'> 毎日取得する（日本時間）</label>'+
   '<input id="clock" type="time" aria-label="取得時刻" value="'+esc(daily?.time||'08:00')+'">'+
   '<small> 保存時に確認した語だけを使用。新しい推測を日次取得に使うには再度保存してください。</small>'+
-  (demo?'':'<label><input type="checkbox" id="auto-digest" '+(archive.enabled?'checked':'')+'> 公開記事のダイジェストを毎日作成する</label>'+
+  (demo?'':'<label>毎日の自動要約の上限（全取得元の合計）<input id="summary-limit" inputmode="numeric" placeholder="空欄で全件" value="'+esc(daily?.summaryLimit)+'"></label>'+
+   '<small>空欄なら全件を要約し、0なら記事の保存だけを行います。件数を指定すると「読む順番」に沿って上位から要約します。失敗も1件に数えます。残りは「未要約」で絞り、記事の「…」から要約できます。</small>'+
+   '<p class="note">毎時の新着確認、手動取得、過去記事の追加は上限の対象外です。公開検索やダイジェスト作成にもClaudeを使います。</p>'+
+   '<label><input type="checkbox" id="auto-digest" '+(archive.enabled?'checked':'')+'> 公開記事のダイジェストを毎日作成する</label>'+
    '<small>毎日の取得後に、前日に投稿された公開記事の個別要約をClaudeに送ります。取込分と公開範囲が不明な要約は除きます。10件を超えると分割して統合結果も送ります。Claude Codeの利用枠を消費し、完成した結果をこのPCに保存します。オフにしても保存済みの結果は残ります。</small>')+
   '<label><input type="checkbox" id="backfill" '+(daily?.backfill?'checked':'')+'> 毎日の取得後にQiitaの過去記事も追加する</label>'+
   '<p class="note">Qiitaのタグを登録し、「取得範囲を広げる」と「毎日取得する」を選ぶと使えます。1日1タグずつ、最大5件を追加でClaudeに送って要約します。利用枠切れで中断したら、次に同じタグを調べる日に続きから再開します。</p>'+
   (daily&&daily.publicTermsOnly!==true&&terms.flat().length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
   (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(hasFeeds(daily)?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
-  '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
+  '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、自動要約の対象に選んだ新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){
  return $('follow')?.value||(mode==='ask'&&($('ask-question').value||(useWeb()&&$('ask-query').value)))

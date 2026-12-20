@@ -15,7 +15,7 @@ CHANGED = "対象または設定が変わりました。再読み込みしてく
 
 
 def ready(item):
-    return bool(item.get("summary", "").strip()) and not item.get("summaryFailed")
+    return bool(item.get("summary", "").strip()) and not item.get("summaryFailed") and not item.get("summaryHold")
 
 
 def protect_source(item, previous):
@@ -41,6 +41,8 @@ def inputs(items, name):
             continue
         if not ready(item):
             reason = "要約失敗" if item.get("summaryFailed") else "未要約"
+            reason = {"limit": "上限で保留", "updated": "本文更新後、上限で保留",
+                      "interrupted": "中断で未要約"}.get(item.get("summaryHold"), reason)
             excluded[reason if item.get("text", "").strip() else "入力不足"] += 1
         elif scope == "public" and not item.get("publicSummary"):
             excluded["公開由来を確認できない"] += 1
