@@ -575,7 +575,7 @@ def flush_pending_collection():
     if _pending_collection:
         store("daily", _pending_collection)
         _pending_collection = None
-        # Old counts expire even after every popular search has been removed. The articles are already saved.
+        # Old counts expire even after every popular search has been removed. A failure here must not undo the daily save above.
         try:
             store("stars", [])
         except sqlite3.Error as error:
