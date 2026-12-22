@@ -13,8 +13,8 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import (DIRECT_ONLY, article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, popular_pages,
-                   search_popular, split_popular, subscriptions)
+from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
+                   paper_pages, parse_feed, popular_pages, read_papers, search_popular, split_popular, subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -633,8 +633,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     removed = set(state["removed"])
     feed_skip = known_keys(state) if new_only else removed
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
-    # The search shows today's popularity, so it cannot answer for a period that ended earlier.
-    popular_period = not new_only and period.last >= period.closed
+    # Popular repositories and new papers show today's state, so they cannot answer for a period that ended earlier.
+    recent_period = not new_only and period.last >= period.closed
     processed = set()
     added, changes, messages = [], [], []
     stop_reason = None
@@ -656,6 +656,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         stats = Counter()
         observed = set()
         unknown = 0
+        notes, unmatched = [], set()
 
         def skip_body(candidate):
             nonlocal skipped_bodies
@@ -695,7 +696,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         search_added = Counter()
         note_feeds = None
         try:
-            targets = subscriptions(settings, site, popular=popular_period)
+            targets = subscriptions(settings, site, recent=recent_period)
             note_feeds = note_tag_feeds(settings.get("noteTags", [])) if site == "note" else None
         except ValueError as exc:
             targets = {}
@@ -704,9 +705,17 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         else:
             if site in DIRECT_ONLY and not targets:
                 metrics[site] = dict(outcome="対象外の期間")
-                messages.append(f"{site} 人気リポジトリは終了日が前日か当日の取得でだけ探します。")
+                kinds = "・".join(DAILY_ONLY[key] for key, _, _ in SOURCES[site] if key in DAILY_ONLY)
+                messages.append(f"{site} {kinds}は終了日が前日か当日の取得でだけ探します。")
                 continue
-            if targets:
+            if site == "arXiv":
+                papers, delivered = read_papers(failures, current, failed_feeds=failed_feeds,
+                                                retry_counts=retry_counts, notes=notes)
+                known = known_keys(state)
+                pages = paper_pages(targets, papers, identify,
+                                    lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
+                                    settings["exclude"], current, unmatched=unmatched if delivered else set())
+            elif targets:
                 if new_only and site == "Zenn":
                     lookback_hours = 12
                 feeds, popular = split_popular(targets)
@@ -780,7 +789,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         for page in pages:
             search_row = page.pop("searchRow", 0)
             first = page.pop("searchFirst", period.first)
-            # Popular repositories are dated when found and arrive with exclusions already applied.
+            # Popular repositories and papers are dated when found and arrive with exclusions already applied.
             # The heading we add must not match an exclusion, and the date says nothing about coverage.
             discovered = page.pop("discovered", False)
             if not targets and not page["fullText"]:
@@ -882,8 +891,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                         f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
         if site in DIRECT_ONLY and targets:
             counts = Counter(label for item in added if item["s"] == site for label in item["sources"])
-            details += "・" + "、".join(f"{label} 新着{counts[label]}件" for label, _ in targets.values())
-            if site == "GitHub" and not new_only and not popular_period and any(
+            details += "・" + "、".join(f"{label} 新着{counts[label]}件" + ("（該当なし）" if label in unmatched else "")
+                                    for label, _ in targets.values())
+            details += "".join("・" + note for note in notes)
+            if site == "GitHub" and not new_only and not recent_period and any(
                     f["kind"] == "githubPopular" for f in settings["feeds"]):
                 details += "・人気リポジトリは対象外の期間のため見送り"
         if targets and lookback_hours:
