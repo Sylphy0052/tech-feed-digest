@@ -44,6 +44,10 @@ MONTH_NAME = (
 )
 # A heading that mentions a month, a year or a numeric date is meant as a date, even in a form we cannot read.
 DATE_LIKE = re.compile(rf"\b{MONTH_NAME}\b|\d{{4}}|\d/\d")
+# The same for a month heading, which names both a month and a year.
+MONTH_LIKE = re.compile(
+    rf"\b{MONTH_NAME}\b.*\d{{4}}|\d{{4}}.*\b{MONTH_NAME}\b|\b\d{{4}}[-/.]\d"
+)
 CODEX_LINK = re.compile(
     r"https://(?:developers\.openai\.com/codex|learn\.chatgpt\.com/docs)/changelog/?#([\w.-]{1,200})",
     re.ASCII,
@@ -245,9 +249,11 @@ def openai_api(text: str) -> Iterator[dict]:
         month = re.fullmatch(r"### [A-Z][a-z]+,? (\d{4})", line)
         if month:
             year = month[1]
-        elif line.startswith("### ") and DATE_LIKE.search(line):
+        elif line.startswith("### ") and MONTH_LIKE.search(line):
             # Without a readable month, the days below would get the year of the month above.
+            # Pass the heading on as an unreadable day, so it is reported and ends the day above.
             year = ""
+            lines.append("#" + line)
         else:
             # A day without a year stays unreadable, and is reported as such.
             day = re.fullmatch(
