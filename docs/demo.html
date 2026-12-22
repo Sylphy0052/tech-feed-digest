@@ -2811,6 +2811,7 @@ function render(keepKey){
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
  // A refresh can move the selection without the reader choosing another article.
  if(opened)opened={...opened,from:active}
+ if(heldQuestion&&!state.items.some(x=>x.key===heldQuestion.key))heldQuestion=null
  const selected=mode==='trend'?trendRoot:openedArticle()||list.find(x=>x.key===active)
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
@@ -3652,7 +3653,7 @@ async function action(act,x,b){
  case 'show':active=x.key;opened=null;break
  case 'similar':case 'close-similar':{
   const text=$('follow')?.value
-  if(!opened&&text)heldQuestion={key:active,text}
+  if(!opened&&text)heldQuestion={key:detailKey,text}
   opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView()}:null
   render()
   ;($('close-similar')||$('detail').querySelector('.source-link'))?.focus({preventScroll:true})
