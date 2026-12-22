@@ -16,7 +16,7 @@ from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMI
 from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
                    paper_pages, parse_feed, popular_pages, read_papers, search_popular, split_popular, subscriptions)
 from periods import collection_period, posting_day
-from reader import (ARXIV_FEEDS, OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
+from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
 from reading import rank_article
 
@@ -892,7 +892,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                         f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
         if site in DIRECT_ONLY and targets:
             counts = Counter(label for item in added if item["s"] == site for label in item["sources"])
-            no_match = "（読めた配信に該当なし）" if failed_feeds.intersection(ARXIV_FEEDS) else "（該当なし）"
+            no_match = "（読めた範囲に該当なし）" if failures else "（該当なし）"
             details += "・" + "、".join(f"{label} 新着{counts[label]}件" + (no_match if label in unmatched else "")
                                     for label, _ in targets.values())
             details += "".join("・" + note for note in notes)
