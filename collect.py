@@ -14,7 +14,7 @@ import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
-                   paper_pages, paper_spellings, parse_feed, popular_pages, read_papers, search_popular, split_popular,
+                   paper_pages, paper_url, parse_feed, popular_pages, read_papers, search_popular, split_popular,
                    subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
@@ -52,7 +52,7 @@ def official_url(url):
 
 
 def identify(url):
-    return legacy_key(note_url(url) or official_url(url) or url)
+    return legacy_key(note_url(url) or official_url(url) or paper_url(url) or url)
 
 
 def known_keys(state):
@@ -65,7 +65,7 @@ def known_keys(state):
 
 
 def seen_before(url, seen):
-    if legacy_key(url) in seen:
+    if legacy_key(url) in seen or identify(url) in seen:
         return True
     canonical = note_url(url) or official_url(url)
     if not canonical:
@@ -715,8 +715,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 known = known_keys(state)
                 # Without a single entry, reporting "no match" for each search would be misleading.
                 pages = paper_pages(targets, papers, identify,
-                                    lambda url: any(seen_before(form, known) or bool(deleted and deleted(form))
-                                                    for form in paper_spellings(url)),
+                                    lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
                                     settings["exclude"], current, unmatched=unmatched) if entry_count else ()
             elif targets:
                 if new_only and site == "Zenn":

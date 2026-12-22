@@ -37,7 +37,8 @@ PAPER_LIMIT = 20
 # arXiv asks for at most one request every three seconds and cuts a feed at 2,000 papers.
 ARXIV_INTERVAL = 3
 ARXIV_FEED_SIZE = 2000
-PAPER_URL = re.compile(r"(https://arxiv\.org/abs/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7}))(?:v\d+)?", re.ASCII)
+PAPER_URL = re.compile(r"https?://(?:(?:www|export)\.)?arxiv\.org/(?:abs|html|pdf)/"
+                       r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?(?:\.pdf)?/?(?:[?#].*)?", re.ASCII)
 SEARCH_WORDS = re.compile(r"[\w+#.-]+(?: [\w+#.-]+)*")
 
 
@@ -553,6 +554,12 @@ def split_popular(targets):
     return {url: target for url, target in targets.items() if url not in popular}, popular
 
 
+def paper_url(url):
+    """Return the one address used for every version and format of an arXiv paper, or an empty string."""
+    match = PAPER_URL.fullmatch(url)
+    return "https://arxiv.org/abs/" + match[1] if match else ""
+
+
 def paper_rows(xml):
     """Return new and cross-listed papers, the number of entries, and the number of unreadable ones."""
     entries = feed_elements(xml)
@@ -561,7 +568,7 @@ def paper_rows(xml):
         kind = entry.findtext("{*}announce_type")
         if kind in ("replace", "replace-cross"):
             continue
-        link = PAPER_URL.fullmatch((entry.findtext("link") or "").strip())
+        link = paper_url((entry.findtext("link") or "").strip())
         title = " ".join((entry.findtext("title") or "").split())
         abstract = re.sub(r"\AarXiv:\S+\s+Announce Type:\s*\S+\s*(?:Abstract:\s*)?", "",
                           (entry.findtext("description") or "").strip())
@@ -572,7 +579,7 @@ def paper_rows(xml):
         if kind not in ("new", "cross") or not link or not title or not abstract or not announced:
             unreadable += 1
             continue
-        rows.append(dict(url=link[1], title=title, abstract=abstract, announced=announced,
+        rows.append(dict(url=link, title=title, abstract=abstract, announced=announced,
                          authors=" ".join((entry.findtext("{*}creator") or "").split()),
                          fields=[field.text for field in entry.findall("category") if field.text]))
     return rows, len(entries), unreadable
@@ -633,15 +640,6 @@ def read_papers(failures, current, *, failed_feeds, retry_counts, notes):
     else:
         notes.extend(f"{label}は0件でした" for label in empty)
     return list(papers.values()), total
-
-
-def paper_spellings(url):
-    """Yield the feed's address first, then others the same paper may have been saved or deleted under."""
-    number = url.removeprefix("https://arxiv.org/abs/")
-    for version in ("", *(f"v{n}" for n in range(1, 10))):
-        for scheme in ("https", "http"):
-            for page, suffix in (("abs", ""), ("html", ""), ("pdf", ""), ("pdf", ".pdf")):
-                yield f"{scheme}://arxiv.org/{page}/{number}{version}{suffix}"
 
 
 def paper_pages(targets, papers, identify, is_known, exclude, current, *, unmatched):
