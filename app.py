@@ -27,6 +27,7 @@ HOST = "%s:%d" % ADDRESS
 PAGE = Path(__file__).parent / "docs" / "demo.html"
 HOME = Path.home() / ".local/share/tech-feed-digest"
 LIMIT = 32 * 1024 * 1024
+STAR_DAYS = 60
 COLLECTION_LOCK = Lock()
 DIGEST_LOCK = Lock()
 ANSWER_LOCK = Lock()
@@ -140,7 +141,7 @@ def apply_collection(state, settings, today, result, immediate=False, hourly=Fal
     label = "定期実行" if today else ("手動・現在の条件" if immediate else "手動・定期条件")
     if hourly:
         label = "フィード新着確認"
-    if (today or hourly) and settings.get("expanded") is True and feed_sites(settings):
+    if (today or hourly) and settings.get("expanded") is True and hourly_sites(settings):
         state["lastFeedCheck"] = time.time()
     report = {"stamp": result["stamp"], "message": label + "　" + result["message"]}
     if "calendar" in result:
@@ -284,6 +285,16 @@ def discard_pending(db, previous, state):
     db.executemany("DELETE FROM feed_pending WHERE key=?", ((key,) for key in removed))
 
 
+def save_stars(db, rows):
+    """Keep daily counts so that growth can be calculated later. The browser never receives them."""
+    today = datetime.now(JST).date()
+    db.execute("CREATE TABLE IF NOT EXISTS repo_stars (repo_id INTEGER, day TEXT, name TEXT NOT NULL, "
+               "stars INTEGER NOT NULL, PRIMARY KEY (repo_id, day)) WITHOUT ROWID")
+    db.executemany("REPLACE INTO repo_stars VALUES (?,?,?,?)",
+                   [(row["id"], today.isoformat(), row["name"], row["stars"]) for row in rows])
+    db.execute("DELETE FROM repo_stars WHERE day<=?", ((today - timedelta(days=STAR_DAYS)).isoformat(),))
+
+
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
@@ -293,6 +304,8 @@ def store(command, payload):
                        "(key TEXT PRIMARY KEY, is_update INTEGER NOT NULL, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS daily_plan "
                        "(id INTEGER PRIMARY KEY, day TEXT NOT NULL, metadata TEXT NOT NULL, used INTEGER NOT NULL)")
+        if command == "stars":
+            return save_stars(db, payload)
         if command == "stage":
             return stage_daily(db, **payload)
         if command == "version":
@@ -423,7 +436,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
     period = collection_period(state["settings"], daily=daily, hourly=hourly, selection=selection)
     query = dict(settings, terms=daily_terms(state["settings"]) if terms is None else terms)
     if hourly:
-        query.update(sites=feed_sites(settings), terms=[], expanded=False)
+        query.update(sites=hourly_sites(settings), terms=[], expanded=False)
 
     def deleted(url):
         return seen_before(url, removed)
@@ -444,6 +457,13 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
             return store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
                                             checked_version=checked_version, reserve_day=daily if reserve else None))
 
+    def record_stars(rows):
+        # The counts are extra data. Failing to save them must not stop the collection.
+        try:
+            store("stars", rows)
+        except sqlite3.Error as exc:
+            raise ValueError(f"星の数を保存できませんでした（{exc}）。") from exc
+
     result = None
     used = 0
     if scheduled and daily:
@@ -461,7 +481,8 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
                              check_updates=check_updates, defer_summaries=deferred,
                              checkpoint=checkpoint if scheduled else None,
                              can_send=can_send if scheduled else None, rss_matches=rss_matches,
-                             record_search_groups=scheduled and bool(daily))
+                             record_search_groups=scheduled and bool(daily),
+                             record_stars=record_stars)
             if result and rss_matches:
                 result["rssMatches"] = rss_matches
             if result and deferred:
@@ -487,6 +508,12 @@ def feed_sites(settings):
             or any(kind in kinds for kind, _, _ in SOURCES.get(site, ()))]
 
 
+def hourly_sites(settings):
+    # Popular repositories are searched once a day, not on hourly checks.
+    return feed_sites(dict(settings, feeds=[feed for feed in settings.get("feeds", [])
+                                            if feed["kind"] != "githubPopular"]))
+
+
 def next_collection(state, now):
     prefs = state.get("settings", {})
     settings = prefs.get("daily")
@@ -503,7 +530,7 @@ def next_collection(state, now):
         daily += timedelta(days=1)
     kind, due = "daily", daily.timestamp()
     # Daily takes priority on a tie and whenever both jobs are overdue.
-    if now < due and settings.get("expanded") is True and feeds:
+    if now < due and settings.get("expanded") is True and hourly_sites(settings):
         last = state.get("lastFeedCheck")
         if not last:
             return dict(state="waiting", kind="feed", at=None)
@@ -548,6 +575,11 @@ def flush_pending_collection():
     if _pending_collection:
         store("daily", _pending_collection)
         _pending_collection = None
+        # Old counts expire even after every popular search has been removed. A failure here must not undo the daily save above.
+        try:
+            store("stars", [])
+        except sqlite3.Error as error:
+            print("古い星の数を削除できませんでした。", error, flush=True)
 
 
 def start_digest(restart=False):

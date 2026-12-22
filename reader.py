@@ -246,6 +246,10 @@ NOTE_TAG_FEED = re.compile(r"https://note\.com/hashtag/[\w-]{1,80}/rss")
 BLOG_FEEDS = {"Rust Blog": "https://blog.rust-lang.org/feed.xml", "Go Blog": "https://go.dev/blog/feed.atom"}
 REPOSITORY = r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/(?!\.{1,2}(?:/|$))[a-zA-Z0-9._-]{1,100}"
 RELEASE_FEED = re.compile(rf"https://api\.github\.com/repos/({REPOSITORY})/releases\?per_page=([1-9]\d?|100)", re.ASCII)
+POPULAR_FEED = re.compile(r"https://api\.github\.com/search/repositories\?q=[A-Za-z0-9%._~-]{1,1000}"
+                          r"&sort=stars&order=desc&per_page=100", re.ASCII)
+README_FEED = re.compile(rf"https://api\.github\.com/repos/{REPOSITORY}/readme", re.ASCII)
+README_TYPE = "application/vnd.github.raw+json"
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
 
@@ -302,6 +306,9 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     original = url
     origin = urlsplit(url).hostname
     releases = feed and RELEASE_FEED.fullmatch(original)
+    popular = feed and POPULAR_FEED.fullmatch(original)
+    readme = feed and README_FEED.fullmatch(original)
+    github = releases or popular or readme
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
@@ -316,7 +323,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             raise ValueError("Qiita APIのURLを確認してください。")
         if feed:
             fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url)
-                                         or releases or url in BLOG_FEEDS.values())
+                                         or github or url in BLOG_FEEDS.values())
             direct = target.scheme == "https" and host == origin and host in ("qiita.com", "zenn.dev")
             if not fixed and not direct:
                 raise ValueError("配信元のURLを確認してください。")
@@ -342,14 +349,16 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if target.scheme == "https":
                 conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
             accept = ", ".join(FEED_TYPES) if feed else "text/html"
-            if qiita or releases:
+            if qiita or releases or popular:
                 accept = "application/json"
+            elif readme:
+                accept = README_TYPE
             conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": accept})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if qiita:
                     raise ValueError("Qiita APIの転送先には接続できません。")
-                if feed and (releases or original in BLOG_FEEDS.values()):
+                if feed and (github or original in BLOG_FEEDS.values()):
                     raise ValueError("購読先からの転送は許可していません。")
                 destination = urljoin(url, response.getheader("Location"))
                 if same_article and destination.rstrip("/") != url.rstrip("/"):
@@ -358,14 +367,21 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     destination = destination.split("#", 1)[0].split("?", 1)[0]
                 url = destination
                 continue
-            if response.status == 429 or (releases and response.status == 403 and
-                                          response.getheader("X-RateLimit-Remaining") == "0"):
+            # GitHub also answers 403 with Retry-After when requests arrive too quickly.
+            if response.status == 429 or (github and response.status == 403 and
+                                          (response.getheader("X-RateLimit-Remaining") == "0"
+                                           or response.getheader("Retry-After"))):
                 raise RateLimited(hostname, response.status)
+            if readme and response.status == 404:
+                return {"readme": ""}
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
             if releases:
                 if response.headers.get_content_type() != "application/json":
                     raise ValueError("GitHubのリリース一覧を取得できませんでした。")
+            elif popular or readme:
+                if response.headers.get_content_type() != ("application/json" if popular else README_TYPE):
+                    raise ValueError("GitHubの応答形式が異なります。")
             elif feed:
                 mime = response.headers.get_content_type()
                 if mime not in FEED_TYPES and not (url == OFFICIAL_RSS["Mistral AI"] and mime == "text/plain"):
@@ -387,6 +403,8 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                         raise http.client.IncompleteRead(bytes(content), response.length)
                     break
                 content.extend(chunk)
+            if readme and not content:
+                return {"readme": ""}
             html = decode_body(content, response.getheader("Content-Encoding", ""), limit)
             if qiita:
                 return qiita_items(html)
@@ -397,6 +415,13 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     return {"releases": json.loads(html)}
                 except (ValueError, RecursionError) as exc:
                     raise ValueError("GitHubのリリース一覧を読めませんでした。") from exc
+            if popular:
+                try:
+                    return {"popular": json.loads(html)}
+                except (ValueError, RecursionError) as exc:
+                    raise ValueError("GitHubの検索結果を読めませんでした。") from exc
+            if readme:
+                return {"readme": html[:32000]}
             if feed:
                 return {"xml": html}
             qiita_id = None

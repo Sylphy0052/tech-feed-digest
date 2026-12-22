@@ -2,6 +2,7 @@
 import re
 import unicodedata
 from collections import Counter
+from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 from time import sleep
 from urllib.parse import quote, urlsplit
@@ -9,23 +10,43 @@ from xml.etree import ElementTree
 
 from discovery import SITES, article_path
 from periods import posting_day
-from reader import (BLOG_FEEDS, NOTE_TAG_FEED, OFFICIAL_RSS, RELEASE_FEED, REPOSITORY,
+from reader import (BLOG_FEEDS, NOTE_TAG_FEED, OFFICIAL_RSS, POPULAR_FEED, RELEASE_FEED, REPOSITORY,
                     Article, RateLimited, TemporaryConnectionError,
                     note_url, posting_time, prefer_posted, preview, stamp)
 
 DIRECT_ONLY = {"GitHub", *BLOG_FEEDS}
 SOURCES = {
-    "GitHub": (("githubReleases", "リリース", ""),),
+    # Releases come first: they share an hourly request allowance with READMEs.
+    "GitHub": (("githubReleases", "リリース", ""), ("githubPopular", "人気リポジトリ", "")),
     "Rust Blog": (("rustBlog", "公式Atom", ""),),
     "Go Blog": (("goBlog", "公式Atom", ""),),
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
     "Zenn": (("zennTopics", "トピック", "topics/"), ("zennUsers", "ユーザー", "")),
 }
 HOSTS = {"Qiita": "qiita.com", "Zenn": "zenn.dev"}
+POPULAR_DAYS = 30
+POPULAR_STARS = 50
+POPULAR_SEARCHES = 5
+POPULAR_LIMIT = 20
+README_LIMIT = 20
 
 
-def subscriptions(settings, site):
+def popular_url(words):
+    # Qualifiers and operators could widen the search beyond what the settings page describes.
+    if (not isinstance(words, str) or not re.fullmatch(r"[\w+#.-]+(?: [\w+#.-]+)*", words) or len(words) > 80
+            or {"AND", "OR", "NOT"}.intersection(words.split())):
+        raise ValueError("人気リポジトリの検索語を確認してください。")
+    since = date.fromisoformat(stamp()[:10]) - timedelta(days=POPULAR_DAYS)
+    query = f"{words} created:>={since} stars:>={POPULAR_STARS} fork:false archived:false"
+    return ("https://api.github.com/search/repositories?q=" + quote(query, safe="")
+            + "&sort=stars&order=desc&per_page=100")
+
+
+def subscriptions(settings, site, *, popular=True):
     feeds = settings.get("feeds", [])
+    if site == "GitHub" and sum(feed["kind"] == "githubPopular" for feed in feeds) > POPULAR_SEARCHES:
+        raise ValueError(f"人気リポジトリの購読は{POPULAR_SEARCHES}件までにしてください。")
+    skipped = False
     targets = {}
     for key, label, prefix in SOURCES.get(site, ()):
         for feed in feeds:
@@ -34,7 +55,14 @@ def subscriptions(settings, site):
             value, limit = feed["name"], feed["limit"]
             if type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError("対象件数は1〜100件の整数で指定してください。")
-            if site == "GitHub":
+            if key == "githubPopular":
+                if limit > POPULAR_LIMIT:
+                    raise ValueError(f"人気リポジトリの件数は1〜{POPULAR_LIMIT}件で指定してください。")
+                url = popular_url(value)
+                if not popular:
+                    skipped = True
+                    continue
+            elif site == "GitHub":
                 if not isinstance(value, str) or not re.fullmatch(REPOSITORY, value):
                     raise ValueError("公開リポジトリを所有者名/リポジトリ名で指定してください。")
                 url = f"https://api.github.com/repos/{value.lower()}/releases?per_page={limit}"
@@ -46,7 +74,7 @@ def subscriptions(settings, site):
             else:
                 url = f"https://{HOSTS[site]}/{prefix}{quote(value, safe='')}/feed"
             targets[url] = (f"{site} {label}「{value}」", limit)
-    if site in DIRECT_ONLY and not targets:
+    if site in DIRECT_ONLY and not targets and not skipped:
         raise ValueError("購読先が設定されていません。")
     return targets
 
@@ -369,3 +397,126 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
                     limited_sites.add(site)
         page["title"] = page["title"] or page["url"]
         yield page
+
+
+def popular_rows(data):
+    """Return public repositories with only the fields we use, and the number of unreadable entries."""
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("GitHubの検索結果の形式を確認してください。")
+    rows, unreadable = [], 0
+    for item in items:
+        if not isinstance(item, dict):
+            unreadable += 1
+            continue
+        name, about = item.get("full_name"), item.get("description")
+        created = posting_time(item["created_at"]) if isinstance(item.get("created_at"), str) else ""
+        if (type(item.get("id")) is not int or type(item.get("stargazers_count")) is not int
+                or item.get("private") is not False or not created
+                or not isinstance(name, str) or not re.fullmatch(REPOSITORY, name)
+                or item.get("html_url") != f"https://github.com/{name}"
+                or about is not None and not isinstance(about, str)):
+            unreadable += 1
+            continue
+        rows.append(dict(id=item["id"], name=name, url=item["html_url"], about=" ".join((about or "").split()),
+                         stars=item["stargazers_count"], created=created[:10]))
+    return rows, unreadable
+
+
+def search_popular(targets, failures, current, *, failed_feeds, record_stars=None):
+    """Run every search and record the star counts before any article is read, so a later stop keeps them."""
+    found = []
+    limited = False
+    for url, (label, limit) in targets.items():
+        if limited:
+            failed_feeds.add(url)
+            failures[label, "アクセス制限のため見送りました。"] += 1
+            continue
+        if not current():
+            return []
+        try:
+            rows, unreadable = popular_rows(preview(url, feed=True)["popular"])
+        except ValueError as exc:
+            failed_feeds.add(url)
+            failures[label, str(exc)] += 1
+            limited = isinstance(exc, RateLimited)
+            continue
+        if unreadable:
+            failures[label, "形式が異なる検索結果を飛ばしました。"] += unreadable
+        if record_stars:
+            try:
+                record_stars(rows)
+            except ValueError as exc:
+                failures[label, str(exc)] += 1
+        found.append((label, limit, rows))
+    return found
+
+
+def popular_pages(found, identify, is_known, known_ids, exclude, failures, current, *, limited_sites):
+    """Yield new repositories, most starred first. Rejected ones never use up a subscription's limit."""
+    def excluded(text):
+        return any(term in text.lower() for term in exclude)
+
+    queues, labels = [], {}
+    for label, limit, rows in found:
+        for row in rows:
+            labels.setdefault(row["id"], []).append(label)
+        queues.append([label, limit, iter(rows)])
+
+    taken = set()
+
+    def next_row(rows):
+        for row in rows:
+            if (row["id"] not in taken and row["id"] not in known_ids and not is_known(row["url"])
+                    and not excluded(row["name"] + " " + row["about"])):
+                taken.add(row["id"])
+                return row
+        return None
+
+    reads = 0
+    # Take turns so that one broad search cannot use every README request.
+    while queues:
+        for queue in list(queues):
+            label, limit, rows = queue
+            row = next_row(rows) if limit else None
+            if row is None:
+                queues.remove(queue)
+                continue
+            if not current():
+                return
+            stage = label + " README取得"
+            if "GitHub" in limited_sites:
+                failures[stage, "アクセス制限のため見送りました。"] += 1
+                return
+            if reads == README_LIMIT:
+                failures[stage, f"1回の取得の上限（{README_LIMIT}回）に達したため、残りを見送りました。"] += 1
+                return
+            reads += 1
+            try:
+                readme = preview(f"https://api.github.com/repos/{row['name']}/readme", feed=True)["readme"].strip()
+            except ValueError as exc:
+                failures[stage, str(exc)] += 1
+                if isinstance(exc, RateLimited):
+                    limited_sites.add("GitHub")
+                    return
+                continue
+            if not readme and not row["about"]:
+                failures[stage, "説明もREADMEもありません。"] += 1
+                continue
+            if excluded(readme):
+                continue
+            queue[1] -= 1
+            found = stamp()
+            day, clock = found.split()
+            heading = f"GitHubリポジトリ {row['name']}\n作成日 {row['created']}、星 {row['stars']:,}（{found}時点）"
+            text = "\n\n".join(filter(None, (heading, row["about"], readme)))
+            # Dated when found: a repository gains stars days after it was created.
+            yield dict(url=row["url"], key=identify(row["url"]), repoId=row["id"], user=row["name"],
+                       title=": ".join(filter(None, (row["name"], row["about"])))[:200],
+                       text=text[:32000], fullText=bool(readme), posted=posting_time(found + "+09:00"),
+                       sources=labels[row["id"]], date=day, time=clock, discovered=True)
+
+
+def split_popular(targets):
+    popular = {url: target for url, target in targets.items() if POPULAR_FEED.fullmatch(url)}
+    return {url: target for url, target in targets.items() if url not in popular}, popular
