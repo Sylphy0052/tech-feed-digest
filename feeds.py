@@ -557,7 +557,8 @@ def split_popular(targets):
 def paper_url(url):
     """Return the one address used for every version and format of an arXiv paper, or an empty string."""
     match = PAPER_URL.fullmatch(url)
-    return "https://arxiv.org/abs/" + match[1] if match else ""
+    # The subject class in an old number is optional: math.GT/0309136 is math/0309136.
+    return "https://arxiv.org/abs/" + re.sub(r"\.[A-Z]{2}/", "/", match[1]) if match else ""
 
 
 def paper_rows(xml):

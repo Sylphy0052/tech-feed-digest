@@ -1197,7 +1197,8 @@ function removeItem(x){
   delete state.articleFailures[x.key]
   if(x.articleKey)delete state.articleFailures[x.articleKey]
  }
- if(x.articleKey&&x.articleKey!==x.key)state.removed.push(x.articleKey)
+ // An older version may have saved the same article twice. Keep the other copy usable.
+ if(x.articleKey&&!state.items.some(y=>y.key===x.articleKey))state.removed.push(x.articleKey)
  state.items=state.items.filter(y=>y.key!==x.key)
  results=results.filter(y=>y.key!==x.key)
  // Discard research based on a group that included this item.
