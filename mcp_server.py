@@ -150,9 +150,8 @@ def scorer(query: str) -> Callable[[Item], int]:
     pairs = {piece for piece in pieces if not piece.isascii()}
     phrases = japanese_terms(query, 4) | {
         word
-        for word in query.split()
-        if any(char.isalpha() and not char.isascii() for char in word)
-        and not re.fullmatch("[ぁ-ん]", word)
+        for word in re.findall(r"[一-龯ぁ-んァ-ヶー]+", query)
+        if not re.fullmatch("[ぁ-ん]", word)
     }
     # Hiragana such as について is often filler. It ranks matches but cannot make one beside other words.
     kana = {phrase for phrase in phrases if re.fullmatch("[ぁ-んー]+", phrase)}
