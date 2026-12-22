@@ -46,7 +46,7 @@ DAILY_PAPERS_DAYS = 31
 DAILY_PAPERS_PAGE = 100
 DAILY_PAPERS_PAGES = 3
 DAILY_PAPERS_AUTHORS = 20
-DAILY_PAPERS_TIMEOUTS = 2
+DAILY_PAPERS_TIMEOUTS = 2  # Also stated in the skip message and README.
 PAPER_URL = re.compile(r"https?://(?:(?:www|export)\.)?arxiv\.org/(?:abs|html|pdf)/"
                        r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?(?:\.pdf)?/?(?:[?#].*)?", re.ASCII)
 SEARCH_WORDS = re.compile(r"[\w+#.-]+(?: [\w+#.-]+)*")
@@ -807,7 +807,7 @@ def daily_paper_pages(targets, period, identify, is_known, exclude, failures, cu
             if isinstance(exc, RateLimited):
                 skip_reason = "アクセス制限のため見送りました。"
             elif timeouts >= DAILY_PAPERS_TIMEOUTS:
-                skip_reason = "接続の失敗が続いたため見送りました。"
+                skip_reason = "接続に失敗した日が2日になったため見送りました。"
             continue
         if result is None:
             return
