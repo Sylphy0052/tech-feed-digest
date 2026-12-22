@@ -112,6 +112,11 @@ def apply_articles(state, result):
             item.pop("summaryHold", None)
         item["publicSummary"] = digests.ready(page)
         item["purposes"] = page.get("purposes", [])
+        # A failed or held update has no outline, and the previous one describes the old text.
+        if "outline" in page:
+            item["outline"] = page["outline"]
+        else:
+            item.pop("outline", None)
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
         updated += 1
     known = known_keys(state)

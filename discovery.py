@@ -290,22 +290,38 @@ def generate(instruction, data, *, before_send=None, research=None):
 PURPOSES = ("精度改善", "比較検証", "活用事例", "実装の工夫", "ツール紹介", "入門解説", "公式発表")
 
 
+def read_outline(value):
+    """Keep usable sections. A missing or malformed outline must not discard a valid summary."""
+    sections = []
+    for section in value if isinstance(value, list) else []:
+        heading, body = (section.get(key) for key in ("heading", "body")) if isinstance(section, dict) else (None, None)
+        if isinstance(heading, str) and isinstance(body, str) and heading.strip() and body.strip():
+            sections.append({"heading": heading.strip()[:40], "body": body.strip()[:600]})
+    return sections[:5]
+
+
 @cli_usage.operation("個別要約")
-def summarize(text, *, before_send=None):
+def summarize(text, *, before_send=None, outline=True):
     if not text.strip():
         raise ValueError("入力不足です。本文または抜粋が必要です。")
+    detail = ('outlineには、原文を開かなくても内容が分かる詳しい要約を3〜5項目で書く。'
+              '背景や課題、方法、結果、注意点のうち資料にあるものだけを選び、手順、設定値、数値、固有名は具体的に残す。'
+              'headingは12字以内、bodyは1〜3文。summaryの言い換えだけの項目は作らない。'
+              '資料が短くsummaryで足りる場合は空配列。') if outline else ''
+    schema = ',"outline":[{"heading":"見出し","body":"本文"}]' if outline else ''
     result = generate('目的・方法・結果が本文なしで分かるように約3行で要約し、話題を抽出。'
                       f'用途は「{"、".join(PURPOSES)}」から主題に合う順に最大2個。該当なしは空配列。'
                       '精度改善は精度や再現性を上げる具体策、比較検証は実験や比較結果がある場合に限る。'
-                      '{"summary":"...","tags":["技術名"],"purposes":["用途"]}',
+                      + detail + '{"summary":"...","tags":["技術名"],"purposes":["用途"]' + schema + '}',
                       text[:SUMMARY_LIMIT], before_send=before_send)
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str) or not result["summary"].strip():
         raise ValueError("要約を取得できません。")
     tags = result.get("tags")
     purposes = result.get("purposes")
     labels = [s for s in purposes if s in PURPOSES] if isinstance(purposes, list) else []
-    return {"summary": result["summary"][:1600], "purposes": list(dict.fromkeys(labels))[:2],
-            "tags": [s[:40] for s in tags[:6] if isinstance(s, str)] if isinstance(tags, list) else []}
+    answer = {"summary": result["summary"][:1600], "purposes": list(dict.fromkeys(labels))[:2],
+              "tags": [s[:40] for s in tags[:6] if isinstance(s, str)] if isinstance(tags, list) else []}
+    return {**answer, "outline": read_outline(result.get("outline"))} if outline else answer
 
 
 def daily_digest(summaries, check_version):
