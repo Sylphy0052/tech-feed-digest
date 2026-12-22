@@ -554,9 +554,10 @@ def choose_summarized(state: dict, claude: Claude, stats: Counter) -> list[dict]
             if "summary" in entry:
                 continue
             try:
-                entry["summary"] = summarize(item["text"], before_send=claude.check)[
-                    "summary"
-                ]
+                # Keep the prompt used since the trial started.
+                entry["summary"] = summarize(
+                    item["text"], before_send=claude.check, outline=False
+                )["summary"]
             except UsageLimitError:
                 raise
             except ValueError:

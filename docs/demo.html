@@ -13,7 +13,7 @@ button:hover,a:hover{color:var(--blue);background:#edf3fe}button:disabled{cursor
 h1,h2,h3,p{margin:0}small{color:var(--muted);font-size:12px}svg{flex-shrink:0;vertical-align:middle}.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 header{height:74px;position:sticky;top:0;background:white;border-bottom:1px solid var(--line);z-index:3;display:flex;align-items:center;gap:12px;padding:0 32px 0 26px}
 .brand{font-size:21px;letter-spacing:-.7px;font-weight:750;display:flex;align-items:center;gap:10px}
-.demo{font:700 10px/1.6 system-ui;color:#53637e;padding:2px 7px;letter-spacing:1px;background:#f1f4f9;border:1px solid #e0e6ef;border-radius:5px}
+.demo{font:700 12px/1.6 system-ui;color:#53637e;padding:2px 7px;letter-spacing:1px;background:#f1f4f9;border:1px solid #e0e6ef;border-radius:5px}
 .fill{flex:1}.btn{padding:9px 15px;border:1px solid #d8dfea;background:white;font-size:13px;box-shadow:0 1px 2px #23385a08}.btn:hover{background:#f0f5fe}.primary,.primary:hover{background:var(--blue);color:white;border-color:var(--blue)}.primary:hover{filter:brightness(.93)}
 #status{font-size:13px;font-weight:450;color:var(--muted);padding:8px;margin-right:5px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#18a37a;margin-right:2px}
 aside{position:fixed;left:0;top:74px;bottom:0;width:224px;background:white;border-right:1px solid var(--line);padding:28px 16px 20px;display:flex;flex-direction:column;overflow:auto}
@@ -37,14 +37,14 @@ article p,#detail p,dialog p{font-size:14px;color:#49576b;line-height:1.85}
 .text{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#56657d;padding:5px 7px;border-radius:6px;white-space:nowrap}.text .icon{width:15px;height:15px}.invest{color:var(--purple);background:#f3f0ff}.invest:hover{color:#5237c7;background:#ede9ff}
 #detail{align-self:start;position:sticky;top:98px;overflow:hidden;max-height:calc(100vh - 122px);overflow-y:auto}
 .ribbon{padding:20px 22px;position:relative;background:linear-gradient(106deg,#f3f0ff,#eceaff 70%,#e6e9ff);overflow:hidden;color:#5037a8;border-bottom:1px solid #e5e2fa}
-.ribbon h2{font-size:17px;position:relative}.ribbon .icon{height:22px;width:22px;color:#734ee1}.wave{position:absolute;right:0;bottom:0;height:100%;width:55%}
+.ribbon h2{font-size:17px;position:relative}.ribbon .icon{height:22px;width:22px;color:#734ee1}
 .body{padding:21px 23px}.body h3{font-size:17px;line-height:1.6;margin:8px 0 13px}.body h4{margin:20px 0 8px;font-size:14px}.body .meta{min-height:20px}.body .btn{width:100%;margin-top:18px}
 .body .point{display:flex;gap:9px;margin:12px 0 15px;align-items:baseline}.point b,.ref{flex:none;display:inline-grid;place-items:center;line-height:1;background:#eeeaff;color:#6341c8;border-radius:5px;font-size:12px;width:21px;height:21px}
-#detail .point p{font-size:13px}.rule{border-top:1px solid #e7eaf1;margin:17px 0}.refs a{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px;font-weight:600;color:#334664}.refs small{display:block;font-size:11px;font-weight:400}.refs .icon{color:#79869b;width:15px}
+#detail .point p{font-size:13px}.rule{border-top:1px solid #e7eaf1;margin:17px 0}.refs a{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px;font-weight:600;color:#334664}.refs small{display:block;font-size:12px;font-weight:400}.refs .icon{color:#79869b;width:15px}
 .note{font-size:12px;line-height:1.8;color:var(--muted);margin-top:16px}.empty{background:white;padding:48px 20px;text-align:center;border-radius:10px;color:var(--muted)}.empty p{margin:12px 0}
 dialog{padding:26px;width:430px;color:var(--ink);border:0;border-radius:16px;box-shadow:0 20px 80px #0c204733}dialog::backdrop{background:#12244155}dialog h2{font-size:19px;margin-bottom:15px}dialog .row{margin-top:16px}dialog .opt{display:flex;text-align:left;width:100%;padding:12px;justify-content:flex-start}.danger{color:#bf3535}
 #toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:#18273e;color:white;padding:12px 22px;border-radius:10px;z-index:6}#toast:empty{display:none}
-@media(max-width:1250px){aside{width:193px;padding-inline:10px}main{margin-left:193px;padding:24px 20px;gap:18px;grid-template-columns:minmax(0,1fr) 320px}.body{padding:17px}article{padding-inline:16px}.tag:nth-child(2){display:none}.toolbar h1{font-size:21px}}
+@media(max-width:1250px){aside{width:193px;padding-inline:10px}main{margin-left:193px;padding:24px 20px;gap:18px;grid-template-columns:minmax(0,1fr) 320px}.body{padding:17px}article{padding-inline:16px}.toolbar h1{font-size:21px}}
 
 form,input,textarea,select{font:inherit}
 input,textarea,select{border:1px solid #cbd5e4;border-radius:7px;padding:8px 10px;color:var(--ink);background:white;max-width:100%}
@@ -86,6 +86,30 @@ button:disabled{pointer-events:none}
 #detail .body .follow{margin-top:6px}
 #toast{max-width:75%;pointer-events:none}
 @media(max-width:1270px){header{gap:7px;padding:0 15px}.brand{font-size:18px}header .btn{padding:9px 10px}#finder{margin-left:3px}#finder input{width:137px}#status{font-size:12px}}
+/* Filters and the article reader */
+.chips{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.chip{min-height:30px;padding:3px 11px;gap:6px;font-size:13px;font-weight:500;border:1px solid #5b6f92;border-radius:15px;color:#d5e2f7;background:#142036}
+.chip .n{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.chip[aria-pressed=true],.tag[aria-pressed=true]{background:#17474b;border-color:var(--blue);color:#b9fff2;font-weight:700}
+.chip[aria-pressed=true] .n{color:inherit}
+#facets:not(:empty){margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.facet{display:grid;grid-template-columns:36px minmax(0,1fr);gap:8px;margin-bottom:10px}
+.facet>b{font-size:12px;line-height:30px;color:var(--muted)}
+.facet .text{color:var(--blue)}
+.facet-actions{flex-wrap:wrap}
+.facet-actions small{color:var(--ink);overflow-wrap:anywhere}
+.facet-actions .text{color:var(--blue)}
+#tag-list{max-height:44vh;overflow:auto;margin-top:12px;padding:4px}
+.lead{white-space:pre-line}
+.outline{margin:0}
+.outline dt{font-size:14px;font-weight:700;color:#8ef3df;margin-top:12px}
+.outline dd{margin:2px 0 0;font-size:14px;line-height:1.8;color:#d3dff2;overflow-wrap:anywhere;white-space:pre-line}
+.detail-tags{margin-top:12px}
+.ribbon{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#close-reader{display:none}
+.body .source-link{display:inline-flex;align-items:center;gap:8px;width:auto;border-radius:8px}
+.research-title{gap:7px;color:#d8caff}
+.body h5{font-size:14px;margin:8px 0}
 /* Night theme */
 :root{color-scheme:dark;--ink:#edf4ff;--muted:#9aabc6;--line:#24324b;--blue:#58ead9;--tint:#173844;--purple:#c3a8ff}
 body{background:radial-gradient(ellipse 68% 45% at 65% 0,#17224370,transparent),#080e1b;min-height:100vh}
@@ -132,7 +156,7 @@ dialog:has(.calendar){width:510px;padding:20px}
 .calendar .filled small{color:var(--blue);font-weight:700}
 .calendar .current{border-style:dashed;border-color:#bd9afa}
 .calendar small{font-size:12px}
-.calendar .result{font-size:11px;color:var(--muted);line-height:1.4}
+.calendar .result{font-size:12px;color:var(--muted);line-height:1.4}
 .result.ok{color:var(--blue)}
 .result.warn{color:#ffbc72}
 .result.bad{color:#ff949e}
@@ -168,16 +192,13 @@ article .reason{color:#70d8c6;font-size:12px}
 .source,.refs a{color:#dce9ff}
 .meta svg[viewBox="0 0 24 24"] path[fill="#141820"],nav path[fill="#141820"]{fill:white}
 .text,.square,.star{color:#abbad6}
-.tag{color:#a8c9eb;background:#20304a;font-size:11px;padding:3px 9px}
+.tag{color:#a8c9eb;background:#20304a;font-size:12px;padding:3px 9px;min-height:26px}
 .invest{color:#cfbaff;background:#2b2650}.invest:hover{background:#443277;color:white}
 .star.on .icon{fill:#ffd077;stroke:#ffc45e;filter:drop-shadow(0 0 6px #fab23648);animation:pop .45s}
 .actions{margin-top:10px}
 #detail{background:linear-gradient(170deg,#1f2142,#11192c 35%);border-color:#353456;top:95px;max-height:calc(100vh - 116px);scrollbar-width:thin;scrollbar-color:#55517a transparent}
 .ribbon{background:linear-gradient(110deg,#2c2455,#20234b);border-color:#443b6c;color:#e1d9ff}
 .ribbon .icon{color:#ba9aff;filter:drop-shadow(0 0 6px #c1a3ff)}
-.wave{color:#c492ff;mask-image:linear-gradient(90deg,transparent,black)}
-.wave path{animation:float 4s ease-in-out infinite alternate}
-.wave path:nth-child(even){animation-delay:-2s}
 .rule,#detail .entry+.entry{border-color:#29344c}
 .body{padding:17px 20px;animation:rise .35s ease-out}
 .body h3{font-size:16px;margin:8px 0}
@@ -196,14 +217,6 @@ article .reason{color:#70d8c6;font-size:12px}
 .body .note{font-size:12px}
 .body label{color:#d8caff;margin-bottom:6px}
 #context:not(:empty),.hint{background:#13243a;border:1px solid #233956;color:#a3d5fa}
-#context.signal:not(:empty){padding:0;background:radial-gradient(ellipse at 93% 67%,#413881b0,transparent 60%),linear-gradient(115deg,#102838,#111b37);position:relative;overflow:hidden;min-height:122px;border-color:#2b4459}
-.signal canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.signal .insight{padding:17px 21px;position:relative;max-width:80%;text-shadow:0 1px 7px #071625}
-.insight strong{font-size:19px;line-height:1.5;display:block;color:#f4f6ff;margin:5px 0 7px}
-.insight .kicker{font-size:11px;letter-spacing:1.7px;color:#71ecdc;font-weight:700}
-.insight .kicker:before{content:"";display:inline-block;width:15px;height:2px;background:#55e2ca;vertical-align:middle;margin-right:9px}
-.insight button{font-size:12px;color:#84dbd5}
-.insight button:hover{background:transparent;color:white}
 #digest:not(:empty){margin-bottom:15px;border:1px solid var(--line);border-radius:10px;padding:13px 16px;background:#111e31}
 .stored-digest{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
 .stored-digest details{border-bottom:1px solid var(--line);padding:8px 0}
@@ -218,7 +231,8 @@ dialog:has(#digest-exclusions){width:560px;max-height:84vh}
 #digest-exclusions li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 #digest-exclusions small{display:block;color:var(--muted);margin-bottom:3px}
 #digest p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px;line-height:1.85}
-.morning-bar{margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.morning-bar{margin-bottom:8px}
+#digest .btn{padding:6px 12px}
 #modal:has(#morning-list){width:700px;max-height:88vh}
 #morning-list .row{margin-top:4px;flex-wrap:wrap}
 #morning-list label{flex:1;min-width:110px;font-size:13px;margin-top:0}
@@ -327,9 +341,8 @@ dialog::backdrop{backdrop-filter:blur(8px);background:#040918a1}
 @keyframes scan{from{left:-30%}to{left:100%}}
 @keyframes pulse{50%{opacity:.6;transform:scale(.72)}}
 @keyframes grow{from{transform:scaleX(0)}}
-@keyframes float{to{transform:translateY(6px)}}
 @keyframes pop{50%{transform:scale(1.32) rotate(12deg)}}
-@media(max-width:1250px){main{margin-left:176px;grid-template-columns:minmax(0,1fr) 328px;padding:20px 16px;gap:16px}aside{width:176px;padding-inline:9px}.toolbar h1{font-size:19px}article{padding-inline:15px}header{gap:6px;padding-inline:12px}.brand{font-size:17px}.tag:nth-child(2){display:none}.insight strong{font-size:16px}}
+@media(max-width:1250px){main{margin-left:176px;grid-template-columns:minmax(0,1fr) 328px;padding:20px 16px;gap:16px}aside{width:176px;padding-inline:9px}.toolbar h1{font-size:19px}article{padding-inline:15px}header{gap:6px;padding-inline:12px}.brand{font-size:17px}}
 aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 #sources button{overflow-wrap:anywhere;padding-block:7px}
 #sources .domain{min-width:0;text-align:left}
@@ -337,7 +350,10 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 @media(max-width:1080px){
  header{position:relative;flex-wrap:wrap;height:auto;padding-block:10px}
  aside{position:static;width:auto;flex-direction:row;flex-wrap:wrap;gap:6px;padding:6px 12px}
- aside nav,aside footer{display:flex;flex-wrap:wrap;gap:4px}
+ aside nav{display:flex;gap:4px;width:100%;overflow-x:auto;scrollbar-width:thin}
+ aside nav button{flex:none}
+ #sources .domain{white-space:nowrap}
+ aside footer{display:flex;flex-wrap:wrap;gap:4px}
  aside button{width:auto;padding:7px 9px}
  aside .label,footer small{display:none}
  aside footer{margin:0;padding:0}
@@ -347,6 +363,14 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 @media(max-width:840px){
  main{grid-template-columns:minmax(0,1fr)}
  #detail{position:static;max-height:none}
+ #detail:not(.open,.chats){display:none}
+ #detail.open{position:fixed;inset:0;align-self:stretch;z-index:4;border:0;border-radius:0;overflow-y:auto;overscroll-behavior:contain}
+ body:has(#detail.open){overflow:hidden}
+ #detail.open .ribbon{position:sticky;top:0;z-index:1}
+ #detail.open #close-reader{display:inline-flex}
+ .chips{flex-wrap:nowrap;overflow-x:auto;padding:4px;margin:-4px;scrollbar-width:thin}
+ .chips>*{flex:none}
+ #tag-list,.detail-tags{flex-wrap:wrap}
  #finder{max-width:100%;margin:0}
  #finder input{min-width:0}
 }
@@ -385,7 +409,7 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
  </select>
 </label>
 <div id="dates"></div></div>
-<div id="period-bar"></div><div id="candidates"></div>
+<div id="period-bar"></div><div id="facets" role="group" aria-label="用途とタグの絞り込み"></div><div id="candidates"></div>
 <div id="context"></div><div id="digest" aria-live="polite"></div>
 <div id="ask-panel" hidden>
  <div class="row"><b id="ask-heading">新しい質問</b><span class="fill"></span>
@@ -402,7 +426,7 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
  <p id="ask-info" aria-live="polite"></p>
  <div class="row"><small id="ask-hint"></small><span class="fill"></span><button class="btn primary" data-act="ask-review">送信内容を確認</button></div>
 </div>
-<div id="list"></div></section><section id="detail" aria-label="深掘り調査"></section>
+<div id="list"></div></section><section id="detail" aria-label="記事の詳細"></section>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog><div id="toast" role="status"></div>
 <script>
@@ -442,6 +466,11 @@ const data=[
     "title": "CSSのコンテナクエリで、再利用しやすいUIを作る",
     "purposes": ["実装の工夫"],
     "summary": "カードを置いた領域の幅に応じてレイアウトを切り替える方法を紹介。サイドバーでもメイン領域でも、同じコンポーネントを使い回せます。",
+    "outline": [
+      {"heading": "背景", "body": "画面幅だけを条件にすると、同じ画面でもサイドバーに置いたカードは横並びのまま潰れます。配置先ごとに別のクラスを用意すると、修正する箇所が増えます。"},
+      {"heading": "方法", "body": "カードの親要素にcontainer-type: inline-sizeを指定し、@containerで親の幅を条件にします。400px未満では縦並び、400px以上では画像と文章を横に並べる例です。"},
+      {"heading": "注意点", "body": "条件に使えるのは祖先のコンテナの幅です。カード自身の幅は参照できないため、囲む要素を1つ用意します。"}
+    ],
     "tags": [
       "CSS",
       "フロントエンド",
@@ -472,6 +501,11 @@ const data=[
     "time": "09:12",
     "title": "PostgreSQLの遅いクエリをEXPLAINで読み解く",
     "summary": "検索に時間がかかる原因を、実行計画から絞り込みます。推定行数と実際の行数を比較し、インデックスを追加する前に確認したい点を整理しています。",
+    "outline": [
+      {"heading": "見る順番", "body": "まず最も時間のかかる手順を探し、次に推定行数と実際の行数の差を比べます。差が大きい場合は、統計情報が古い可能性を先に確かめます。"},
+      {"heading": "インデックスの判断", "body": "絞り込んだ後に残る行が少ない検索では効果を見込めます。多くの行を読む検索では、全件を順に読むほうが速いことがあります。"},
+      {"heading": "注意点", "body": "ANALYZEを付けると文を実際に実行します。更新を伴う文は、トランザクション内で試してから取り消します。"}
+    ],
     "tags": [
       "PostgreSQL",
       "SQL"
@@ -788,6 +822,76 @@ function box(title,content,confirm='',label='決定'){
 function link(url,label,cls='text'){
  return '<a class="'+cls+'" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+ico('out')+'</a>'
 }
+const purposeNames=['実装の工夫','活用事例','比較検証','ツール紹介','入門解説','精度改善','公式発表']
+const facetModes=new Set(['feed','all','star','spark','search'])
+const topTags=10,listedTags=200
+let tagFilter=new Map(),purposeFilter=''
+function clearFacets(){tagFilter=new Map();purposeFilter=''}
+function hasFacets(){return Boolean(purposeFilter||tagFilter.size)}
+function facetLabel(){return [purposeFilter,...tagFilter.values()].filter(Boolean).join('・')}
+// Legacy articles keep purposes in tags, so show those names only as purposes.
+function purposesOf(x){return x.purposes??x.tags.filter(t=>purposeNames.includes(t))}
+function topicTags(x){
+ const tags=new Map()
+ for(const raw of x.tags){
+  const label=raw.trim(),key=label.toLowerCase()
+  if(key&&!purposeNames.includes(label)&&!tags.has(key))tags.set(key,label)
+ }
+ return tags
+}
+function facetMatches(x,purpose){
+ if(purpose&&!purposesOf(x).includes(purpose))return false
+ if(!tagFilter.size)return true
+ const tags=topicTags(x)
+ return [...tagFilter.keys()].every(key=>tags.has(key))
+}
+function tagCounts(items){
+ const counts=new Map()
+ for(const x of items)for(const [key,label] of topicTags(x)){
+  const entry=counts.get(key)||{key,label,count:0}
+  entry.count++
+  counts.set(key,entry)
+ }
+ return [...counts.values()].sort((a,b)=>b.count-a.count||a.key.localeCompare(b.key,'ja'))
+}
+function tagButton({key,label,count},cl='chip'){
+ const on=tagFilter.has(key)
+ return btn('tag',esc(label)+(count===undefined?'':'<span class="n">'+count+'</span>')+(on?'<span aria-hidden="true">×</span>':''),'',cl,
+  'data-tag="'+esc(key)+'" data-label="'+esc(label)+'" aria-pressed="'+on+'"')
+}
+function facetBar(list){
+ if(!facetModes.has(mode))return ''
+ const pool=base('').filter(visible)
+ const purposes=purposeNames.map(name=>({name,count:pool.filter(x=>purposesOf(x).includes(name)).length}))
+  .filter(({name,count})=>count||name===purposeFilter)
+ const counts=tagCounts(list)
+ if(!hasFacets()&&!purposes.length&&!counts.length)return ''
+ const chosenTags=[...tagFilter].map(([key,label])=>({key,label,count:list.length}))
+ const others=counts.filter(({key})=>!tagFilter.has(key))
+ const rest=others.length-topTags
+ const row=(label,chips)=>'<div class="facet"><b>'+label+'</b><div class="chips">'+chips+'</div></div>'
+ return (purposes.length?row('用途',purposes.map(({name,count})=>btn('purpose',name+'<span class="n">'+count+'</span>','','chip',
+   'data-purpose="'+name+'" aria-pressed="'+(name===purposeFilter)+'"')).join('')):'')+
+  row('タグ',[...chosenTags,...others.slice(0,topTags)].map(entry=>tagButton(entry)).join('')+
+   (rest>0?btn('more-tags','ほか'+rest+'種類から探す','','text','aria-haspopup="dialog"'):'')||'<small>候補はありません</small>')+
+  (hasFacets()||mode==='all'?'<div class="row facet-actions"><small role="status">'+(hasFacets()?esc(facetLabel())+'で絞り込み中':'絞り込みなし')+'</small><span class="fill"></span>'+
+   (mode==='feed'?btn('all-days','全期間で見る','cal','text'):mode==='all'?btn('one-day',date?dateLabel(date)+'に戻る':'日別の一覧に戻る','left','text'):'')+
+   (hasFacets()?btn('clear-facets','絞り込みを解除','','text'):'')+'</div>':'')
+}
+function tagDialog(){
+ const others=tagCounts(base().filter(visible)).filter(({key})=>!tagFilter.has(key))
+ box('タグを探す','<label for="tag-term">タグ名の一部</label><input id="tag-term" type="search" maxlength="42" placeholder="例：python">'+
+  '<p class="note" id="tag-info" role="status"></p><div class="chips" id="tag-list"></div>')
+ function draw(){
+  const term=$('tag-term').value.trim().toLowerCase()
+  const found=others.filter(({key})=>key.includes(term))
+  $('tag-info').textContent=found.length?found.length+'種類'+(found.length>listedTags?'（件数の多い'+listedTags+'種類を表示）':''):'一致するタグはありません。別の語で探してください。'
+  $('tag-list').innerHTML=found.slice(0,listedTags).map(entry=>tagButton(entry)).join('')
+ }
+ $('tag-term').oninput=draw
+ draw()
+ $('tag-term').focus()
+}
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
 function postingInfo(value){
  const match=value?.trim().match(/^(\d{4}-\d\d-\d\d)(?:[T ]([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?(?:\.\d+)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/)
@@ -825,7 +929,8 @@ function inPeriod(x,first,last,by=basis){
  return day&&(!first||day>=first)&&(!last||day<=last)
 }
 function heldForLimit(x){return x.summaryHold==='limit'||x.summaryHold==='updated'}
-function feedMatches(x){
+function feedMatches(x,purpose=purposeFilter){
+ if(!facetMatches(x,purpose))return false
  const filter=$('summary-filter').value
  if(filter==='excerpt')return x.excerpt===true&&hasSummary(x)
  if(filter==='hold')return heldForLimit(x)
@@ -951,7 +1056,7 @@ function calendar(month){
   cells.push(btn(picking?'pick-day':'jump',Number(day.slice(-2))+'<small>'+n+'件</small>'+status,'',(n?'filled ':'')+(current?'current':''),
    'data-day="'+day+'" aria-label="'+esc(label)+'" aria-pressed="'+selected+'" '+(day>limit?'disabled':'')))
  }
- const scope=(source||'全取得元')+(mode==='feed'&&$('summary-filter').value?'・'+$('summary-filter').selectedOptions[0].textContent:'')
+ const scope=(source||'全取得元')+(mode==='feed'&&$('summary-filter').value?'・'+$('summary-filter').selectedOptions[0].textContent:'')+(mode==='feed'&&hasFacets()?'・'+facetLabel():'')
  const actions=picking?
   '<div class="calendar-actions">'+btn('cancel-pick','一覧に戻る','','text')+
    (firstPick?btn('review-period',lastPick?'この期間の取得条件を確認':'この日の取得条件を確認','','btn primary'):'')+'</div>'+
@@ -1001,10 +1106,19 @@ function preferPosted(previous,candidate){
 }
 function meta(x){
  const posted=postedLabel(x.posted)
+ const parts=[x.user,x.members?'':posted?'投稿 '+posted:'投稿日時不明',
+  (x.members?'調査':x.pending?'検索':'初回取得')+' '+x.date+' '+x.time,x.excerpt?'抜粋のみ':'']
  return '<span class="source">'+(sites.includes(x.s)?logo(x.s):'')+esc(x.s)+'</span>'+
-  (x.user?' · '+esc(x.user):'')+' · '+(x.members?'調査':x.pending?'検索':'初回取得')+' '+esc(x.date)+' '+esc(x.time)+
-  (x.excerpt?' · 抜粋':'')+
-  (x.members?'':posted?' · 投稿 '+esc(posted):' · 投稿日時不明')
+  parts.filter(Boolean).map(part=>'<span>'+esc(part)+'</span>').join('')
+}
+function cardMeta(x){
+ const posting=postingInfo(x.posted)
+ const posted=posting?.local?.slice(5,16).replace('-','/')||posting?.label
+ const acquired=esc(x.date.slice(5).replace('-','/'))+' '+esc(x.time)
+ return '<span class="source">'+(sites.includes(x.s)?logo(x.s):'')+esc(x.s)+'</span>'+(x.user?'<span>'+esc(x.user)+'</span>':'')+
+  '<span>'+(x.members?'調査 '+acquired:posted?'投稿 '+esc(posted):'投稿日時不明')+'</span>'+
+  (!x.members&&(basis==='acquired'||!posted)?'<span>'+(x.pending?'検索':'初回取得')+' '+acquired+'</span>':'')+
+  (x.excerpt?'<span>抜粋のみ</span>':'')
 }
 function visible(x){return !source||x.s===source}
 function hasSummary(x){return Boolean(x.summary?.trim())&&!x.summaryFailed&&!x.summaryHold}
@@ -1013,16 +1127,18 @@ function summaryStatus(x){
  if(!x.text?.trim())return 'missing'
  return x.summaryFailed?'failed':'unsummarized'
 }
-function base(){
+function base(purpose=purposeFilter){
+ const narrowed=items=>items.filter(x=>facetMatches(x,purpose))
  if(mode==='ask')return askItems($('ask-from').value,$('ask-to').value)
- if(mode==='star')return state.items.filter(x=>x.star)
- if(mode==='spark')return state.items.filter(x=>x.history.length)
- if(mode==='search')return results
+ if(mode==='star')return narrowed(state.items.filter(x=>x.star))
+ if(mode==='spark')return narrowed(state.items.filter(x=>x.history.length))
+ if(mode==='search')return narrowed(results)
+ if(mode==='all')return narrowed(state.items.filter(x=>!x.members))
  if(mode==='trend'){
   const first=shift(date,1-period)
   return state.items.filter(x=>!x.members&&inPeriod(x,first,date))
  }
- return state.items.filter(x=>!x.members&&articleDay(x)===date&&feedMatches(x))
+ return state.items.filter(x=>!x.members&&articleDay(x)===date&&feedMatches(x,purpose))
 }
 let latestDay=currentDay()
 function navigation(){
@@ -1031,7 +1147,7 @@ function navigation(){
  const entries=base()
  const sources=filterSites()
  if(!sources.includes(source))source=''
- $('nav').innerHTML=Object.entries(navNames).map(([id,name])=>btn('mode-'+id,name,id,mode===id?'active':'')).join('')
+ $('nav').innerHTML=Object.entries(navNames).map(([id,name])=>btn('mode-'+id,name,id,mode===id||(mode==='all'&&id==='feed')?'active':'')).join('')
  $('sources').innerHTML=sources.map((s,i)=>btn('site-'+i,(logos[s]?logo(s):ico('layers'))+
   '<span class="domain">'+esc(s||'すべて')+'</span>'+
   '<span>'+entries.filter(x=>!s||s===x.s).length+'</span>','',s===source?'active':'')).join('')
@@ -1040,7 +1156,7 @@ function navigation(){
   square('prev','left','前日','',date?'':'disabled')+btn('days',date?dateLabel(date):'日付を選択','cal','')+
   square('next','right','翌日','',!date||date>=currentDay()?'disabled':'')+'</div>':''
  dateControls()
- $('title').textContent=mode==='feed'?(date?'フィード':'投稿時刻不明'):navNames[mode]||'検索結果'
+ $('title').textContent=mode==='feed'?(date?'フィード':'投稿時刻不明'):mode==='all'?'全期間':navNames[mode]||'検索結果'
  updateStatus()
  $('count').textContent=mode==='ask'?'':entries.filter(visible).length+'件'
 }
@@ -1183,6 +1299,7 @@ function mergeImports(entries){
    delete item.summaryHold
    item.summary=''
    item.purposes=[]
+   delete item.outline
    item.summaryFailed=false
    targets.push(item)
   }
@@ -2082,12 +2199,13 @@ function card(x,rank){
  const badge=x.saved.length?'<small>'+esc(x.saved.join('・'))+'</small>':''
  const reason=rank?.matched||[]
  const action=x.history.length?btn('show','調査結果','spark','text invest'):btn('research','調査する','spark','text invest')
+ const tags=Array.from(topicTags(x),([key,label])=>({key,label}))
  return '<article tabindex="0" data-key="'+x.key+'" class="'+(active===x.key?'selected':'')+'">'+
-  '<div class="row meta">'+meta(x)+badge+'<span class="fill"></span>'+
+  '<div class="row meta">'+cardMeta(x)+badge+'<span class="fill"></span>'+
   (x.members?'':square('star','star',marked,'star'+(x.star?' on':''),'aria-pressed="'+Boolean(x.star)+'"'))+'</div>'+
-  '<h2>'+esc(x.title)+'</h2><p>'+esc(summaryLabel(x))+'</p>'+
+  '<h2>'+esc(x.title)+'</h2><p class="lead">'+esc(summaryLabel(x))+'</p>'+
   (reason.length?'<p class="reason">おすすめの理由　'+esc(reason.join('・'))+'</p>':'')+
-  '<div class="row actions">'+x.tags.slice(0,2).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+
+  '<div class="row actions">'+tags.slice(0,5).map(entry=>tagButton(entry,'tag')).join('')+
   '<span class="fill"></span>'+(x.members?'':x.example?btn('original','原文例','out','text'):link(x.url,'原文'))+
   action+square('options','more','その他の操作')+'</div></article>'
 }
@@ -2193,7 +2311,7 @@ async function find(){
  results=found.filter(isNewOrStored)
  query=term
  notice=(remote?'新着　':'取得済み　')+term+'　'+info
- mode='search';source='';active=null
+ mode='search';source='';active=null;clearFacets()
  window.scrollTo(0,0)
 }
 function isNewOrStored(x){return !state.removed.includes(x.key)}
@@ -2410,7 +2528,7 @@ function morningBox(){
   btn('morning-all','この日の全件一覧を見る')+'</div>')
 }
 function digestView(picks){
- if(mode!=='feed'||!date)return ''
+ if(mode!=='feed'||!date||hasFacets())return ''
  const {ready,excluded,label,total}=digestInput(date)
  const pub=ready.filter(x=>x.publicSummary)
  const saved=savedDigest('public',pub)+savedDigest('all',ready)
@@ -2599,15 +2717,19 @@ function render(keepKey){
  $('sources').hidden=false
  $('sources').previousElementSibling.hidden=false
  $('ask-panel').hidden=mode!=='ask'
- $('detail').setAttribute('aria-label',mode==='ask'?'会話履歴':'深掘り調査')
+ $('detail').setAttribute('aria-label',mode==='ask'?'会話履歴':'記事の詳細')
+ $('detail').classList.toggle('chats',mode==='ask')
  if(mode==='ask'){
   $('context').innerHTML=''
   $('digest').innerHTML=''
+  $('facets').innerHTML=''
+  detailKey=null
   return renderChats()
  }
  const terms=preferenceGroups(state.settings,state.items).flat()
  const entries=base().filter(visible)
  const {list,picks,ranks}=mode==='feed'?rankFeedAndPickArticles(entries,terms):{list:entries,picks:[]}
+ if(mode==='all')list.sort((a,b)=>(postingInfo(b.posted)?.local||b.date).localeCompare(postingInfo(a.posted)?.local||a.date))
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
  if(keepKey===active&&active)cardLimit=Math.max(cardLimit,list.findIndex(x=>x.key===active)+1)
  const shown=list.slice(0,cardLimit)
@@ -2617,12 +2739,12 @@ function render(keepKey){
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
   '<small>前期 '+esc(periodLabel(shift(date,1-2*period),shift(date,-period)))+'</small></div>':
   mode==='search'?esc(notice):''
- $('context').classList.toggle('signal',mode==='feed'&&!!date)
- if(mode==='feed'&&date)insight(list,terms,ranks)
+ $('facets').innerHTML=facetBar(list)
  $('digest').innerHTML=digestView(picks)
  $('list').innerHTML=(mode==='trend'?trendView(list):shown.map(x=>card(x,ranks?.get(x))).join('')+
   (list.length>cardLimit?btn('more-cards','さらに表示（残り'+(list.length-cardLimit)+'件）'):'' ))||
   '<div class="empty"><b>'+(mode==='feed'&&!date?'該当する保存済みの記事はありません':'表示できる項目がありません')+'</b>'+
+  (hasFacets()?'<p>'+esc(facetLabel())+'に合う記事がありません。</p>'+btn('clear-facets','用途とタグの絞り込みを解除','','btn')+' ':'')+
   (mode==='feed'&&$('summary-filter').value?
    '<p>日付と取得元を変えずに、要約状態を「すべて」に戻せます。</p>'+btn('clear-summary-filter','要約状態の絞り込みを解除','','btn'):
    '<p>取得元・日付・検索条件を変えてください。</p>'+btn('settings','取得設定','settings')+' '+btn('import','保存情報を取込','import'))+'</div>'
@@ -2630,7 +2752,6 @@ function render(keepKey){
 }
 
 let previewItem=null,chosen=null
-const waves=Array.from({length:18},(_,i)=>'<path d="M0 '+(79+i*2)+' C70 '+(88-i*4)+' 95 '+(-49+i*5)+' 205 '+(26+i*3)+'" stroke="currentColor" opacity=".4" stroke-width=".9" fill="none"/>').join('')
 function urlBox(value=''){
  box('URLから確認','<p>公開記事のURLを入力してください。ログイン情報や秘密のリンクを含めないでください。</p>'+
   '<label>記事・投稿のURL<input id="url" type="url" value="'+esc(value)+'" placeholder="https://…"></label>'+
@@ -2713,7 +2834,7 @@ async function research(x){
    loadState(await api('history',{item:{...x,history:[]},entry,settings:state.settings}))
   }finally{savingHistory=false}
  }
- mode='spark';source='';active=x.key
+ mode='spark';source='';active=x.key;clearFacets();detailKey=null
  window.scrollTo(0,0)
  toast('履歴に追加しました')
 }
@@ -2742,34 +2863,66 @@ function rankReasons({excluded,reading,added,inferred,feedback}){
  return '<div class="rank-reasons"><b>現在のおすすめ順</b><div>'+(lines.join('<br>')||'通常順')+'</div>'+
   btn('settings','取得設定を見直す','settings','text','data-field="'+target+'"')+'</div>'
 }
+let detailKey=null,reading=false
+// On narrow screens the article opens over the list and closes back to the same card.
+function setReader(open){
+ reading=open
+ $('detail').classList.toggle('open',open)
+ for(const panel of document.querySelectorAll('body > header, body > aside, main > section:first-child'))panel.inert=open
+}
+const narrow=matchMedia('(max-width:840px)')
+narrow.onchange=()=>{if(!narrow.matches)closeReader()}
+function openReader(){
+ if(!narrow.matches||mode==='ask')return
+ setReader(true)
+ $('close-reader')?.focus()
+}
+function closeReader(){if(reading)setReader(false)}
+function outlineView(x){
+ if(x.outline?.length)return '<h4>詳しい要約</h4><dl class="outline">'+x.outline.map(({heading,body})=>
+  '<dt>'+esc(heading)+'</dt><dd>'+esc(body)+'</dd>').join('')+'</dl>'
+ if(x.pending||x.members||!hasSummary(x)||!x.text?.trim())return ''
+ if(x.outline)return '<p class="note">詳しい要約はありません。本文が短いときは作られません。</p>'
+ return btn('outline','詳しい要約を作る','layers')+
+  '<p class="note">'+(demo?'デモでは調査の例から作ります。':'保存済みの'+(x.excerpt?'抜粋':'本文')+'をClaudeに送ります。今の要約とタグは変わりません。')+'</p>'
+}
+function historyView(x){
+ if(!x.history.length)return '<p>この記事についてWeb全体を調べて、根拠のある回答と出典を残します。</p>'
+ return x.history.map((h,i)=>'<div class="entry"><small>'+esc(h.stamp)+'　'+(i?'追加調査':'調査結果')+
+  '</small><h5>'+esc(h.question)+'</h5>'+(h.keywords?'<small>検索語　'+esc(h.keywords)+'</small>':'')+
+  (h.notice?'<p class="note">'+esc(h.notice)+'</p>':'')+
+  h.points.map(reference).join('')+'</div>').join('')
+}
+function articleView(x,rank){
+ const tags=Array.from(topicTags(x),([key,label])=>tagButton({key,label},'tag')).join('')
+ const purposes=purposesOf(x)
+ const members=(x.members||[]).map(k=>state.items.find(y=>y.key===k)).filter(Boolean)
+ return '<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'+
+  (x.members?members.map(y=>link(y.url,y.title)).join('<br>'):
+   link(x.url,x.example?'参考リンク':'原文を開く','btn source-link')+'<h4>要約</h4><p class="lead">'+esc(summaryLabel(x))+'</p>')+
+  outlineView(x)+
+  (purposes.length?'<p class="note">用途　'+purposes.map(esc).join('・')+'</p>':'')+
+  (tags?'<div class="chips detail-tags">'+tags+'</div>':'')+
+  (x.sources?.length?'<p class="note">'+x.sources.map(esc).join('<br>')+'</p>':'')+
+  (rank?'<details><summary>おすすめ順の理由</summary>'+rankReasons(rank)+'</details>':'')+
+  (!demo&&rank?feedbackControls(x):'')+
+  '<div class="rule"></div><h4 class="row research-title">'+ico('spark')+'深掘り調査</h4>'+historyView(x)+
+  (x.pending?btn('view-url','記事を確認して追加','out','btn primary'):
+   '<label for="follow">'+(x.history.length?'追加調査を依頼':'記事について質問')+'</label>'+
+   '<textarea id="follow" rows="2" maxlength="500" placeholder="例：具体的な導入手順は？"></textarea>'+
+   btn('follow','質問を確認','spark','btn primary follow')+btn('research','質問なしで調査','spark')+
+   btn('compose','NoteDockに下書き','out'))+
+  '<p class="note">'+(demo?'デモの回答と出典はサンプルです。リンク先は外部サイトです。':'出典を開いて内容を確認してください。')+'</p>'
+}
 function detail(x,rank){
- let html='<div class="ribbon"><svg aria-hidden="true" class="wave" viewBox="0 0 200 80" preserveAspectRatio="none">'+waves+
-  '</svg><h2 class="row">'+ico('spark')+'深掘り調査</h2></div><div class="body">'
- if(!x)html+='<p>記事を選ぶか、話題やURLから調査を始めてください。</p>'
- else{
-  html+='<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'
-  if(rank)html+=rankReasons(rank)
-  if(!demo&&rank)html+=feedbackControls(x)
-  if(x.purposes?.length)html+='<p class="note">用途　'+x.purposes.map(esc).join('・')+'</p>'
-  if(x.sources?.length)html+='<p class="note">'+x.sources.map(esc).join('<br>')+'</p>'
-  if(x.members)html+=x.members.map(k=>state.items.find(y=>y.key===k)).filter(Boolean).map(y=>link(y.url,y.title)).join('<br>')
-  else html+=link(x.url,x.example?'参考リンク':'原文を開く')
-  html+='<div class="rule"></div>'
-  if(x.history.length){
-   html+=x.history.map((h,i)=>'<div class="entry"><small>'+esc(h.stamp)+'　'+(i?'追加調査':'調査結果')+
-    '</small><h4>'+esc(h.question)+'</h4>'+(h.keywords?'<small>検索語　'+esc(h.keywords)+'</small>':'')+
-    (h.notice?'<p class="note">'+esc(h.notice)+'</p>':'')+
-    h.points.map(reference).join('')+'</div>').join('')
-  }else html+='<p>この記事についてWeb全体を調べて、根拠のある回答と出典を残します。</p>'
-  if(x.pending)html+=btn('view-url','記事を確認して追加','out','btn primary')
-  else html+='<label for="follow">'+(x.history.length?'追加調査を依頼':'記事について質問')+'</label>'+
-    '<textarea id="follow" rows="2" maxlength="500" placeholder="例：具体的な導入手順は？"></textarea>'+
-    btn('follow','質問を確認','spark','btn primary follow')+btn('research','質問なしで調査','spark')
-  if(!x.pending)html+=btn('compose','NoteDockに下書き','out')
-  html+='<p class="note">'+(demo?'デモの回答と出典はサンプルです。リンク先は外部サイトです。':'出典を開いて内容を確認してください。')+'</p>'
- }
- $('detail').innerHTML=html+'</div>'
- $('detail').scrollTop=0
+ const same=Boolean(x)&&detailKey===x.key
+ const draft=same?$('follow')?.value:''
+ $('detail').innerHTML='<div class="ribbon"><h2>記事の詳細</h2>'+
+  '<button class="btn" id="close-reader" data-act="close-reader">一覧に戻る</button></div><div class="body">'+
+  (x?articleView(x,rank):'<p>記事を選ぶか、話題やURLから調査を始めてください。</p>')+'</div>'
+ if(draft&&$('follow'))$('follow').value=draft
+ if(!same)$('detail').scrollTop=0
+ detailKey=x?.key??null
 }
 
 function options(x){
@@ -2783,6 +2936,8 @@ function options(x){
 function changeView(next){
  cardLimit=100
  $('summary-filter').value=''
+ clearFacets()
+ closeReader()
  const compare=['feed','trend'].includes(mode)&&['feed','trend'].includes(next)
  if(!compare)source=''
  if(!compare||!date)date=currentDay()
@@ -3218,6 +3373,32 @@ async function action(act,x,b){
  else switch(act){
  case 'more-cards':cardLimit+=100;break
  case 'clear-summary-filter':$('summary-filter').value='';break
+ case 'tag':case 'purpose':{
+  if(act==='purpose')purposeFilter=purposeFilter===b.dataset.purpose?'':b.dataset.purpose
+  else{
+   const {tag,label}=b.dataset
+   const kept=[...tagFilter].filter(([key])=>key!==tag)
+   tagFilter=new Map(tagFilter.has(tag)?kept:[...kept,[tag,label]])
+  }
+  const fromBar=Boolean(b.closest('#facets'))
+  const target=act==='tag'?['tag',b.dataset.tag]:['purpose',purposeFilter||b.dataset.purpose]
+  if(modal.open)modal.close()
+  closeReader()
+  // Topics have their own list, so a tag there opens the matching feed.
+  if(!facetModes.has(mode))mode='feed'
+  cardLimit=100
+  render()
+  if(!fromBar)window.scrollTo(0,0)
+  const chips=[...$('facets').querySelectorAll('[data-'+target[0]+']')]
+  ;(chips.find(chip=>chip.dataset[target[0]]===target[1])||chips[0])?.focus({preventScroll:true})
+  return
+ }
+ case 'more-tags':return tagDialog()
+ case 'clear-facets':clearFacets();cardLimit=100;break
+ case 'all-days':mode='all';$('summary-filter').value='';cardLimit=100;window.scrollTo(0,0);break
+ case 'one-day':mode='feed';cardLimit=100;window.scrollTo(0,0);break
+ case 'close-reader':closeReader();$('list').querySelector('.selected')?.focus();return
+ case 'outline':await createOutline(x);break
  case 'status':return statusBox()
  case 'week-today':return weeklyBox(currentDay())
  case 'weekly-date':return weeklyBox(b.value)
@@ -3240,7 +3421,7 @@ async function action(act,x,b){
   render(active)
   if(draft&&$('follow'))$('follow').value=draft
   $('list').querySelector('.selected')?.focus()
-  if(matchMedia('(max-width:840px)').matches)$('detail').scrollIntoView()
+  openReader()
   return
  }
  case 'rss-start':rssReview=null;return chooseRssDay()
@@ -3281,7 +3462,7 @@ async function action(act,x,b){
   $('list').scrollIntoView()
   if(act==='morning-show'){
    $('list').querySelector('.selected')?.focus()
-   if(matchMedia('(max-width:840px)').matches)$('detail').scrollIntoView()
+   openReader()
   }
   return
  }
@@ -3361,7 +3542,7 @@ async function action(act,x,b){
  case 'copy':await navigator.clipboard.writeText(b.dataset.url);return toast('URLをコピーしました')
  case 'options':return options(x)
  case 'confirm':return box('削除しますか？','<p>'+esc(chosen.title)+'</p>本文、星、評価、関連する調査履歴、この項目を含む日別ダイジェストとAIとの会話を削除します。再登録を防ぐ識別情報だけを残します。','delete','削除する')
- case 'delete':removeItem(chosen);modal.close();trendRoot=null;await save();toast('削除しました');break
+ case 'delete':removeItem(chosen);modal.close();closeReader();trendRoot=null;await save();toast('削除しました');break
  case 'import':return importDialog()
  case 'likes':return likesDialog()
  case 'preview-likes':return previewLikes()
@@ -3473,13 +3654,12 @@ async function action(act,x,b){
  case 'search':await find();break
  }
  render()
- if((act==='show'||act==='approve')&&matchMedia('(max-width:840px)').matches){
-  $('detail').scrollIntoView()
- }
+ if(act==='show'||act==='approve')openReader()
 }
 async function dispatch(act,x,b){
  if(failed&&act!=='close')return toast('変更を保存できません。再読み込みしてください。')
- const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','month-prev','month-next','unknown','prev','next','clear-summary-filter'].includes(act)
+ const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','month-prev','month-next','unknown','prev','next','clear-summary-filter',
+  'tag','purpose','more-tags','clear-facets','all-days','one-day','close-reader'].includes(act)
  if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
  if(busy&&!browsing&&!['close','status','options','confirm','delete','show','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
@@ -3506,6 +3686,7 @@ document.addEventListener('click',e=>{
  dispatch(button?.dataset.act||'show',item,button)
 })
 document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&reading&&!modal.open)dispatch('close-reader')
  if(e.target.matches('article[data-key]')&&['Enter',' '].includes(e.key)){
   e.preventDefault();e.target.click()
   document.querySelector('.selected')?.focus({preventScroll:true})
@@ -3535,6 +3716,7 @@ function normalizeItems(items){
   item.tags=labelList(item.tags)
   // An absent purposes field identifies legacy articles with purposes in tags.
   if(item.purposes!=null)item.purposes=labelList(item.purposes)
+  if(item.outline!=null&&!Array.isArray(item.outline))delete item.outline
   if(item.members)item.summary=topicSummary(item.members)
   else if(item.url&&item.s.includes('.'))item.s=provider(new URL(item.url))
  }
@@ -3617,8 +3799,20 @@ async function collect(scheduled,selection,checkUpdates=false){
  if(basis==='posted')date=selection.last
  toast((stopReason||'')+'追加'+added+'件、更新'+updated+'件。取得状況から内訳を確認できます。')
 }
+// Keep the saved summary, tags and public status. Only the missing outline is stored.
+async function createOutline(x){
+ progress('詳しい要約を作成中…')
+ const result=demo?{outline:sampleOutline(x)}:await api('summarize',{text:x.text,version,site:x.s})
+ if(!present(x))return
+ if(result.failure)throw Error(result.failure)
+ if(!Array.isArray(result.outline))throw Error('詳しい要約を受け取れませんでした。もう一度お試しください。続く場合はアプリを再起動してください。')
+ x.outline=result.outline
+ await save()
+ toast(x.outline.length?'詳しい要約を作成しました':'本文が短いため、詳しい要約は作られませんでした')
+}
+function sampleOutline(x){return x.points.map(({name,text})=>({heading:name,body:text}))}
 async function updateSummary(x){
- const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags}:await api('summarize',{text:x.text,version,site:x.s})
+ const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags,purposes:x.purposes,outline:sampleOutline(x)}:await api('summarize',{text:x.text,version,site:x.s})
  if(!present(x))return result
  delete x.publicSummary
  delete x.summaryHold
@@ -3627,6 +3821,8 @@ async function updateSummary(x){
  }else{
   x.summary=result.summary
   x.purposes=result.purposes||[]
+  if(Array.isArray(result.outline))x.outline=result.outline
+  else delete x.outline
   x.tags=[...new Set([...x.tags,...result.tags])]
   x.summaryFailed=false
  }
@@ -3673,7 +3869,7 @@ async function refreshDaily(){
   const data=await api('load')
   if(version!==before||busy||modal.open||editingQuestion())return
   loadState(data)
-  if(mode!=='feed')changeView('feed')
+  if(!['feed','all'].includes(mode))changeView('feed')
   render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}
@@ -3704,51 +3900,5 @@ async function postDraft(){
  modal.close()
  toast(demo?'デモのため実際の送信は行っていません':'NoteDockに下書きを保存しました')
 }
-
-function insight(list,terms,ranks){
- const top=grouped(list)[0]
- const heading=top?esc(top[0].toUpperCase())+'に関する記事が'+top[1].length+'件':'興味のある技術を登録しよう'
- const target=top?'mode-trend':'settings'
- const intro=state.reading?'おすすめ順　読む順番の指定を反映中':
-  list.some(x=>ranks.get(x).feedback)?'おすすめ順　記事の評価を反映中':
-  terms.length?'おすすめ順　'+esc(terms.slice(0,3).join(' / ')):'新着順'
- $('context').innerHTML='<canvas aria-hidden="true"></canvas><div class="insight"><div class="kicker">FEED INSIGHTS</div><strong>'+
- heading+'</strong>'+btn(target,top?'話題の傾向を見る':'取得条件を設定','','')+'　'+intro+'</div>'
- animateSignal($('context').querySelector('canvas'))
-}
-function animateSignal(canvas){
- const ctx=canvas.getContext('2d'),motion=matchMedia('(prefers-reduced-motion: reduce)')
- let last=-100
- function draw(ms){
-  if(!canvas.isConnected)return
-  if(!motion.matches)requestAnimationFrame(draw)
-  if(document.hidden||ms-last<32)return
-  last=ms
-  const w=canvas.offsetWidth,h=canvas.offsetHeight,t=ms/1700
-  if(canvas.width!==w*2||canvas.height!==h*2){canvas.width=w*2;canvas.height=h*2}
-  ctx.setTransform(2,0,0,2,0,0)
-  ctx.clearRect(0,0,w,h)
-  for(let i=0;i<32;i++){
-   const gradient=ctx.createLinearGradient(w*.33,0,w,0)
-   gradient.addColorStop(0,'transparent')
-   gradient.addColorStop(.55,'rgba(71,239,223,.48)')
-   gradient.addColorStop(1,'rgba(164,126,255,.66)')
-   ctx.strokeStyle=gradient;ctx.lineWidth=.85
-   ctx.beginPath()
-   for(let x=w*.33;x<=w+3;x+=3){
-    const u=x/w
-    const y=h*(.66-.16*u)+Math.cos(u*12+t+i*.088)*h*.26+
-      Math.sin(u*9-t*.7+i*.052)*h*.13+(i-15)*1.37
-    ctx.lineTo(x,y)
-    if((x|0)%47===0&&i%6===0){
-      ctx.fillStyle='rgba(173,240,255,.7)';ctx.fillRect(x,y,1.7,1.7)
-    }
-   }
-   ctx.stroke()
-  }
- }
- draw(0)
-}
-
 </script>
 </body></html>
