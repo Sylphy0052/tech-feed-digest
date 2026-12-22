@@ -2797,6 +2797,7 @@ function render(keepKey){
   $('facets').innerHTML=''
   detailKey=null
   opened=null
+  heldQuestion=null
   return renderChats()
  }
  const terms=preferenceGroups(state.settings,state.items).flat()
@@ -2809,7 +2810,7 @@ function render(keepKey){
  if(opened&&(opened.from!==active||opened.view!==listView()||!openedArticle()))opened=null
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
  // A refresh can move the selection without the reader choosing another article.
- if(opened&&opened.from!==active)opened={...opened,from:active,draft:''}
+ if(opened)opened={...opened,from:active}
  const selected=mode==='trend'?trendRoot:openedArticle()||list.find(x=>x.key===active)
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
@@ -2925,7 +2926,7 @@ async function research(x){
    loadState(await api('history',{item:{...x,history:[]},entry,settings:state.settings}))
   }finally{savingHistory=false}
  }
- mode='spark';source='';active=x.key;opened=null;clearFacets();detailKey=null
+ mode='spark';source='';active=x.key;opened=null;heldQuestion=null;clearFacets();detailKey=null
  window.scrollTo(0,0)
  toast('履歴に追加しました')
 }
@@ -2957,6 +2958,8 @@ function rankReasons({excluded,reading,added,inferred,feedback}){
 let detailKey=null,reading=false
 // A similar article opened over the list selection. It lasts while the list stays the same.
 let opened=null
+// The question started on the article below it, until that article is shown again.
+let heldQuestion=null
 function listView(){
  return JSON.stringify([mode,source,date,basis,period,query,purposeFilter,[...tagFilter.keys()],$('summary-filter').value])
 }
@@ -3028,7 +3031,8 @@ function articleView(x,rank){
 }
 function detail(x,rank){
  const same=Boolean(x)&&detailKey===x.key
- const draft=same?$('follow')?.value:''
+ const draft=same?$('follow')?.value:x&&heldQuestion?.key===x.key?heldQuestion.text:''
+ if(!opened)heldQuestion=null
  $('detail').innerHTML='<div class="ribbon"><h2>記事の詳細</h2>'+
   '<button class="btn" id="close-reader" data-act="close-reader">一覧に戻る</button></div><div class="body">'+
   (x?articleView(x,rank):'<p>記事を選ぶか、話題やURLから調査を始めてください。</p>')+'</div>'
@@ -3647,11 +3651,10 @@ async function action(act,x,b){
   toast(x.star?'お気に入りに登録しました':'お気に入りから解除しました');break
  case 'show':active=x.key;opened=null;break
  case 'similar':case 'close-similar':{
-  // Going back also brings back the question started on the original article.
-  const draft=opened?opened.draft:$('follow')?.value
-  opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView(),draft}:null
+  const text=$('follow')?.value
+  if(!opened&&text)heldQuestion={key:active,text}
+  opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView()}:null
   render()
-  if(!opened&&draft&&$('follow'))$('follow').value=draft
   ;($('close-similar')||$('detail').querySelector('.source-link'))?.focus({preventScroll:true})
   return
  }
@@ -3973,7 +3976,7 @@ function dailyOptions(){
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、自動要約の対象に選んだ新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){
- return $('follow')?.value||(mode==='ask'&&($('ask-question').value||(useWeb()&&$('ask-query').value)))
+ return $('follow')?.value||heldQuestion||(mode==='ask'&&($('ask-question').value||(useWeb()&&$('ask-query').value)))
 }
 async function refreshDaily(){
  if(busy||failed||modal.open||editingQuestion()||document.hidden)return
