@@ -3805,7 +3805,7 @@ async function createOutline(x){
  const result=demo?{outline:sampleOutline(x)}:await api('summarize',{text:x.text,version,site:x.s})
  if(!present(x))return
  if(result.failure)throw Error(result.failure)
- if(!Array.isArray(result.outline))throw Error('詳しい要約を受け取れませんでした。アプリを再起動してから、もう一度お試しください。')
+ if(!Array.isArray(result.outline))throw Error('詳しい要約を受け取れませんでした。もう一度お試しください。続く場合はアプリを再起動してください。')
  x.outline=result.outline
  await save()
  toast(x.outline.length?'詳しい要約を作成しました':'本文が短いため、詳しい要約は作られませんでした')
@@ -3869,7 +3869,7 @@ async function refreshDaily(){
   const data=await api('load')
   if(version!==before||busy||modal.open||editingQuestion())return
   loadState(data)
-  if(mode!=='feed')changeView('feed')
+  if(!['feed','all'].includes(mode))changeView('feed')
   render()
   toast('保存済みのフィードを更新しました')
  }catch{toast('サーバーへの接続を確認してください。')}

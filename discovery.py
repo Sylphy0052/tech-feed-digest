@@ -291,13 +291,15 @@ PURPOSES = ("精度改善", "比較検証", "活用事例", "実装の工夫", "
 
 
 def read_outline(value):
-    """Keep usable sections. A missing or malformed outline must not discard a valid summary."""
+    """Return usable sections, [] when none were needed, or None when the reply was unusable."""
+    if not isinstance(value, list):
+        return None
     sections = []
-    for section in value if isinstance(value, list) else []:
+    for section in value:
         heading, body = (section.get(key) for key in ("heading", "body")) if isinstance(section, dict) else (None, None)
         if isinstance(heading, str) and isinstance(body, str) and heading.strip() and body.strip():
             sections.append({"heading": heading.strip()[:40], "body": body.strip()[:600]})
-    return sections[:5]
+    return sections[:5] if sections or not value else None
 
 
 @cli_usage.operation("個別要約")
@@ -321,7 +323,9 @@ def summarize(text, *, before_send=None, outline=True):
     labels = [s for s in purposes if s in PURPOSES] if isinstance(purposes, list) else []
     answer = {"summary": result["summary"][:1600], "purposes": list(dict.fromkeys(labels))[:2],
               "tags": [s[:40] for s in tags[:6] if isinstance(s, str)] if isinstance(tags, list) else []}
-    return {**answer, "outline": read_outline(result.get("outline"))} if outline else answer
+    # A missing or malformed outline must not discard a valid summary.
+    sections = read_outline(result.get("outline")) if outline else None
+    return answer if sections is None else {**answer, "outline": sections}
 
 
 def daily_digest(summaries, check_version):
