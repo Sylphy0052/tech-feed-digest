@@ -206,6 +206,9 @@ article .reason{color:#70d8c6;font-size:12px}
 .body .btn{margin-top:10px}.body .point{margin:8px 0}
 .body .refurl{color:#8ac9ff}
 .body .refurl:hover{text-decoration:underline}
+.similar{display:block;width:100%;text-align:left;padding:8px;margin-top:3px;border-radius:6px;color:#dce9ff;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.similar:hover{background:#193447;color:#8ef3df}
+.similar small{display:block;color:var(--muted)}
 .rank-reasons{margin:12px 0;padding:10px 12px;border-left:3px solid #70d8c6;background:#142b38;border-radius:6px;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .rank-reasons b{color:#70d8c6}
 .rank-reasons .text{color:#9ad6ff;padding:4px 0 0}
@@ -908,6 +911,59 @@ function tagDialog(){
  $('tag-term').oninput=draw
  draw()
  $('tag-term').focus()
+}
+// Rank saved articles by shared words (BM25), entirely on this page.
+const similarLimit=5,termSaturation=1.2,lengthWeight=.75,similarBodyLimit=700
+let similarIndex={docs:new Map(),postings:new Map(),average:0}
+function similarText(x){
+ const content=hasSummary(x)?x.summary:(x.text||'').slice(0,similarBodyLimit)
+ return [x.title,x.title,content,...x.tags].join(' ').toLowerCase()
+}
+function similarDoc(text){
+ // Keep names such as node.js and c++, but not the period that ends a sentence.
+ const words=text.match(/[a-z][a-z0-9.+#-]*[a-z0-9+#]/g)||[]
+ // Japanese has no spaces, so use character pairs. Hiragana-only pairs are mostly grammar.
+ const pairs=(text.match(/[ぁ-んァ-ヶー一-龠]+/g)||[]).flatMap(run=>
+  Array.from({length:run.length-1},(_,i)=>run.slice(i,i+2))).filter(pair=>!/^[ぁ-ん]+$/.test(pair))
+ const counts=new Map()
+ for(const term of [...words,...pairs])counts.set(term,(counts.get(term)||0)+1)
+ return {text,counts,length:words.length+pairs.length}
+}
+function refreshSimilarIndex(){
+ const previous=similarIndex.docs
+ const docs=new Map(state.items.filter(x=>!x.members).map(x=>{
+  const text=similarText(x),known=previous.get(x.key)
+  return [x.key,known?.text===text?known:similarDoc(text)]
+ }))
+ if(docs.size===previous.size&&[...docs].every(([key,doc])=>previous.get(key)===doc))return similarIndex
+ const postings=new Map()
+ let total=0
+ for(const [key,{counts,length}] of docs){
+  total+=length
+  for(const [term,count] of counts){
+   if(!postings.has(term))postings.set(term,[])
+   postings.get(term).push([key,count])
+  }
+ }
+ similarIndex={docs,postings,average:total/docs.size||1}
+ return similarIndex
+}
+function similarArticles(x){
+ const {docs,postings,average}=refreshSimilarIndex()
+ const scores=new Map()
+ for(const term of docs.get(x.key)?.counts.keys()||[]){
+  const found=postings.get(term)
+  const rarity=Math.log(1+(docs.size-found.length+.5)/(found.length+.5))
+  for(const [key,count] of found){
+   const saturation=termSaturation*(1-lengthWeight+lengthWeight*docs.get(key).length/average)
+   scores.set(key,(scores.get(key)||0)+rarity*count*(termSaturation+1)/(count+saturation))
+  }
+ }
+ // An older version may have saved the same article twice.
+ const identity=y=>y.articleKey||y.key
+ const seen=new Set([identity(x)])
+ return state.items.filter(y=>scores.has(y.key)).sort((a,b)=>scores.get(b.key)-scores.get(a.key))
+  .filter(y=>!seen.has(identity(y))&&seen.add(identity(y))).slice(0,similarLimit)
 }
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
 function postingInfo(value){
@@ -2754,6 +2810,8 @@ function render(keepKey){
   $('digest').innerHTML=''
   $('facets').innerHTML=''
   detailKey=null
+  opened=null
+  heldQuestion=null
   return renderChats()
  }
  const terms=preferenceGroups(state.settings,state.items).flat()
@@ -2763,8 +2821,12 @@ function render(keepKey){
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
  if(keepKey===active&&active)cardLimit=Math.max(cardLimit,list.findIndex(x=>x.key===active)+1)
  const shown=list.slice(0,cardLimit)
+ if(opened&&(opened.from!==active||opened.view!==listView()||!openedArticle()))opened=null
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
- const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
+ // A refresh can move the selection without the reader choosing another article.
+ if(opened)opened={...opened,from:active}
+ if(heldQuestion&&!state.items.some(x=>x.key===heldQuestion.key))heldQuestion=null
+ const selected=mode==='trend'?trendRoot:openedArticle()||list.find(x=>x.key===active)
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
   '<small>前期 '+esc(periodLabel(shift(date,1-2*period),shift(date,-period)))+'</small></div>':
@@ -2879,7 +2941,7 @@ async function research(x){
    loadState(await api('history',{item:{...x,history:[]},entry,settings:state.settings}))
   }finally{savingHistory=false}
  }
- mode='spark';source='';active=x.key;clearFacets();detailKey=null
+ mode='spark';source='';active=x.key;opened=null;heldQuestion=null;clearFacets();detailKey=null
  window.scrollTo(0,0)
  toast('履歴に追加しました')
 }
@@ -2909,6 +2971,14 @@ function rankReasons({excluded,reading,added,inferred,feedback}){
   btn('settings','取得設定を見直す','settings','text','data-field="'+target+'"')+'</div>'
 }
 let detailKey=null,reading=false
+// A similar article opened over the list selection. It lasts while the list stays the same.
+let opened=null
+// The question started on the article below it, until that article is shown again.
+let heldQuestion=null
+function listView(){
+ return JSON.stringify([mode,source,date,basis,period,query,purposeFilter,[...tagFilter.keys()],$('summary-filter').value])
+}
+function openedArticle(){return opened&&state.items.find(x=>x.key===opened.key)}
 // On narrow screens the article opens over the list and closes back to the same card.
 function setReader(open){
  reading=open
@@ -2938,11 +3008,25 @@ function historyView(x){
   (h.notice?'<p class="note">'+esc(h.notice)+'</p>':'')+
   h.points.map(reference).join('')+'</div>').join('')
 }
+function similarView(x){
+ return similarArticles(x).map(y=>btn('similar','<span>'+esc(y.title||y.url)+'<small>'+
+  esc(y.s+'　'+(postedLabel(y.posted)||y.date))+'</small></span>','','similar','data-pick="'+esc(y.key)+'"')).join('')||
+  '<p>似た記事はありません。</p>'
+}
+// Building the first index takes a moment on a large feed, so show the article before it.
+function showSimilar(x){
+ const panel=$('similar')
+ if(!panel||!x)return
+ if(similarIndex.docs.size){panel.innerHTML=similarView(x);return}
+ panel.innerHTML='<p>似た記事を探しています…</p>'
+ setTimeout(()=>{if(panel.isConnected)panel.innerHTML=similarView(x)},30)
+}
 function articleView(x,rank){
  const tags=Array.from(topicTags(x),([key,label])=>tagButton({key,label},'tag')).join('')
  const purposes=purposesOf(x)
  const members=(x.members||[]).map(k=>state.items.find(y=>y.key===k)).filter(Boolean)
- return '<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'+
+ return (openedArticle()===x?'<button class="btn" id="close-similar" data-act="close-similar">'+ico('left')+'元の記事に戻る</button>':'')+
+  '<div class="row meta">'+meta(x)+'</div><h3>'+esc(x.title)+'</h3>'+
   (x.members?members.map(y=>link(y.url,y.title)).join('<br>'):
    link(x.url,x.example?'参考リンク':'原文を開く','btn source-link')+'<h4>要約</h4><p class="lead">'+esc(summaryLabel(x))+'</p>')+
   outlineView(x)+
@@ -2951,6 +3035,7 @@ function articleView(x,rank){
   (x.sources?.length?'<p class="note">'+x.sources.map(esc).join('<br>')+'</p>':'')+
   (rank?'<details><summary>おすすめ順の理由</summary>'+rankReasons(rank)+'</details>':'')+
   (!demo&&rank?feedbackControls(x):'')+
+  (x.members||!state.items.some(y=>y.key===x.key)?'':'<div class="rule"></div><h4>似た記事</h4><div id="similar"></div>')+
   '<div class="rule"></div><h4 class="row research-title">'+ico('spark')+'深掘り調査</h4>'+historyView(x)+
   (x.pending?btn('view-url','記事を確認して追加','out','btn primary'):
    '<label for="follow">'+(x.history.length?'追加調査を依頼':'記事について質問')+'</label>'+
@@ -2961,11 +3046,13 @@ function articleView(x,rank){
 }
 function detail(x,rank){
  const same=Boolean(x)&&detailKey===x.key
- const draft=same?$('follow')?.value:''
+ const draft=same?$('follow')?.value:x&&heldQuestion?.key===x.key?heldQuestion.text:''
+ if(!opened)heldQuestion=null
  $('detail').innerHTML='<div class="ribbon"><h2>記事の詳細</h2>'+
   '<button class="btn" id="close-reader" data-act="close-reader">一覧に戻る</button></div><div class="body">'+
   (x?articleView(x,rank):'<p>記事を選ぶか、話題やURLから調査を始めてください。</p>')+'</div>'
  if(draft&&$('follow'))$('follow').value=draft
+ showSimilar(x)
  if(!same)$('detail').scrollTop=0
  detailKey=x?.key??null
 }
@@ -2986,12 +3073,12 @@ function changeView(next){
  const compare=['feed','trend'].includes(mode)&&['feed','trend'].includes(next)
  if(!compare)source=''
  if(!compare||!date)date=currentDay()
- mode=next;active=null;trendRoot=null
+ mode=next;active=null;opened=null;trendRoot=null
  window.scrollTo(0,0)
 }
 function focusedItem(){
  if(mode==='trend')return trendRoot
- return [...state.items,...results].find(x=>x.key===active)
+ return openedArticle()||[...state.items,...results].find(x=>x.key===active)
 }
 function updateStatus(){
  const live=collection&&(!busy||collecting)
@@ -3458,7 +3545,7 @@ async function action(act,x,b){
   if(!b.isConnected||!modal.open)return
   x=(update?.state||state).items.find(item=>item.key===b.dataset.pick)
   if(!x)return weeklyBox($('week-day').value,'記事が削除されたため、集計を更新しました。')
-  const draft=active===x.key?$('follow')?.value:''
+  const draft=detailKey===x.key?$('follow')?.value:''
   if(update)loadState(update)
   modal.close()
   changeView('feed')
@@ -3497,13 +3584,13 @@ async function action(act,x,b){
   return morningBox()
  }
  case 'morning-all':case 'morning-show':{
-  const previous=active,draft=$('follow')?.value
+  const previous=detailKey,draft=$('follow')?.value
   modal.close()
   if(act==='morning-all'){source='';$('summary-filter').value=''}
-  else active=x?.key
+  else{active=x?.key;opened=null}
   cardLimit=Math.max(cardLimit,base().length)
   render()
-  if(draft&&active===previous&&$('follow'))$('follow').value=draft
+  if(draft&&detailKey===previous&&$('follow'))$('follow').value=draft
   $('list').scrollIntoView()
   if(act==='morning-show'){
    $('list').querySelector('.selected')?.focus()
@@ -3575,9 +3662,17 @@ async function action(act,x,b){
  }
  case 'star':
   if(x.pending)return previewBox(x.url,x.s)
-  x.star=!x.star;merge(x);active=x.key;await save()
+  x.star=!x.star;merge(x);active=x.key;opened=null;await save()
   toast(x.star?'お気に入りに登録しました':'お気に入りから解除しました');break
- case 'show':active=x.key;break
+ case 'show':active=x.key;opened=null;break
+ case 'similar':case 'close-similar':{
+  const text=$('follow')?.value
+  if(!opened&&text)heldQuestion={key:detailKey,text}
+  opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView()}:null
+  render()
+  ;($('close-similar')||$('detail').querySelector('.source-link'))?.focus({preventScroll:true})
+  return
+ }
  case 'original':return box('原文のプレビュー','<p>架空の記事のため、原文例を表示します。</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.text)+'</p>')
  case 'research':case 'follow':
   if(x.pending)return previewBox(x.url,x.s)
@@ -3716,7 +3811,7 @@ async function dispatch(act,x,b){
  const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','month-prev','month-next','unknown','prev','next','clear-summary-filter',
   'tag','purpose','more-tags','clear-facets','all-days','one-day','close-reader'].includes(act)
  if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
- if(busy&&!browsing&&!['close','guide','status','options','confirm','delete','show','copy'].includes(act))
+ if(busy&&!browsing&&!['close','guide','status','options','confirm','delete','show','similar','close-similar','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
  const owner=!busy
  try{
@@ -3905,7 +4000,7 @@ function dailyOptions(){
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、自動要約の対象に選んだ新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){
- return $('follow')?.value||(mode==='ask'&&($('ask-question').value||(useWeb()&&$('ask-query').value)))
+ return $('follow')?.value||heldQuestion||(mode==='ask'&&($('ask-question').value||(useWeb()&&$('ask-query').value)))
 }
 async function refreshDaily(){
  if(busy||failed||modal.open||editingQuestion()||document.hidden)return
