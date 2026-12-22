@@ -10,11 +10,20 @@ from html.parser import HTMLParser
 from xml.etree import ElementTree
 
 from periods import Period, posting_day
-from reader import CLAUDE_UPDATE, TemporaryConnectionError, posting_time, preview, stamp
+from reader import (
+    CLAUDE_UPDATE,
+    RateLimited,
+    TemporaryConnectionError,
+    posting_time,
+    preview,
+    stamp,
+)
 
 TEXT_LIMIT = 32000
 # The morning run rereads this many days, to catch late announcements and later additions.
 REREAD_DAYS = 7
+# Stop opening article pages after this many connection failures in a row.
+PAGE_TIMEOUTS = 2
 MONTHS = (
     "jan",
     "feb",
@@ -28,6 +37,11 @@ MONTHS = (
     "oct",
     "nov",
     "dec",
+)
+# A heading that mentions a month, a year or a numeric date is meant as a date, even in a form we cannot read.
+DATE_LIKE = re.compile(
+    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
+    r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b|\d{4}|\d/\d"
 )
 CODEX_LINK = re.compile(
     r"https://(?:developers\.openai\.com/codex|learn\.chatgpt\.com/docs)/changelog/?#([\w.-]{1,200})",
@@ -51,7 +65,9 @@ def entry_fragment(url: str) -> str:
 
 
 def parse_day(text: str) -> date | None:
-    match = re.fullmatch(r"([A-Z][a-z]{2,8})\.? (\d{1,2}),? (\d{4})", text.strip())
+    match = re.fullmatch(
+        r"([A-Z][a-z]{2,8})\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})", text.strip()
+    )
     if not match or match[1][:3].lower() not in MONTHS:
         return None
     try:
@@ -136,9 +152,13 @@ def feed_text(content: str) -> str:
     return plain_text(content) if content.lstrip().startswith("<") else unlink(content)
 
 
-def dated_sections(text: str, heading: str) -> dict[date, str]:
-    """Split at headings that are a date, joining the sections of one day in page order."""
+def dated_sections(text: str, heading: str) -> tuple[dict[date, str], list[str]]:
+    """Split at headings that are a date, joining the sections of one day in page order.
+
+    Also return the headings meant as a date but unreadable. Their text belongs to no known day, so it is dropped.
+    """
     sections: dict[date, list[str]] = {}
+    unreadable: list[str] = []
     lines: list[str] | None = None
     for line in text.splitlines():
         day = (
@@ -148,17 +168,25 @@ def dated_sections(text: str, heading: str) -> dict[date, str]:
             lines = sections.setdefault(day, [])
             if lines:
                 lines.append("")
+        elif line.startswith(heading) and DATE_LIKE.search(line):
+            unreadable.append(line.removeprefix(heading))
+            lines = None
         elif lines is not None:
             lines.append(line)
-    return {day: "\n".join(lines).strip() for day, lines in sections.items()}
+    return {
+        day: "\n".join(lines).strip() for day, lines in sections.items()
+    }, unreadable
 
 
 def day_entries(
     product: str,
     page: str,
-    sections: dict[date, str],
+    dated: tuple[dict[date, str], list[str]],
     anchor: Callable[[date], str] = date.isoformat,
 ) -> Iterator[dict]:
+    sections, unreadable = dated
+    for heading in unreadable:
+        yield dict(url="", title=heading, posted="", text="", name="")
     for day, text in sections.items():
         topics = re.findall(r"^## (.+)$", text, re.MULTILINE)
         title = f"{product} {day.year}年{day.month}月{day.day}日の更新"
@@ -190,13 +218,18 @@ def claude_api(text: str) -> Iterator[dict]:
 
 
 def claude_code(text: str) -> Iterator[dict]:
-    parts = re.split(r"^\*\*(\d+(?:\.\d+)+)\*\*[ \t]*$", text, flags=re.MULTILINE)
+    # Split at any heading that starts like a version, so an unknown form never joins the version above it.
+    parts = re.split(
+        r"^\*\*(v?\d+(?:\.\d+)+[^*\n]*)\*\*[ \t]*$", text, flags=re.MULTILINE
+    )
     for version, body in zip(parts[1::2], parts[2::2]):
         first, _, rest = body.strip().partition("\n")
         day = parse_day(first)
+        known = re.fullmatch(r"[\d.]+", version)
         yield dict(
-            url="https://code.claude.com/docs/en/changelog#"
-            + version.replace(".", "-"),
+            url="https://code.claude.com/docs/en/changelog#" + version.replace(".", "-")
+            if known
+            else "",
             title=f"Claude Code {version}",
             posted=midnight(day) if day else "",
             text=unlink(rest),
@@ -211,9 +244,16 @@ def openai_api(text: str) -> Iterator[dict]:
         month = re.fullmatch(r"### [A-Z][a-z]+,? (\d{4})", line)
         if month:
             year = month[1]
+        elif line.startswith("### ") and DATE_LIKE.search(line):
+            # Without a readable month, the days below would get the year of the month above.
+            year = ""
+        elif day := re.fullmatch(
+            r"#### ([A-Z][a-z]+\.? \d{1,2})(?:st|nd|rd|th)?", line
+        ):
+            # A day without a year stays unreadable, and is reported as such.
+            lines.append(f"#### {day[1]}, {year}" if year else line)
         elif year:
-            day = re.fullmatch(r"#### ([A-Z][a-z]+ \d{1,2})", line)
-            lines.append(f"#### {day[1]}, {year}" if day else line)
+            lines.append(line)
     yield from day_entries(
         "OpenAI API",
         "https://developers.openai.com/api/docs/changelog",
@@ -248,7 +288,8 @@ def feed_items(xml: str) -> Iterator[dict]:
         yield dict(
             url=(item.findtext("link") or "").strip(),
             title=(item.findtext("title") or "").strip(),
-            posted=posted,
+            # A time without a zone names no certain day, so treat it as unreadable.
+            posted=posted if posting_day(posted) else "",
             content=item.findtext("{http://purl.org/rss/1.0/modules/content/}encoded")
             or "",
         )
@@ -358,7 +399,10 @@ def first_day(period: Period) -> str:
 
 
 def read_update(entry: dict, retry_counts: Counter) -> dict:
-    body = retry_once(lambda: preview(entry["url"], check_length=True), retry_counts)
+    body = retry_once(
+        lambda: preview(entry["url"], check_length=True, same_article=True),
+        retry_counts,
+    )
     if body["url"] != entry["url"]:
         raise ValueError("記事の転送先を確認できませんでした。")
     return dict(text=body["text"], fullText=body["fullText"])
@@ -408,6 +452,7 @@ def changelog_pages(
         ]
         if len(wanted) > limit:
             notes.append(f"{label} 件数上限のため古い{len(wanted) - limit}件を見送り")
+        timeouts, skip_reason = 0, ""
         for entry in wanted[:limit]:
             if not current():
                 return
@@ -416,12 +461,20 @@ def changelog_pages(
             text, full = entry["text"], bool(entry["text"])
             try:
                 if CLAUDE_UPDATE.fullmatch(entry["url"]):
+                    if skip_reason:
+                        raise ValueError(skip_reason)
                     body = read_update(entry, retry_counts)
                     text, full = body["text"], body["fullText"]
+                    timeouts = 0
                 if not full:
                     raise ValueError("公開本文が不足しています。")
             except ValueError as exc:
                 failures[f"{label} 本文取得", str(exc)] += 1
+                timeouts += isinstance(exc, TemporaryConnectionError)
+                if isinstance(exc, RateLimited):
+                    skip_reason = "アクセス制限のため見送りました。"
+                elif timeouts >= PAGE_TIMEOUTS:
+                    skip_reason = "接続の失敗が続いたため見送りました。"
             day, clock = stamp().split()
             yield dict(
                 url=entry["url"],

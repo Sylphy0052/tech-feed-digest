@@ -150,8 +150,10 @@ MAX_BODY = 2_000_000
 QIITA_API_MAX_BODY = 16_000_000
 # One day of cs.AI papers alone is about 2 MB.
 ARXIV_MAX_BODY = 16_000_000
-# The Codex changelog carries every past entry in one feed of about 5 MB.
-CHANGELOG_MAX_BODY = 16_000_000
+# The longest changelog page is about 2 MB, but Codex carries every past entry in one feed of about 5 MB.
+CHANGELOG_MAX_BODY = 4_000_000
+CODEX_MAX_BODY = 16_000_000
+CODEX_FEED = "https://learn.chatgpt.com/docs/changelog/rss.xml"
 
 
 def decode_body(content, encoding, limit=MAX_BODY):
@@ -263,7 +265,7 @@ CHANGELOGS = {
     "https://code.claude.com/docs/en/changelog.md": ("text/markdown",),
     "https://claude.com/changelog/rss.xml": FEED_TYPES,
     "https://developers.openai.com/api/docs/changelog.md": ("text/markdown",),
-    "https://learn.chatgpt.com/docs/changelog/rss.xml": FEED_TYPES,
+    CODEX_FEED: FEED_TYPES,
     "https://help.openai.com/en/articles/9624314-model-release-notes": ("text/html",),
     "https://help.openai.com/en/articles/6825453-chatgpt-release-notes": ("text/html",),
 }
@@ -423,6 +425,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
             limit = (QIITA_API_MAX_BODY if qiita else ARXIV_MAX_BODY if arxiv
+                     else CODEX_MAX_BODY if changelog and original == CODEX_FEED
                      else CHANGELOG_MAX_BODY if changelog else MAX_BODY)
             while len(content) < limit:
                 if time.monotonic() > deadline:
