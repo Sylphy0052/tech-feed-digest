@@ -2864,7 +2864,8 @@ function dailyDetail(run,site){
  else if(check)rss='<p><strong>公式RSS　'+(check.total?
   '未保存'+esc(check.missing)+'件／対象'+esc(check.total)+'件（'+esc(dailyCell(record,'rssMissing'))+'）':
   '照合対象の記事なし')+'</strong></p>'
- const candidates=['検索候補','RSS候補']
+ // These are not counts of excluded articles, so keep them out of the bars.
+ const candidates=['検索候補','RSS候補','全候補が対象外の検索']
  const stats=Object.entries(record.stats).filter(([key,n])=>n||candidates.includes(key))
  const counts='取得'+record.fetched+'件・新着'+record.added+'件・更新'+record.updated+'件・取得失敗'+record.failures+
   '件・要約'+(record.summaries?'成功'+(record.summaries-record.summaryFailures)+'件／'+record.summaries+'件':'未実施')+

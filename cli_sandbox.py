@@ -44,7 +44,7 @@ def open_login_file(stack):
     return copy.fileno()
 
 
-def run_claude(args, prompt, *, before_send, research, search_term=None):
+def run_claude(args, prompt, *, before_send, research, search_term=None, search_domains=None):
     executable = shutil.which("claude")
     if not executable:
         raise ValueError("Claude Codeが見つかりません。インストール先とPATHを確認してください。")
@@ -67,6 +67,8 @@ def run_claude(args, prompt, *, before_send, research, search_term=None):
     env = {"HOME": "/home/cli", "PATH": "/cli:/usr/bin", "LANG": "C.UTF-8", "TMPDIR": "/tmp"}
     if search_term:
         env["DIGEST_SEARCH_TERM"] = search_term
+        if search_domains:
+            env["DIGEST_SEARCH_DOMAINS"] = json.dumps(search_domains)
         guard = Path(__file__).with_name("search_guard.py")
         command.extend(["--ro-bind", str(guard), "/cli/search_guard.py"])
         hook = {"type": "command", "command": "/usr/bin/python3 -I /cli/search_guard.py"}

@@ -519,8 +519,8 @@ class PostingPeriods(unittest.TestCase):
         links = [f"https://note.com/dev/n/n{i:012d}" for i in range(11)]
         replies = iter([links + [links[0], "https://example.com/other"], [links[0]], []])
 
-        def search(prompt, *, search_term, **kwargs):
-            call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term))
+        def search(prompt, *, search_term, search_domains, **kwargs):
+            call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term, allowed_domains=search_domains))
             hits = [dict(url=link, title="result") for link in next(replies)]
             result = dict(type="tool_result", tool_use_id="first", content="Links: " + json.dumps(hits))
             return [dict(type="assistant", message=dict(content=[call])),

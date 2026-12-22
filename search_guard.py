@@ -4,10 +4,12 @@ import os
 import sys
 
 
-def matches_query(data, term):
+def matches_query(data, term, domains=None):
     # Claude Code can add its own search mode to the confirmed query.
     return (isinstance(data, dict) and data.get("query") == term
-            and data.keys() <= {"query", "mode"} and data.get("mode", "standard") == "standard")
+            and data.keys() <= {"query", "mode", "allowed_domains"}
+            and data.get("mode", "standard") == "standard"
+            and data.get("allowed_domains") == domains)
 
 
 def permit(event):
@@ -18,9 +20,10 @@ def permit(event):
     except FileExistsError:
         return False
     expected = os.environ.get("DIGEST_SEARCH_TERM")
+    domains = json.loads(os.environ.get("DIGEST_SEARCH_DOMAINS", "null"))
     return bool(expected and isinstance(event, dict)
                 and event.get("tool_name") == "WebSearch"
-                and matches_query(event.get("tool_input"), expected))
+                and matches_query(event.get("tool_input"), expected, domains))
 
 
 if __name__ == "__main__":
@@ -31,5 +34,5 @@ if __name__ == "__main__":
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "allow" if allowed else "deny",
-        "permissionDecisionReason": "Only one search with the exact confirmed query is permitted.",
+        "permissionDecisionReason": "Only one search with the exact confirmed query and site is permitted.",
     }}))

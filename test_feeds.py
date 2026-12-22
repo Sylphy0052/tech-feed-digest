@@ -91,8 +91,8 @@ class FeedRetry(unittest.TestCase):
         self.assertEqual(self.sent, [FULL_TEXT])
 
     def official(self, site, links, *replies, enabled=True, terms=None, exclude=None):
-        def search(prompt, *, search_term, **kwargs):
-            call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term))
+        def search(prompt, *, search_term, search_domains, **kwargs):
+            call = dict(type="tool_use", id="first", name="WebSearch", input=dict(query=search_term, allowed_domains=search_domains))
             hits = [dict(url=link, title="result") for link in links]
             result = dict(type="tool_result", tool_use_id="first", content="Links: " + json.dumps(hits))
             return [dict(type="assistant", message=dict(content=[call])),
@@ -430,7 +430,8 @@ class FeedRetry(unittest.TestCase):
         with (patch("discovery.ask") as ask,
               patch("discovery.search_links", return_value=[dict(url=u, title="Python") for u in hits])):
             result = self.fetch(response(html), response(status=302, location=url), settings=settings)
-        self.assertEqual(ask.call_args.kwargs["search_term"], "site:note.com python")
+        self.assertEqual(ask.call_args.kwargs["search_term"], "python")
+        self.assertEqual(ask.call_args.kwargs["search_domains"], ["note.com"])
         self.assertEqual(self.events, ["/dev_team/n/n012345abcdef", "/dev_team/n/n012345abcde0"])
         self.assertEqual(self.sent, [FULL_TEXT])
         page, = result["items"]
