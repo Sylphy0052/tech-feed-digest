@@ -730,7 +730,7 @@ const official={
  'anthropic.com':'Anthropic','openai.com':'OpenAI','deepmind.google':'Google DeepMind',
  'mistral.ai':'Mistral AI','ai.meta.com':'Meta AI','api-docs.deepseek.com':'DeepSeek'
 }
-const directHosts={'api.github.com':'GitHub','blog.rust-lang.org':'Rust Blog','go.dev':'Go Blog'}
+const directHosts={'api.github.com':'GitHub','blog.rust-lang.org':'Rust Blog','go.dev':'Go Blog','rss.arxiv.org':'arXiv'}
 const directOnly=Object.values(directHosts)
 const domains={...community,...official,...directHosts}
 const sites=Object.values(domains)
@@ -1197,7 +1197,8 @@ function removeItem(x){
   delete state.articleFailures[x.key]
   if(x.articleKey)delete state.articleFailures[x.articleKey]
  }
- if(x.articleKey&&x.articleKey!==x.key)state.removed.push(x.articleKey)
+ // An older version may have saved the same article twice. Keep the other copy usable.
+ if(x.articleKey&&!state.items.some(y=>y.key===x.articleKey))state.removed.push(x.articleKey)
  state.items=state.items.filter(y=>y.key!==x.key)
  results=results.filter(y=>y.key!==x.key)
  // Discard research based on a group that included this item.
@@ -1682,6 +1683,9 @@ function parseNoteTags(value){
 function activeNoteTags(prefs){
  return prefs.sites.includes('note')?prefs.noteTags||[]:[]
 }
+function hasHourlyFeeds(prefs){
+ return hasFeeds({...prefs,feeds:(prefs.feeds||[]).filter(f=>!dailyOnly.includes(f.kind))})
+}
 function hasFeeds(prefs){
  return activeFeeds(prefs).length>0||activeNoteTags(prefs).length>0
 }
@@ -1792,19 +1796,26 @@ function sourceChoices(prefs,group){
 const feedKinds={
  qiitaTags:['Qiita','タグ'],qiitaUsers:['Qiita','ユーザー'],
  zennTopics:['Zenn','トピック'],zennUsers:['Zenn','ユーザー'],
- githubReleases:['GitHub','リリース'],githubPopular:['GitHub','人気リポジトリ'],rustBlog:['Rust Blog','公式Atom'],goBlog:['Go Blog','公式Atom']
+ githubReleases:['GitHub','リリース'],githubPopular:['GitHub','人気リポジトリ'],rustBlog:['Rust Blog','公式Atom'],goBlog:['Go Blog','公式Atom'],
+ arxivPapers:['arXiv','論文']
 }
 const popularTopics=['harness claude code','context engineering agent','agent evals','claude code hooks','free llm api']
 // Keep in step with POPULAR_LIMIT and POPULAR_SEARCHES in feeds.py.
 const popularLimit=20,popularSearches=5
+const paperTopics=['coding agent','agent evaluation','text to speech','image generation','video generation']
+// Keep in step with PAPER_LIMIT and PAPER_SEARCHES in feeds.py.
+const paperLimit=20,paperSearches=5
+// Keep in step with DAILY_ONLY in feeds.py.
+const dailyOnly=['githubPopular','arxivPapers']
 const blogHosts={rustBlog:'blog.rust-lang.org',goBlog:'go.dev'}
 function feedName(kind,name=''){
  const github=kind==='githubReleases'
  const popular=kind==='githubPopular'
+ const paper=kind==='arxivPapers'
  const blog=blogHosts[kind]
  return '<input type="text" maxlength="'+(github?140:80)+'" aria-label="'+
-  (github?'公開リポジトリ':popular?'分野の検索語':blog?'ブログの配信元':'タグ、トピック、ユーザー名')+'" placeholder="'+
-  (github?'例：cli/cli':popular?'例：claude code hooks':'例：python')+'" value="'+esc(blog||name)+'"'+(blog?' readonly':'')+'>'
+  (github?'公開リポジトリ':popular?'分野の検索語':paper?'論文の検索語':blog?'ブログの配信元':'タグ、トピック、ユーザー名')+'" placeholder="'+
+  (github?'例：cli/cli':popular?'例：claude code hooks':paper?'例：coding agent':'例：python')+'" value="'+esc(blog||name)+'"'+(blog?' readonly':'')+'>'
 }
 function feedRow({kind='qiitaTags',name='',limit=2}={}){
  const options=Object.entries(feedKinds).map(([id,labels])=>
@@ -1830,7 +1841,7 @@ function searchSites(prefs){
 function feedDescription(prefs){
  return activeFeeds(prefs).map(f=>{
   const target=f.kind==='githubReleases'?'api.github.com/repos/'+f.name+'/releases':blogHosts[f.kind]||f.name
-  return esc(feedKinds[f.kind].join('・')+'「'+target+'」 '+(f.kind==='githubPopular'?'新規':'先頭')+f.limit+'件')
+  return esc(feedKinds[f.kind].join('・')+'「'+target+'」 '+(dailyOnly.includes(f.kind)?'新規':'先頭')+f.limit+'件')
  }).join('<br>')
 }
 function validateFeeds(feeds){
@@ -1843,6 +1854,10 @@ function validateFeeds(feeds){
    if(name.length>80||!/^[\p{L}\p{N}_+#.-]+( [\p{L}\p{N}_+#.-]+)*$/u.test(name)||/(^| )(AND|OR|NOT)( |$)/.test(name))
     throw Error('人気リポジトリの検索語は80字以内の語を空白1つで区切ってください。「:」などの記号とAND・OR・NOTは使えません。')
    if(limit>popularLimit)throw Error('人気リポジトリの件数は1〜'+popularLimit+'件で指定してください。')
+  }else if(kind==='arxivPapers'){
+   if(name.length>80||!/^[\p{L}\p{N}_+#.-]+( [\p{L}\p{N}_+#.-]+)*$/u.test(name)||!/[\p{L}\p{N}_]/u.test(name))
+    throw Error('論文の検索語は80字以内の語を空白1つで区切ってください。使える記号は「_」「+」「#」「.」「-」だけです。')
+   if(limit>paperLimit)throw Error('論文の件数は1〜'+paperLimit+'件で指定してください。')
   }else if(!/^[\p{L}\p{N}_+#.-]{1,80}$/u.test(name)||name==='.'||name==='..')
    throw Error('フィードの名前を入力してください。URLや空白は使えません。')
   if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('対象件数は1〜100件の整数で指定してください。')
@@ -1851,6 +1866,7 @@ function validateFeeds(feeds){
   seen.add(key)
  }
  if(feeds.filter(f=>f.kind==='githubPopular').length>popularSearches)throw Error('人気リポジトリの購読は'+popularSearches+'件までにしてください。')
+ if(feeds.filter(f=>f.kind==='arxivPapers').length>paperSearches)throw Error('論文の購読は'+paperSearches+'件までにしてください。')
 }
 function readSettings(){
  const includeGroups=parseGroups($('include').value)
@@ -1946,11 +1962,12 @@ function settingsBox(){
  '<label>noteのタグ別RSS（空欄でオフ）<textarea id="note-tags" rows="3" placeholder="ClaudeCode, Codex, Gemini&#10;音声生成, TTS&#10;画像生成, 動画生成">'+
  esc((prefs.noteTags||[]).map(row=>row.join(', ')).join('\n'))+'</textarea></label>'+
  '<small>noteを選ぶと、入力したタグをnote.comに送ります。「#」を付けず、分野ごとに改行して最大3行、各行8個までカンマで区切ります。手動・日次取得では公開検索と併用し、タグだけでも取得できます。「毎日取得する」と「取得範囲を広げる」を両方選ぶと、1時間ごとにRSSの新着も確認してClaudeで要約します。</small>'+
- '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+btn('add-popular','＋ 人気リポジトリの例を追加','','text')+'</div>'+
- '<p class="note">種類・名前・対象件数（1〜100件、人気リポジトリは1〜'+popularLimit+'件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めますが、人気リポジトリは新しく載せる分だけを数えます。GitHub以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
+ '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+btn('add-popular','＋ 人気リポジトリの例を追加','','text')+btn('add-papers','＋ 論文の例を追加','','text')+'</div>'+
+ '<p class="note">種類・名前・対象件数（1〜100件、人気リポジトリは1〜'+popularLimit+'件、論文は1〜'+paperLimit+'件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めますが、人気リポジトリと論文は新しく載せる分だけを数えます。GitHubとarXiv以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
  '<div>'+sourceChoices(prefs,directHosts)+'</div>'+
- '<small>この3サイトは追加した配信だけを取得します。GitHubは公開リポジトリ名（例：cli/cli）をapi.github.comへ送り、認証なしで指定件数までのリリースを取得します。GitHubの通常の上限は同じIPアドレスから毎時60回です。RustとGoは各公式ブログのAtomを読みます。転送先や本文中のリンクには接続しません。</small><br>'+
- '<small>「GitHub・人気リポジトリ」は、入力した検索語をapi.github.comへ送ります。30日以内に作成された星50以上の公開リポジトリから、未保存のものを星の多い順に、指定件数まで載せます。購読は'+popularSearches+'件までで、1時間ごとの確認では探しません。一覧の日付は見つけた日時です。説明とREADMEをClaudeに送って要約します。</small><br>'+
+ '<small>この4サイトは追加した配信だけを取得します。GitHubは公開リポジトリ名（例：cli/cli）をapi.github.comへ送り、認証なしで指定件数までのリリースを取得します。GitHubの通常の上限は同じIPアドレスから毎時60回です。RustとGoは各公式ブログのAtomを読みます。転送先や本文中のリンクには接続しません。</small><br>'+
+ '<small>「GitHub・人気リポジトリ」は、入力した検索語をapi.github.comへ送ります。30日以内に作成された星50以上の公開リポジトリから、未保存のものを星の多い順に、指定件数まで載せます。購読は'+popularSearches+'件までで、1時間ごとの確認では探しません。記事一覧の日付は見つけた日時です。説明とREADMEをClaudeに送って要約します。</small><br>'+
+ '<small>「arXiv・論文」は、rss.arxiv.orgからAI、ソフトウェア工学、言語処理、音声、画像認識の新着一覧を読み、題名か要旨に検索語を含む論文を指定件数まで載せます。検索語はこのPC内で照合し、arXivへは送りません。購読は'+paperSearches+'件までで、1時間ごとの確認では探しません。記事一覧の日付は見つけた日時です。著者、分野、要旨をClaudeに送って要約します。論文の本文は読みません。行を追加しても、保存するまで取得は始まりません。</small><br>'+
  '<small>要約する場合は配信に含まれる本文か抜粋をClaudeに送ります。毎日の自動要約は下の上限に従い、手動・毎時取得には上限を適用しません。</small>'+
  '<div id="subscriptions">'+(prefs.feeds||[]).map(feedRow).join('')+'</div>'+
  '<label><input type="checkbox" id="expanded" '+(prefs.expanded?'checked':'')+'> 取得範囲を広げる</label>'+
@@ -2035,6 +2052,7 @@ function showCollection(scheduled=false,selection=null){
  (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
  (activeFeeds(prefs).length?'<p><b>直接取得</b><br>'+feedDescription(prefs)+'</p>':'')+
  (activeFeeds(prefs).some(f=>f.kind==='githubPopular')?'<p class="hint">人気リポジトリは投稿日で絞り込まず、今日の日付の一覧に載せます。終了日が前日か当日のときだけ探します。</p>':'')+
+ (activeFeeds(prefs).some(f=>f.kind==='arxivPapers')?'<p class="hint">論文は投稿日で絞り込まず、今日の日付の一覧に載せます。終了日が前日か当日のときだけ探します。</p>':'')+
  (searchSites(prefs).length?'<div class="hint">'+searchDescription(prefs,terms)+'</div>'+
  (terms.length&&!demo?'<small>過去の記事を探すときは、指定期間の前後を含む日付条件も公開検索に送ります。</small>':''):'')+
  '<p>除外語　'+esc(exclude.join('、')||'なし')+'</p>'+
@@ -2616,13 +2634,15 @@ function urlBox(value=''){
 async function getPage(value,site){
  const u=publicURL(value)
  const key=await keyFor(u)
- if(state.removed.includes(key))throw Error('この項目は削除済みです。')
- const existing=state.items.find(x=>x.key===key||x.url===u.href)
+ const existing=state.items.find(x=>x.key===key||x.articleKey===key||x.url===u.href)
  if(existing)return existing
+ // The live server also checks this, and lets through an article that still has another saved copy.
+ if(demo&&state.removed.includes(key))throw Error('この項目は削除済みです。')
  if(demo)return {...demoItems[0],key,url:u.href,s:provider(u),date:today,star:false,saved:[],history:[]}
  const x=await normalize(await api('preview',{url:u.href,site}))
- if(state.removed.includes(x.key))throw Error('この項目は削除済みです。')
- return state.items.find(y=>y.key===x.key||y.articleKey===x.key)||x
+ const saved=state.items.find(y=>y.key===x.key||y.articleKey===x.key)
+ if(!saved&&state.removed.includes(x.key))throw Error('この項目は削除済みです。')
+ return saved||x
 }
 async function previewBox(value,site){
  progress('原文を確認中…')
@@ -3366,6 +3386,15 @@ async function action(act,x,b){
   previewSettings()
   return
  }
+ case 'add-papers':{
+  const listed=new Set(readFeeds().filter(f=>f.kind==='arxivPapers').map(f=>f.name))
+  const rows=paperTopics.filter(name=>!listed.has(name)).slice(0,Math.max(0,paperSearches-listed.size))
+  if(!rows.length)return toast('論文の購読は'+paperSearches+'件までです。')
+  $('subscriptions').insertAdjacentHTML('beforeend',rows.map(name=>feedRow({kind:'arxivPapers',name})).join(''))
+  $('check'+sites.indexOf('arXiv')).checked=true
+  previewSettings()
+  return
+ }
  case 'remove-feed':b.closest('.subscription').remove();previewSettings();return
  case 'official-only':
   sites.forEach((name,i)=>$('check'+i).checked=Object.values(official).includes(name))
@@ -3612,7 +3641,7 @@ function dailyOptions(){
   '<label><input type="checkbox" id="backfill" '+(daily?.backfill?'checked':'')+'> 毎日の取得後にQiitaの過去記事も追加する</label>'+
   '<p class="note">Qiitaのタグを登録し、「取得範囲を広げる」と「毎日取得する」を選ぶと使えます。1日1タグずつ、最大5件を追加でClaudeに送って要約します。利用枠切れで中断したら、次に同じタグを調べる日に続きから再開します。</p>'+
   (daily&&daily.publicTermsOnly!==true&&terms.flat().length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
-  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(hasFeeds(daily)?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(hasHourlyFeeds(daily)?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、自動要約の対象に選んだ新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){

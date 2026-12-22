@@ -148,6 +148,8 @@ def published_date(article, text):
 MAX_BODY = 2_000_000
 # A tag response includes both Markdown and rendered HTML for up to 100 posts.
 QIITA_API_MAX_BODY = 16_000_000
+# One day of cs.AI papers alone is about 2 MB.
+ARXIV_MAX_BODY = 16_000_000
 
 
 def decode_body(content, encoding, limit=MAX_BODY):
@@ -249,6 +251,7 @@ RELEASE_FEED = re.compile(rf"https://api\.github\.com/repos/({REPOSITORY})/relea
 POPULAR_FEED = re.compile(r"https://api\.github\.com/search/repositories\?q=[A-Za-z0-9%._~-]{1,1000}"
                           r"&sort=stars&order=desc&per_page=100", re.ASCII)
 README_FEED = re.compile(rf"https://api\.github\.com/repos/{REPOSITORY}/readme", re.ASCII)
+ARXIV_FEEDS = tuple("https://rss.arxiv.org/rss/" + fields for fields in ("cs.AI+cs.SE", "cs.CL+cs.SD+eess.AS", "cs.CV"))
 README_TYPE = "application/vnd.github.raw+json"
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
@@ -309,6 +312,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     popular = feed and POPULAR_FEED.fullmatch(original)
     readme = feed and README_FEED.fullmatch(original)
     github = releases or popular or readme
+    arxiv = feed and original in ARXIV_FEEDS
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
@@ -323,7 +327,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             raise ValueError("Qiita APIのURLを確認してください。")
         if feed:
             fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url)
-                                         or github or url in BLOG_FEEDS.values())
+                                         or github or arxiv or url in BLOG_FEEDS.values())
             direct = target.scheme == "https" and host == origin and host in ("qiita.com", "zenn.dev")
             if not fixed and not direct:
                 raise ValueError("配信元のURLを確認してください。")
@@ -358,7 +362,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if qiita:
                     raise ValueError("Qiita APIの転送先には接続できません。")
-                if feed and (github or original in BLOG_FEEDS.values()):
+                if feed and (github or arxiv or original in BLOG_FEEDS.values()):
                     raise ValueError("購読先からの転送は許可していません。")
                 destination = urljoin(url, response.getheader("Location"))
                 if same_article and destination.rstrip("/") != url.rstrip("/"):
@@ -374,6 +378,8 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 raise RateLimited(hostname, response.status)
             if readme and response.status == 404:
                 return {"readme": ""}
+            if arxiv and response.status in (500, 502, 503, 504):
+                raise TemporaryConnectionError(f"配信元で一時的な障害が起きています（HTTP {response.status}）。")
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
             if releases:
@@ -392,17 +398,19 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     "text/html", "application/xhtml+xml", "text/plain"):
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
-            limit = QIITA_API_MAX_BODY if qiita else MAX_BODY
+            limit = QIITA_API_MAX_BODY if qiita else ARXIV_MAX_BODY if arxiv else MAX_BODY
             while len(content) < limit:
                 if time.monotonic() > deadline:
                     raise TemporaryConnectionError("ページの読み込みが時間切れになりました。")
                 chunk = response.read1(min(16384, limit - len(content)))
                 if not chunk:
                     # read1 can return EOF with bytes still due under Content-Length.
-                    if check_length and response.length:
+                    if (check_length or arxiv) and response.length:
                         raise http.client.IncompleteRead(bytes(content), response.length)
                     break
                 content.extend(chunk)
+            if arxiv and len(content) == limit:
+                raise ValueError(f"配信が読み取り上限（{limit // 1_000_000}MB）に達したため使いませんでした。")
             if readme and not content:
                 return {"readme": ""}
             html = decode_body(content, response.getheader("Content-Encoding", ""), limit)
