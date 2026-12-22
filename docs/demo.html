@@ -919,7 +919,8 @@ function similarText(x){
  return [x.title,x.title,content,...x.tags].join(' ').toLowerCase()
 }
 function similarDoc(text){
- const words=text.match(/[a-z][a-z0-9.+#-]+/g)||[]
+ // Keep names such as node.js and c++, but not the period that ends a sentence.
+ const words=text.match(/[a-z][a-z0-9.+#-]*[a-z0-9+#]/g)||[]
  // Japanese has no spaces, so use character pairs. Hiragana-only pairs are mostly grammar.
  const pairs=(text.match(/[ぁ-んァ-ヶー一-龠]+/g)||[]).flatMap(run=>
   Array.from({length:run.length-1},(_,i)=>run.slice(i,i+2))).filter(pair=>!/^[ぁ-ん]+$/.test(pair))
@@ -959,8 +960,9 @@ function similarArticles(x){
  }
  // An older version may have saved the same article twice.
  const identity=y=>y.articleKey||y.key
- return state.items.filter(y=>scores.has(y.key)&&identity(y)!==identity(x))
-  .sort((a,b)=>scores.get(b.key)-scores.get(a.key)).slice(0,similarLimit)
+ const seen=new Set([identity(x)])
+ return state.items.filter(y=>scores.has(y.key)).sort((a,b)=>scores.get(b.key)-scores.get(a.key))
+  .filter(y=>!seen.has(identity(y))&&seen.add(identity(y))).slice(0,similarLimit)
 }
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
 function postingInfo(value){
@@ -2807,7 +2809,7 @@ function render(keepKey){
  if(opened&&(opened.from!==active||opened.view!==listView()||!openedArticle()))opened=null
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
  // A refresh can move the selection without the reader choosing another article.
- if(opened)opened={...opened,from:active}
+ if(opened&&opened.from!==active)opened={...opened,from:active,draft:''}
  const selected=mode==='trend'?trendRoot:openedArticle()||list.find(x=>x.key===active)
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
@@ -3015,7 +3017,7 @@ function articleView(x,rank){
   (x.sources?.length?'<p class="note">'+x.sources.map(esc).join('<br>')+'</p>':'')+
   (rank?'<details><summary>おすすめ順の理由</summary>'+rankReasons(rank)+'</details>':'')+
   (!demo&&rank?feedbackControls(x):'')+
-  (x.pending||x.members?'':'<div class="rule"></div><h4>似た記事</h4><div id="similar"></div>')+
+  (x.members||!state.items.some(y=>y.key===x.key)?'':'<div class="rule"></div><h4>似た記事</h4><div id="similar"></div>')+
   '<div class="rule"></div><h4 class="row research-title">'+ico('spark')+'深掘り調査</h4>'+historyView(x)+
   (x.pending?btn('view-url','記事を確認して追加','out','btn primary'):
    '<label for="follow">'+(x.history.length?'追加調査を依頼':'記事について質問')+'</label>'+
@@ -3644,11 +3646,15 @@ async function action(act,x,b){
   x.star=!x.star;merge(x);active=x.key;opened=null;await save()
   toast(x.star?'お気に入りに登録しました':'お気に入りから解除しました');break
  case 'show':active=x.key;opened=null;break
- case 'similar':case 'close-similar':
-  opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView()}:null
+ case 'similar':case 'close-similar':{
+  // Going back also brings back the question started on the original article.
+  const draft=opened?opened.draft:$('follow')?.value
+  opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView(),draft}:null
   render()
+  if(!opened&&draft&&$('follow'))$('follow').value=draft
   ;($('close-similar')||$('detail').querySelector('.source-link'))?.focus({preventScroll:true})
   return
+ }
  case 'original':return box('原文のプレビュー','<p>架空の記事のため、原文例を表示します。</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.text)+'</p>')
  case 'research':case 'follow':
   if(x.pending)return previewBox(x.url,x.s)
