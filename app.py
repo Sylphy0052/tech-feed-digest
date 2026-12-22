@@ -337,8 +337,6 @@ def store(command, payload):
             if command == "daily" and updated is not None:
                 db.execute("DELETE FROM feed_pending")
                 db.execute("DELETE FROM daily_plan")
-                # Old counts expire even after every popular search has been removed.
-                save_stars(db, [])
             if updated is None:
                 if command == "manual":
                     raise ValueError("設定が変更されたため調査結果を保存しませんでした。")
@@ -464,7 +462,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
         try:
             store("stars", rows)
         except sqlite3.Error as exc:
-            raise ValueError("星の数を保存できませんでした。") from exc
+            raise ValueError(f"星の数を保存できませんでした（{exc}）。") from exc
 
     result = None
     used = 0
@@ -577,6 +575,11 @@ def flush_pending_collection():
     if _pending_collection:
         store("daily", _pending_collection)
         _pending_collection = None
+        # Old counts expire even after every popular search has been removed. The articles are already saved.
+        try:
+            store("stars", [])
+        except sqlite3.Error as error:
+            print("古い星の数を削除できませんでした。", error, flush=True)
 
 
 def start_digest(restart=False):
