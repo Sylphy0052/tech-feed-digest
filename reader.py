@@ -150,6 +150,8 @@ MAX_BODY = 2_000_000
 QIITA_API_MAX_BODY = 16_000_000
 # One day of cs.AI papers alone is about 2 MB.
 ARXIV_MAX_BODY = 16_000_000
+# The Codex changelog carries every past entry in one feed of about 5 MB.
+CHANGELOG_MAX_BODY = 16_000_000
 
 
 def decode_body(content, encoding, limit=MAX_BODY):
@@ -255,6 +257,17 @@ ARXIV_FEEDS = tuple("https://rss.arxiv.org/rss/" + fields for fields in ("cs.AI+
 DAILY_PAPERS = re.compile(r"https://huggingface\.co/api/daily_papers\?date=\d{4}-\d\d-\d\d&limit=100&p=\d", re.ASCII)
 README_TYPE = "application/vnd.github.raw+json"
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
+# Official changelogs and the content types each one may answer with.
+CHANGELOGS = {
+    "https://platform.claude.com/docs/en/release-notes/overview.md": ("text/markdown",),
+    "https://code.claude.com/docs/en/changelog.md": ("text/markdown",),
+    "https://claude.com/changelog/rss.xml": FEED_TYPES,
+    "https://developers.openai.com/api/docs/changelog.md": ("text/markdown",),
+    "https://learn.chatgpt.com/docs/changelog/rss.xml": FEED_TYPES,
+    "https://help.openai.com/en/articles/9624314-model-release-notes": ("text/html",),
+    "https://help.openai.com/en/articles/6825453-chatgpt-release-notes": ("text/html",),
+}
+CLAUDE_UPDATE = re.compile(r"https://claude\.com/changelog/[a-z0-9][a-z0-9-]{0,200}", re.ASCII)
 
 
 class RateLimited(ValueError):
@@ -315,6 +328,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     github = releases or popular or readme
     arxiv = feed and original in ARXIV_FEEDS
     papers = feed and DAILY_PAPERS.fullmatch(original)
+    changelog = CHANGELOGS.get(original) if feed else None
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
@@ -329,7 +343,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             raise ValueError("Qiita APIのURLを確認してください。")
         if feed:
             fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url)
-                                         or github or arxiv or papers or url in BLOG_FEEDS.values())
+                                         or github or arxiv or papers or changelog or url in BLOG_FEEDS.values())
             direct = target.scheme == "https" and host == origin and host in ("qiita.com", "zenn.dev")
             if not fixed and not direct:
                 raise ValueError("配信元のURLを確認してください。")
@@ -359,12 +373,14 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 accept = "application/json"
             elif readme:
                 accept = README_TYPE
+            elif changelog:
+                accept = ", ".join(changelog)
             conn.request("GET", path, headers={"User-Agent": "TechDigest/1.0", "Accept": accept})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if qiita:
                     raise ValueError("Qiita APIの転送先には接続できません。")
-                if feed and (github or arxiv or papers or original in BLOG_FEEDS.values()):
+                if feed and (github or arxiv or papers or changelog or original in BLOG_FEEDS.values()):
                     raise ValueError("購読先からの転送は許可していません。")
                 destination = urljoin(url, response.getheader("Location"))
                 if same_article and destination.rstrip("/") != url.rstrip("/"):
@@ -380,7 +396,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 raise RateLimited(hostname, response.status)
             if readme and response.status == 404:
                 return {"readme": ""}
-            if (arxiv or papers) and response.status in (500, 502, 503, 504):
+            if (arxiv or papers or changelog) and response.status in (500, 502, 503, 504):
                 raise TemporaryConnectionError(f"配信元で一時的な障害が起きています（HTTP {response.status}）。")
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
@@ -393,6 +409,9 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             elif papers:
                 if response.headers.get_content_type() != "application/json":
                     raise ValueError("Hugging Faceの応答形式が異なります。")
+            elif changelog:
+                if response.headers.get_content_type() not in changelog:
+                    raise ValueError("更新履歴の応答形式が異なります。")
             elif feed:
                 mime = response.headers.get_content_type()
                 if mime not in FEED_TYPES and not (url == OFFICIAL_RSS["Mistral AI"] and mime == "text/plain"):
@@ -403,18 +422,19 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     "text/html", "application/xhtml+xml", "text/plain"):
                 raise ValueError("HTMLとテキストだけを確認できます。")
             content = bytearray()
-            limit = QIITA_API_MAX_BODY if qiita else ARXIV_MAX_BODY if arxiv else MAX_BODY
+            limit = (QIITA_API_MAX_BODY if qiita else ARXIV_MAX_BODY if arxiv
+                     else CHANGELOG_MAX_BODY if changelog else MAX_BODY)
             while len(content) < limit:
                 if time.monotonic() > deadline:
                     raise TemporaryConnectionError("ページの読み込みが時間切れになりました。")
                 chunk = response.read1(min(16384, limit - len(content)))
                 if not chunk:
                     # read1 can return EOF with bytes still due under Content-Length.
-                    if (check_length or arxiv or papers) and response.length:
+                    if (check_length or arxiv or papers or changelog) and response.length:
                         raise http.client.IncompleteRead(bytes(content), response.length)
                     break
                 content.extend(chunk)
-            if arxiv and len(content) == limit:
+            if (arxiv or changelog) and len(content) == limit:
                 raise ValueError(f"配信が読み取り上限（{limit // 1_000_000}MB）に達したため使いませんでした。")
             if readme and not content:
                 return {"readme": ""}
@@ -440,6 +460,8 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     raise ValueError("Hugging Faceの論文一覧を読めませんでした。") from exc
             if readme:
                 return {"readme": html[:32000]}
+            if changelog:
+                return {"changelog": html}
             if feed:
                 return {"xml": html}
             qiita_id = None
@@ -460,6 +482,9 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 body = ArticleBody(marker)
             elif host == "note.com" and note_url(url):
                 body = ArticleBody("note-body", by_id=True)
+            elif CLAUDE_UPDATE.fullmatch(url):
+                # The rest of the page lists other updates, which change every day.
+                body = ArticleBody("text-rich-text--article")
             if body:
                 body.feed(html)
                 text = body.text()
