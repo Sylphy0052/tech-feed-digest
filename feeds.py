@@ -581,7 +581,8 @@ def paper_rows(xml):
 def read_papers(failures, current, *, failed_feeds, retry_counts, notes):
     """Return papers from the three fixed feeds, each kept once, and the number of entries before filtering."""
     papers = {}
-    total = failed = 0
+    empty = []
+    total = 0
     limited = False
     requested = False
 
@@ -614,20 +615,23 @@ def read_papers(failures, current, *, failed_feeds, retry_counts, notes):
                 return [], 0
             rows, size, unreadable = paper_rows(data["xml"])
         except ValueError as exc:
-            failed += 1
             failed_feeds.add(url)
             failures[label, str(exc)] += 1
             limited = isinstance(exc, RateLimited)
             continue
         total += size
+        if not size:
+            empty.append(label)
         if unreadable:
             failures[label, "形式が異なる論文を飛ばしました。"] += unreadable
         if size >= ARXIV_FEED_SIZE:
             notes.append(f"{label}は上限の{ARXIV_FEED_SIZE:,}件に達したため、載っていない論文があり得ます")
         for row in rows:
             papers.setdefault(row["url"], row)
-    if not total and not failed:
-        notes.append("配信なし（米国の土日や休日は論文が配信されません）")
+    if len(empty) == len(ARXIV_FEEDS):
+        notes.append("配信なし（米国の土日は論文が配信されません。平日も続くときは、配信の形式が変わった可能性があります）")
+    else:
+        notes.extend(f"{label}は0件でした" for label in empty)
     return list(papers.values()), total
 
 

@@ -16,7 +16,7 @@ from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMI
 from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
                    paper_pages, parse_feed, popular_pages, read_papers, search_popular, split_popular, subscriptions)
 from periods import collection_period, posting_day
-from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
+from reader import (ARXIV_FEEDS, OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
 from reading import rank_article
 
@@ -709,12 +709,13 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 messages.append(f"{site} {kinds}は終了日が前日か当日の取得でだけ探します。")
                 continue
             if site == "arXiv":
-                papers, delivered = read_papers(failures, current, failed_feeds=failed_feeds,
-                                                retry_counts=retry_counts, notes=notes)
+                papers, entry_count = read_papers(failures, current, failed_feeds=failed_feeds,
+                                                  retry_counts=retry_counts, notes=notes)
                 known = known_keys(state)
+                # Without a single entry, reporting "no match" for each search would be misleading.
                 pages = paper_pages(targets, papers, identify,
                                     lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
-                                    settings["exclude"], current, unmatched=unmatched if delivered else set())
+                                    settings["exclude"], current, unmatched=unmatched) if entry_count else ()
             elif targets:
                 if new_only and site == "Zenn":
                     lookback_hours = 12
@@ -891,7 +892,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                         f"・取得等{elapsed - summary_time:.1f}秒・要約{summary_time:.1f}秒")
         if site in DIRECT_ONLY and targets:
             counts = Counter(label for item in added if item["s"] == site for label in item["sources"])
-            details += "・" + "、".join(f"{label} 新着{counts[label]}件" + ("（該当なし）" if label in unmatched else "")
+            no_match = "（読めた配信に該当なし）" if failed_feeds.intersection(ARXIV_FEEDS) else "（該当なし）"
+            details += "・" + "、".join(f"{label} 新着{counts[label]}件" + (no_match if label in unmatched else "")
                                     for label, _ in targets.values())
             details += "".join("・" + note for note in notes)
             if site == "GitHub" and not new_only and not recent_period and any(

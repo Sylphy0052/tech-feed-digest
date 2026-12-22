@@ -1682,6 +1682,9 @@ function parseNoteTags(value){
 function activeNoteTags(prefs){
  return prefs.sites.includes('note')?prefs.noteTags||[]:[]
 }
+function hasHourlyFeeds(prefs){
+ return hasFeeds({...prefs,feeds:(prefs.feeds||[]).filter(f=>!dailyOnly.includes(f.kind))})
+}
 function hasFeeds(prefs){
  return activeFeeds(prefs).length>0||activeNoteTags(prefs).length>0
 }
@@ -1959,7 +1962,7 @@ function settingsBox(){
  esc((prefs.noteTags||[]).map(row=>row.join(', ')).join('\n'))+'</textarea></label>'+
  '<small>noteを選ぶと、入力したタグをnote.comに送ります。「#」を付けず、分野ごとに改行して最大3行、各行8個までカンマで区切ります。手動・日次取得では公開検索と併用し、タグだけでも取得できます。「毎日取得する」と「取得範囲を広げる」を両方選ぶと、1時間ごとにRSSの新着も確認してClaudeで要約します。</small>'+
  '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+btn('add-popular','＋ 人気リポジトリの例を追加','','text')+btn('add-papers','＋ 論文の例を追加','','text')+'</div>'+
- '<p class="note">種類・名前・対象件数（1〜100件、人気リポジトリと論文は1〜'+popularLimit+'件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めますが、人気リポジトリと論文は新しく載せる分だけを数えます。GitHubとarXiv以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
+ '<p class="note">種類・名前・対象件数（1〜100件、人気リポジトリは1〜'+popularLimit+'件、論文は1〜'+paperLimit+'件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めますが、人気リポジトリと論文は新しく載せる分だけを数えます。GitHubとarXiv以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
  '<div>'+sourceChoices(prefs,directHosts)+'</div>'+
  '<small>この4サイトは追加した配信だけを取得します。GitHubは公開リポジトリ名（例：cli/cli）をapi.github.comへ送り、認証なしで指定件数までのリリースを取得します。GitHubの通常の上限は同じIPアドレスから毎時60回です。RustとGoは各公式ブログのAtomを読みます。転送先や本文中のリンクには接続しません。</small><br>'+
  '<small>「GitHub・人気リポジトリ」は、入力した検索語をapi.github.comへ送ります。30日以内に作成された星50以上の公開リポジトリから、未保存のものを星の多い順に、指定件数まで載せます。購読は'+popularSearches+'件までで、1時間ごとの確認では探しません。一覧の日付は見つけた日時です。説明とREADMEをClaudeに送って要約します。</small><br>'+
@@ -3635,7 +3638,7 @@ function dailyOptions(){
   '<label><input type="checkbox" id="backfill" '+(daily?.backfill?'checked':'')+'> 毎日の取得後にQiitaの過去記事も追加する</label>'+
   '<p class="note">Qiitaのタグを登録し、「取得範囲を広げる」と「毎日取得する」を選ぶと使えます。1日1タグずつ、最大5件を追加でClaudeに送って要約します。利用枠切れで中断したら、次に同じタグを調べる日に続きから再開します。</p>'+
   (daily&&daily.publicTermsOnly!==true&&terms.flat().length<daily.terms.length?'<p class="hint">以前の定期設定では追加語と直接フィードだけを使います。上の検索語を確認して設定を保存し直してください。</p>':'')+
-  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(hasFeeds(daily)?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
+  (daily?'<p>保存済みの定期条件<br>'+(daily.backfill?'Qiitaの過去記事を最大5件追加<br>':'')+(daily.expanded?'取得範囲を広げる'+(hasHourlyFeeds(daily)?'・1時間ごとに新着確認':'')+'<br>':'')+esc(daily.sites.join('・'))+'<br>'+feedDescription(daily)+'</p><p>'+searchDescription(daily,terms)+'</p>':'')+
   '<p class="note">'+(demo?'デモでは「調査実行」でサンプルを取得できます。定期実行は動きません。':'サーバー起動中に毎日1回、フィードと公開検索から取得し、自動要約の対象に選んだ新着・更新記事の本文や抜粋をClaudeに送ります。')+'</p>'
 }
 function editingQuestion(){
