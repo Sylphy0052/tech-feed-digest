@@ -38,11 +38,12 @@ MONTHS = (
     "nov",
     "dec",
 )
-# A heading that mentions a month, a year or a numeric date is meant as a date, even in a form we cannot read.
-DATE_LIKE = re.compile(
-    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
-    r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b|\d{4}|\d/\d"
+MONTH_NAME = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
+    r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
+# A heading that mentions a month, a year or a numeric date is meant as a date, even in a form we cannot read.
+DATE_LIKE = re.compile(rf"\b{MONTH_NAME}\b|\d{{4}}|\d/\d")
 CODEX_LINK = re.compile(
     r"https://(?:developers\.openai\.com/codex|learn\.chatgpt\.com/docs)/changelog/?#([\w.-]{1,200})",
     re.ASCII,
@@ -220,7 +221,7 @@ def claude_api(text: str) -> Iterator[dict]:
 def claude_code(text: str) -> Iterator[dict]:
     # Split at any heading that starts like a version, so an unknown form never joins the version above it.
     parts = re.split(
-        r"^\*\*(v?\d+(?:\.\d+)+[^*\n]*)\*\*[ \t]*$", text, flags=re.MULTILINE
+        r"^\*\*(v?\d+(?:\.\d+){2,}[^*\n]*)\*\*[ \t]*$", text, flags=re.MULTILINE
     )
     for version, body in zip(parts[1::2], parts[2::2]):
         first, _, rest = body.strip().partition("\n")
@@ -247,13 +248,12 @@ def openai_api(text: str) -> Iterator[dict]:
         elif line.startswith("### ") and DATE_LIKE.search(line):
             # Without a readable month, the days below would get the year of the month above.
             year = ""
-        elif day := re.fullmatch(
-            r"#### ([A-Z][a-z]+\.? \d{1,2})(?:st|nd|rd|th)?", line
-        ):
+        else:
             # A day without a year stays unreadable, and is reported as such.
-            lines.append(f"#### {day[1]}, {year}" if year else line)
-        elif year:
-            lines.append(line)
+            day = re.fullmatch(
+                rf"#### ({MONTH_NAME}\.? \d{{1,2}})(?:st|nd|rd|th)?", line
+            )
+            lines.append(f"#### {day[1]}, {year}" if day and year else line)
     yield from day_entries(
         "OpenAI API",
         "https://developers.openai.com/api/docs/changelog",
@@ -470,7 +470,8 @@ def changelog_pages(
                     raise ValueError("公開本文が不足しています。")
             except ValueError as exc:
                 failures[f"{label} 本文取得", str(exc)] += 1
-                timeouts += isinstance(exc, TemporaryConnectionError)
+                is_timeout = isinstance(exc, TemporaryConnectionError)
+                timeouts = timeouts + 1 if is_timeout else 0
                 if isinstance(exc, RateLimited):
                     skip_reason = "アクセス制限のため見送りました。"
                 elif timeouts >= PAGE_TIMEOUTS:
