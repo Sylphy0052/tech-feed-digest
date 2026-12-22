@@ -10,16 +10,19 @@ from xml.etree import ElementTree
 
 from discovery import SITES, article_path
 from periods import posting_day
-from reader import (BLOG_FEEDS, NOTE_TAG_FEED, OFFICIAL_RSS, POPULAR_FEED, RELEASE_FEED, REPOSITORY,
+from reader import (ARXIV_FEEDS, BLOG_FEEDS, NOTE_TAG_FEED, OFFICIAL_RSS, POPULAR_FEED, RELEASE_FEED, REPOSITORY,
                     Article, RateLimited, TemporaryConnectionError,
                     note_url, posting_time, prefer_posted, preview, stamp)
 
-DIRECT_ONLY = {"GitHub", *BLOG_FEEDS}
+DIRECT_ONLY = {"GitHub", "arXiv", *BLOG_FEEDS}
+# These show what is new today, so hourly checks and earlier periods leave them out.
+DAILY_ONLY = {"githubPopular": "人気リポジトリ", "arxivPapers": "論文"}
 SOURCES = {
     # Releases come first: they share an hourly request allowance with READMEs.
     "GitHub": (("githubReleases", "リリース", ""), ("githubPopular", "人気リポジトリ", "")),
     "Rust Blog": (("rustBlog", "公式Atom", ""),),
     "Go Blog": (("goBlog", "公式Atom", ""),),
+    "arXiv": (("arxivPapers", "論文", ""),),
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
     "Zenn": (("zennTopics", "トピック", "topics/"), ("zennUsers", "ユーザー", "")),
 }
@@ -29,11 +32,18 @@ POPULAR_STARS = 50
 POPULAR_SEARCHES = 5
 POPULAR_LIMIT = 20
 README_LIMIT = 20
+PAPER_SEARCHES = 5
+PAPER_LIMIT = 20
+# arXiv asks for at most one request every three seconds and cuts a feed at 2,000 papers.
+ARXIV_INTERVAL = 3
+ARXIV_FEED_SIZE = 2000
+PAPER_URL = re.compile(r"(https://arxiv\.org/abs/(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7}))(?:v\d+)?", re.ASCII)
+SEARCH_WORDS = re.compile(r"[\w+#.-]+(?: [\w+#.-]+)*")
 
 
 def popular_url(words):
     # Qualifiers and operators could widen the search beyond what the settings page describes.
-    if (not isinstance(words, str) or not re.fullmatch(r"[\w+#.-]+(?: [\w+#.-]+)*", words) or len(words) > 80
+    if (not isinstance(words, str) or not SEARCH_WORDS.fullmatch(words) or len(words) > 80
             or {"AND", "OR", "NOT"}.intersection(words.split())):
         raise ValueError("人気リポジトリの検索語を確認してください。")
     since = date.fromisoformat(stamp()[:10]) - timedelta(days=POPULAR_DAYS)
@@ -42,8 +52,24 @@ def popular_url(words):
             + "&sort=stars&order=desc&per_page=100")
 
 
-def subscriptions(settings, site, *, popular=True):
+def fold(text):
+    """Ignore case, and treat hyphens and line breaks as spaces."""
+    return re.sub(r"[\s\u2010\u2011-]+", " ", text).strip().casefold()
+
+
+def paper_pattern(words):
+    if (not isinstance(words, str) or not SEARCH_WORDS.fullmatch(words) or len(words) > 80
+            or not re.search(r"\w", words)):
+        raise ValueError("論文の検索語を確認してください。")
+    # Match whole words, so that RAG does not find storage. Only the last word may be plural.
+    return re.compile(rf"(?<![\w+#]){re.escape(fold(words))}s?(?![\w+#])")
+
+
+def subscriptions(settings, site, *, recent=True):
+    """Map each source to its label and limit. Papers share three feeds, so their key is not a URL to open."""
     feeds = settings.get("feeds", [])
+    if site == "arXiv" and sum(feed["kind"] == "arxivPapers" for feed in feeds) > PAPER_SEARCHES:
+        raise ValueError(f"論文の購読は{PAPER_SEARCHES}件までにしてください。")
     if site == "GitHub" and sum(feed["kind"] == "githubPopular" for feed in feeds) > POPULAR_SEARCHES:
         raise ValueError(f"人気リポジトリの購読は{POPULAR_SEARCHES}件までにしてください。")
     skipped = False
@@ -59,9 +85,11 @@ def subscriptions(settings, site, *, popular=True):
                 if limit > POPULAR_LIMIT:
                     raise ValueError(f"人気リポジトリの件数は1〜{POPULAR_LIMIT}件で指定してください。")
                 url = popular_url(value)
-                if not popular:
-                    skipped = True
-                    continue
+            elif key == "arxivPapers":
+                if limit > PAPER_LIMIT:
+                    raise ValueError(f"論文の件数は1〜{PAPER_LIMIT}件で指定してください。")
+                paper_pattern(value)
+                url = "arxiv:" + value
             elif site == "GitHub":
                 if not isinstance(value, str) or not re.fullmatch(REPOSITORY, value):
                     raise ValueError("公開リポジトリを所有者名/リポジトリ名で指定してください。")
@@ -73,6 +101,9 @@ def subscriptions(settings, site, *, popular=True):
                 raise ValueError(f"{site}の{label}を確認してください。")
             else:
                 url = f"https://{HOSTS[site]}/{prefix}{quote(value, safe='')}/feed"
+            if key in DAILY_ONLY and not recent:
+                skipped = True
+                continue
             targets[url] = (f"{site} {label}「{value}」", limit)
     if site in DIRECT_ONLY and not targets and not skipped:
         raise ValueError("購読先が設定されていません。")
@@ -520,3 +551,128 @@ def popular_pages(found, identify, is_known, known_ids, exclude, failures, curre
 def split_popular(targets):
     popular = {url: target for url, target in targets.items() if POPULAR_FEED.fullmatch(url)}
     return {url: target for url, target in targets.items() if url not in popular}, popular
+
+
+def paper_rows(xml):
+    """Return new and cross-listed papers, the number of entries, and the number of unreadable ones."""
+    entries = feed_elements(xml)
+    rows, unreadable = [], 0
+    for entry in entries:
+        kind = entry.findtext("{*}announce_type")
+        if kind in ("replace", "replace-cross"):
+            continue
+        link = PAPER_URL.fullmatch((entry.findtext("link") or "").strip())
+        title = " ".join((entry.findtext("title") or "").split())
+        abstract = re.sub(r"\AarXiv:\S+\s+Announce Type:\s*\S+\s*(?:Abstract:\s*)?", "",
+                          (entry.findtext("description") or "").strip())
+        try:
+            announced = parsedate_to_datetime(entry.findtext("pubDate") or "").date().isoformat()
+        except (ValueError, TypeError, OverflowError):
+            announced = ""
+        if kind not in ("new", "cross") or not link or not title or not abstract or not announced:
+            unreadable += 1
+            continue
+        rows.append(dict(url=link[1], title=title, abstract=abstract, announced=announced,
+                         authors=" ".join((entry.findtext("{*}creator") or "").split()),
+                         fields=[field.text for field in entry.findall("category") if field.text]))
+    return rows, len(entries), unreadable
+
+
+def read_papers(failures, current, *, failed_feeds, retry_counts, notes):
+    """Return papers from the three fixed feeds, each kept once, and the number of entries before filtering."""
+    papers = {}
+    total = failed = 0
+    limited = False
+    requested = False
+
+    def read(url):
+        nonlocal requested
+        if requested:
+            sleep(ARXIV_INTERVAL)
+            if not current():
+                return None
+        requested = True
+        return preview(url, feed=True)
+
+    for url in ARXIV_FEEDS:
+        label = f"arXiv 配信（{url.rsplit('/', 1)[1]}）"
+        if limited:
+            failed_feeds.add(url)
+            failures[label, "アクセス制限のため見送りました。"] += 1
+            continue
+        if not current():
+            return [], 0
+        try:
+            try:
+                data = read(url)
+            except TemporaryConnectionError:
+                retry_counts["attempted"] += 1
+                data = read(url)
+                if data:
+                    retry_counts["recovered"] += 1
+            if data is None:
+                return [], 0
+            rows, size, unreadable = paper_rows(data["xml"])
+        except ValueError as exc:
+            failed += 1
+            failed_feeds.add(url)
+            failures[label, str(exc)] += 1
+            limited = isinstance(exc, RateLimited)
+            continue
+        total += size
+        if unreadable:
+            failures[label, "形式が異なる論文を飛ばしました。"] += unreadable
+        if size >= ARXIV_FEED_SIZE:
+            notes.append(f"{label}は上限の{ARXIV_FEED_SIZE:,}件に達したため、載っていない論文があり得ます")
+        for row in rows:
+            papers.setdefault(row["url"], row)
+    if not total and not failed:
+        notes.append("配信なし（米国の土日や休日は論文が配信されません）")
+    return list(papers.values()), total
+
+
+def paper_pages(targets, papers, identify, is_known, exclude, current, *, unmatched):
+    """Yield new papers, title matches first. Rejected ones never use up a subscription's limit."""
+    folded = [(row, fold(row["title"]), fold(row["abstract"])) for row in papers]
+    queues, labels = [], {}
+    for key, (label, limit) in targets.items():
+        pattern = paper_pattern(key.removeprefix("arxiv:"))
+        in_title = [row for row, title, _ in folded if pattern.search(title)]
+        in_abstract = [row for row, title, abstract in folded
+                       if not pattern.search(title) and pattern.search(abstract)]
+        matches = in_title + in_abstract
+        if not matches:
+            unmatched.add(label)
+        for row in matches:
+            labels.setdefault(row["url"], []).append(label)
+        queues.append([limit, iter(matches)])
+
+    taken = set()
+
+    def next_row(rows):
+        for row in rows:
+            text = (row["title"] + " " + row["abstract"]).lower()
+            if row["url"] not in taken and not is_known(row["url"]) and not any(term in text for term in exclude):
+                taken.add(row["url"])
+                return row
+        return None
+
+    # Take turns so that a paper matching several rows does not always count against the first one.
+    while queues:
+        for queue in list(queues):
+            row = next_row(queue[1]) if queue[0] else None
+            if row is None:
+                queues.remove(queue)
+                continue
+            if not current():
+                return
+            queue[0] -= 1
+            found = stamp()
+            day, clock = found.split()
+            first_author, *others = row["authors"].split(", ")
+            heading = f"arXivの論文（{row['announced']}配信）\n著者 {row['authors'] or '不明'}\n分野 {'、'.join(row['fields'])}"
+            # Dated when found: the feed gives every paper the same announcement time.
+            yield dict(url=row["url"], key=identify(row["url"]), user=(first_author + (" ほか" if others else ""))[:70],
+                       title=row["title"][:200], text=f"{heading}\n\n{row['abstract']}"[:32000], fullText=False,
+                       posted=posting_time(found + "+09:00"), sources=labels[row["url"]], date=day, time=clock,
+                       discovered=True)
