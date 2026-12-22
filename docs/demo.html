@@ -829,9 +829,11 @@ function toast(text){
  timer=setTimeout(()=>$('toast').textContent='',4400)
 }
 function box(title,content,confirm='',label='決定'){
+ const replaced=modal.open&&$('dialogTitle')?.textContent!==title
  modal.innerHTML='<h2 id="dialogTitle">'+esc(title)+'</h2>'+content+'<div class="bottom">'+
   btn('close','閉じる')+(confirm?btn(confirm,label,'','btn primary'):'')+'</div>'
  if(!modal.open)modal.showModal()
+ if(replaced)modal.scrollTop=0
 }
 function link(url,label,cls='text'){
  return '<a class="'+cls+'" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+ico('out')+'</a>'
@@ -2770,13 +2772,13 @@ const guideSteps=[
  ['集める情報を決める','「取得設定」で、取得元、検索語、公開フィードを登録します。保存してある投稿は「保存情報を取込」、記事1件だけなら「URLを確認」から追加できます。'],
  ['記事を取得する','「取得・要約」を押し、投稿日と条件を確かめて実行します。毎日の取得を設定してあれば、「調査実行」で同じ条件をすぐに使えます。取得の結果は「最終取得」で確認できます。'],
  ['読む記事を選ぶ','「フィード」で日付を選びます。「朝の一覧」を押すと、その日の記事から最大10件（件数は変更可）を選んで表示します。用途やタグを押すと、当てはまる記事だけが残ります。'],
- ['詳しく読む','記事を押すと詳細が開きます。一覧の要約で足りなければ「詳しい要約を作る」、背景や関連情報まで知りたければ「調査する」を押します。星を付けた記事は「お気に入り」に並びます。'],
- ['探す・質問する','画面上部の検索は、「取得済み」なら保存した記事、「新着」ならまだ取得していない記事を探します。集めた記事をまとめて尋ねるときは「AIに質問」を使います。']]
+ ['詳しく読む','記事を押すと詳細が開きます。要約だけで足りなければ「詳しい要約を作る」で追加できます（要約と本文を保存済みの記事のみ）。Webの情報も調べるときは、質問を入力して「質問を確認」を押すか、「質問なしで調査」を押します。星を付けた記事は「お気に入り」に並びます。'],
+ ['探す・質問する','画面上部の検索は、「取得済み」なら保存した記事、「新着」なら「取得設定」で選んだサイトのうち公開検索できるものから、まだ取得していない記事を探します。集めた記事をまとめて尋ねるときは「AIに質問」を使います。']]
 function guideBox(){
  box('使い方ガイド','<div id="guide" tabindex="-1" autofocus>'+
   (demo?'<p class="hint">デモでは架空の記事と回答を使います。再読み込みすると元に戻ります。</p>':'')+
   '<ol>'+guideSteps.map(([title,text])=>'<li><h3>'+title+'</h3><p>'+text+'</p></li>').join('')+'</ol>'+
-  (demo?'':'<p class="note">要約、新着の検索、調査、AIへの質問では、Claudeの利用枠を使います。</p>')+
+  (demo?'':'<p class="note">取得時の公開検索、要約、ダイジェストの作成、新着の検索、調査、AIへの質問では、Claudeの利用枠を使います。</p>')+
   link('https://github.com/Sylphy0052/tech-feed-digest#readme','設定や機能の詳しい説明（README）')+'</div>')
  // Focusing the tall content scrolls the dialog, so return to its title.
  modal.scrollTop=0
@@ -3697,6 +3699,8 @@ async function dispatch(act,x,b){
  try{
   await action(act,x,b)
  }catch(e){
+  // The guide can be open while another action runs; its error does not belong there.
+  if(modal.open&&$('guide'))modal.close()
   if(modal.open){
    modal.querySelector('[role=alert]')?.remove()
    const alert=document.createElement('p')
