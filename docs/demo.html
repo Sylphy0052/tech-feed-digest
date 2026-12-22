@@ -1795,6 +1795,8 @@ const feedKinds={
  githubReleases:['GitHub','リリース'],githubPopular:['GitHub','人気リポジトリ'],rustBlog:['Rust Blog','公式Atom'],goBlog:['Go Blog','公式Atom']
 }
 const popularTopics=['harness claude code','context engineering agent','agent evals','claude code hooks','free llm api']
+// Keep in step with POPULAR_LIMIT and POPULAR_SEARCHES in feeds.py.
+const popularLimit=20,popularSearches=5
 const blogHosts={rustBlog:'blog.rust-lang.org',goBlog:'go.dev'}
 function feedName(kind,name=''){
  const github=kind==='githubReleases'
@@ -1840,7 +1842,7 @@ function validateFeeds(feeds){
   }else if(kind==='githubPopular'){
    if(name.length>80||!/^[\p{L}\p{N}_+#.-]+( [\p{L}\p{N}_+#.-]+)*$/u.test(name)||/(^| )(AND|OR|NOT)( |$)/.test(name))
     throw Error('人気リポジトリの検索語は80字以内の語を空白1つで区切ってください。「:」などの記号とAND・OR・NOTは使えません。')
-   if(limit>20)throw Error('人気リポジトリの件数は1〜20件で指定してください。')
+   if(limit>popularLimit)throw Error('人気リポジトリの件数は1〜'+popularLimit+'件で指定してください。')
   }else if(!/^[\p{L}\p{N}_+#.-]{1,80}$/u.test(name)||name==='.'||name==='..')
    throw Error('フィードの名前を入力してください。URLや空白は使えません。')
   if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('対象件数は1〜100件の整数で指定してください。')
@@ -1848,7 +1850,7 @@ function validateFeeds(feeds){
   if(seen.has(key))throw Error('同じフィードは1行にまとめてください。')
   seen.add(key)
  }
- if(feeds.filter(f=>f.kind==='githubPopular').length>5)throw Error('人気リポジトリの購読は5件までにしてください。')
+ if(feeds.filter(f=>f.kind==='githubPopular').length>popularSearches)throw Error('人気リポジトリの購読は'+popularSearches+'件までにしてください。')
 }
 function readSettings(){
  const includeGroups=parseGroups($('include').value)
@@ -1945,10 +1947,10 @@ function settingsBox(){
  esc((prefs.noteTags||[]).map(row=>row.join(', ')).join('\n'))+'</textarea></label>'+
  '<small>noteを選ぶと、入力したタグをnote.comに送ります。「#」を付けず、分野ごとに改行して最大3行、各行8個までカンマで区切ります。手動・日次取得では公開検索と併用し、タグだけでも取得できます。「毎日取得する」と「取得範囲を広げる」を両方選ぶと、1時間ごとにRSSの新着も確認してClaudeで要約します。</small>'+
  '<div class="row"><b>公開フィードの直接取得</b>'+btn('add-feed','＋ フィードを追加','','text')+btn('add-popular','＋ 人気リポジトリの例を追加','','text')+'</div>'+
- '<p class="note">種類・名前・対象件数（1〜100件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めます。GitHub以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
+ '<p class="note">種類・名前・対象件数（1〜100件、人気リポジトリは1〜'+popularLimit+'件）を指定します。登録したサイトでは公開検索の代わりに各フィードを使います。保存済みの記事も件数に含めますが、人気リポジトリは新しく載せる分だけを数えます。GitHub以外は期間外と分かる記事を件数から除きます。サイトのチェックを外すと休止し、行を外して保存すると購読を解除します。</p>'+
  '<div>'+sourceChoices(prefs,directHosts)+'</div>'+
  '<small>この3サイトは追加した配信だけを取得します。GitHubは公開リポジトリ名（例：cli/cli）をapi.github.comへ送り、認証なしで指定件数までのリリースを取得します。GitHubの通常の上限は同じIPアドレスから毎時60回です。RustとGoは各公式ブログのAtomを読みます。転送先や本文中のリンクには接続しません。</small><br>'+
- '<small>「GitHub・人気リポジトリ」は、入力した検索語をapi.github.comへ送ります。30日以内に作成された星50以上の公開リポジトリから、未保存のものを星の多い順に、指定件数（1〜20件）まで載せます。登録は5件までで、1時間ごとの確認では探しません。一覧の日付は見つけた日時です。説明とREADMEをClaudeに送って要約します。</small><br>'+
+ '<small>「GitHub・人気リポジトリ」は、入力した検索語をapi.github.comへ送ります。30日以内に作成された星50以上の公開リポジトリから、未保存のものを星の多い順に、指定件数まで載せます。購読は'+popularSearches+'件までで、1時間ごとの確認では探しません。一覧の日付は見つけた日時です。説明とREADMEをClaudeに送って要約します。</small><br>'+
  '<small>要約する場合は配信に含まれる本文か抜粋をClaudeに送ります。毎日の自動要約は下の上限に従い、手動・毎時取得には上限を適用しません。</small>'+
  '<div id="subscriptions">'+(prefs.feeds||[]).map(feedRow).join('')+'</div>'+
  '<label><input type="checkbox" id="expanded" '+(prefs.expanded?'checked':'')+'> 取得範囲を広げる</label>'+
@@ -2032,7 +2034,7 @@ function showCollection(scheduled=false,selection=null){
  (prefs.daily?.backfill||prefs.backfill?'<p>毎日の自動巡回の続きは取得しません。</p>':'')+
  (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
  (activeFeeds(prefs).length?'<p><b>直接取得</b><br>'+feedDescription(prefs)+'</p>':'')+
- (activeFeeds(prefs).some(f=>f.kind==='githubPopular')?'<p class="hint">人気リポジトリは投稿日で絞り込まず、今日の日付の一覧に載せます。終了日が昨日か今日のときだけ探します。</p>':'')+
+ (activeFeeds(prefs).some(f=>f.kind==='githubPopular')?'<p class="hint">人気リポジトリは投稿日で絞り込まず、今日の日付の一覧に載せます。終了日が前日か当日のときだけ探します。</p>':'')+
  (searchSites(prefs).length?'<div class="hint">'+searchDescription(prefs,terms)+'</div>'+
  (terms.length&&!demo?'<small>過去の記事を探すときは、指定期間の前後を含む日付条件も公開検索に送ります。</small>':''):'')+
  '<p>除外語　'+esc(exclude.join('、')||'なし')+'</p>'+
@@ -3357,8 +3359,8 @@ async function action(act,x,b){
   return
  case 'add-popular':{
   const listed=new Set(readFeeds().filter(f=>f.kind==='githubPopular').map(f=>f.name))
-  const rows=popularTopics.filter(name=>!listed.has(name)).slice(0,Math.max(0,5-listed.size))
-  if(!rows.length)return toast('人気リポジトリの購読は5件までです。')
+  const rows=popularTopics.filter(name=>!listed.has(name)).slice(0,Math.max(0,popularSearches-listed.size))
+  if(!rows.length)return toast('人気リポジトリの購読は'+popularSearches+'件までです。')
   $('subscriptions').insertAdjacentHTML('beforeend',rows.map(name=>feedRow({kind:'githubPopular',name})).join(''))
   $('check'+sites.indexOf('GitHub')).checked=true
   previewSettings()
