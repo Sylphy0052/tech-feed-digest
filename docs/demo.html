@@ -2636,7 +2636,8 @@ async function getPage(value,site){
  const key=await keyFor(u)
  const existing=state.items.find(x=>x.key===key||x.articleKey===key||x.url===u.href)
  if(existing)return existing
- if(state.removed.includes(key))throw Error('この項目は削除済みです。')
+ // The live server also checks this, and lets through an article that still has another saved copy.
+ if(demo&&state.removed.includes(key))throw Error('この項目は削除済みです。')
  if(demo)return {...demoItems[0],key,url:u.href,s:provider(u),date:today,star:false,saved:[],history:[]}
  const x=await normalize(await api('preview',{url:u.href,site}))
  const saved=state.items.find(y=>y.key===x.key||y.articleKey===x.key)
