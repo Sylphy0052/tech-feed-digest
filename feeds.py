@@ -561,6 +561,15 @@ def paper_url(url):
     return "https://arxiv.org/abs/" + re.sub(r"\.[A-Z]{2}/", "/", match[1]) if match else ""
 
 
+def paper_spellings(paper):
+    """Yield the addresses a deletion may have been recorded under before all of them shared one key."""
+    number = paper.removeprefix("https://arxiv.org/abs/")
+    for version in ("", *(f"v{n}" for n in range(1, 21))):
+        for host in ("https://arxiv.org", "https://www.arxiv.org", "http://arxiv.org", "http://www.arxiv.org"):
+            for page, suffix in (("abs", ""), ("html", ""), ("pdf", ""), ("pdf", ".pdf")):
+                yield f"{host}/{page}/{number}{version}{suffix}"
+
+
 def paper_rows(xml):
     """Return new and cross-listed papers, the number of entries, and the number of unreadable ones."""
     entries = feed_elements(xml)
@@ -664,7 +673,7 @@ def paper_pages(targets, papers, identify, is_known, exclude, current, *, unmatc
     def next_row(rows):
         for row in rows:
             text = (row["title"] + " " + row["abstract"]).lower()
-            if row["url"] not in taken and not is_known(row["url"]) and not any(term in text for term in exclude):
+            if row["url"] not in taken and not any(term in text for term in exclude) and not is_known(row["url"]):
                 taken.add(row["url"])
                 return row
         return None

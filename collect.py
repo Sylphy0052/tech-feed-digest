@@ -14,8 +14,8 @@ import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
-                   paper_pages, paper_url, parse_feed, popular_pages, read_papers, search_popular, split_popular,
-                   subscriptions)
+                   paper_pages, paper_spellings, paper_url, parse_feed, popular_pages, read_papers, search_popular,
+                   split_popular, subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -67,6 +67,9 @@ def known_keys(state):
 def seen_before(url, seen):
     if legacy_key(url) in seen or identify(url) in seen:
         return True
+    paper = paper_url(url)
+    if paper:
+        return any(legacy_key(form) in seen for form in paper_spellings(paper))
     canonical = note_url(url) or official_url(url)
     if not canonical:
         return False

@@ -741,11 +741,17 @@ def api(command, payload):
     if command == "preview":
         state = store("load", {})["state"]
         removed = set(state["removed"]) if state else set()
-        if seen_before(payload["url"], removed):
+        # An older version may have saved one article twice. Deleting one copy must not hide the other.
+        kept = {identify(item["url"]) for item in state["items"] if item.get("url")} if state else set()
+
+        def is_deleted(url):
+            return identify(url) not in kept and seen_before(url, removed)
+
+        if is_deleted(payload["url"]):
             raise ValueError("この項目は削除済みです。")
         site = payload.get("site")
         page = preview_note(payload["url"]) if site == "note" else preview(payload["url"])
-        if seen_before(page["url"], removed):
+        if is_deleted(page["url"]):
             raise ValueError("この項目は削除済みです。")
         if site in OFFICIAL and not article_path(page["url"], site):
             raise ValueError("転送先が対象の公式記事ではありません。")

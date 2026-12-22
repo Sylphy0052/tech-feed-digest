@@ -2634,13 +2634,14 @@ function urlBox(value=''){
 async function getPage(value,site){
  const u=publicURL(value)
  const key=await keyFor(u)
- if(state.removed.includes(key))throw Error('この項目は削除済みです。')
- const existing=state.items.find(x=>x.key===key||x.url===u.href)
+ const existing=state.items.find(x=>x.key===key||x.articleKey===key||x.url===u.href)
  if(existing)return existing
+ if(state.removed.includes(key))throw Error('この項目は削除済みです。')
  if(demo)return {...demoItems[0],key,url:u.href,s:provider(u),date:today,star:false,saved:[],history:[]}
  const x=await normalize(await api('preview',{url:u.href,site}))
- if(state.removed.includes(x.key))throw Error('この項目は削除済みです。')
- return state.items.find(y=>y.key===x.key||y.articleKey===x.key)||x
+ const saved=state.items.find(y=>y.key===x.key||y.articleKey===x.key)
+ if(!saved&&state.removed.includes(x.key))throw Error('この項目は削除済みです。')
+ return saved||x
 }
 async function previewBox(value,site){
  progress('原文を確認中…')
