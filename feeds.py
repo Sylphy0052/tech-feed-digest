@@ -45,6 +45,8 @@ DAILY_PAPERS_VOTES = 10
 DAILY_PAPERS_DAYS = 31
 DAILY_PAPERS_PAGE = 100
 DAILY_PAPERS_PAGES = 3
+DAILY_PAPERS_AUTHORS = 20
+DAILY_PAPERS_TIMEOUTS = 2
 PAPER_URL = re.compile(r"https?://(?:(?:www|export)\.)?arxiv\.org/(?:abs|html|pdf)/"
                        r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?(?:\.pdf)?/?(?:[?#].*)?", re.ASCII)
 SEARCH_WORDS = re.compile(r"[\w+#.-]+(?: [\w+#.-]+)*")
@@ -721,6 +723,11 @@ def daily_paper_days(period):
     return days, count > DAILY_PAPERS_DAYS
 
 
+def clean_line(text):
+    """Join lines, and replace lone surrogates, which JSON allows but the database cannot store."""
+    return " ".join(text.encode("utf-8", "replace").decode().split())
+
+
 def daily_paper_rows(data):
     """Return the readable papers in one page and the number of unreadable ones."""
     rows, unreadable = [], 0
@@ -728,28 +735,38 @@ def daily_paper_rows(data):
         paper = entry.get("paper") if isinstance(entry, dict) else None
         paper = paper if isinstance(paper, dict) else {}
         number, title, abstract, votes = (paper.get(key) for key in ("id", "title", "summary", "upvotes"))
-        link = paper_url(f"https://arxiv.org/abs/{number}")
+        link = paper_url("https://arxiv.org/abs/" + number) if isinstance(number, str) else ""
         if (not link or not isinstance(title, str) or not title.strip() or not isinstance(abstract, str)
                 or not abstract.strip() or type(votes) is not int):
             unreadable += 1
             continue
         authors = paper.get("authors")
-        names = [author["name"] for author in (authors if isinstance(authors, list) else ())
+        names = [clean_line(author["name"])[:80] for author in (authors if isinstance(authors, list) else ())
                  if isinstance(author, dict) and isinstance(author.get("name"), str)]
         code = paper.get("githubRepo")
-        rows.append(dict(url=link, number=number, title=" ".join(title.split()), abstract=abstract.strip(), votes=votes,
-                         authors=names, code=code if isinstance(code, str) else ""))
+        if not isinstance(code, str) or not re.fullmatch(rf"https://github\.com/{REPOSITORY}/?", code, re.ASCII):
+            code = ""
+        rows.append(dict(url=link, number=link.removeprefix("https://arxiv.org/abs/"), title=clean_line(title),
+                         abstract=abstract.encode("utf-8", "replace").decode().strip(), votes=votes, authors=names,
+                         code=code))
     return rows, unreadable
 
 
-def read_daily_papers(day, retry_counts):
-    """Return every readable paper listed on one day, the number of unreadable ones, and whether the list was cut."""
+def read_daily_papers(day, current, retry_counts):
+    """Return the readable papers of one day, the number of unreadable ones, and whether the list was cut.
+
+    Return None once the run has been stopped.
+    """
     papers, unreadable = {}, 0
     for page in range(DAILY_PAPERS_PAGES):
         url = f"https://{DAILY_PAPERS_HOST}/api/daily_papers?date={day}&limit={DAILY_PAPERS_PAGE}&p={page}"
+        if not current():
+            return None
         try:
             data = preview(url, feed=True)["papers"]
         except TemporaryConnectionError:
+            if not current():
+                return None
             retry_counts["attempted"] += 1
             data = preview(url, feed=True)["papers"]
             retry_counts["recovered"] += 1
@@ -771,24 +788,32 @@ def daily_paper_pages(targets, period, identify, is_known, exclude, failures, cu
     days, cut = daily_paper_days(period)
     if cut:
         notes.append(f"1回に読むのは{DAILY_PAPERS_DAYS}日分までのため、{days[0]}より前の一覧は読んでいません")
-    empty, low = [], []
-    read = found = 0
-    limited = False
+    empty, low, partly_low = [], [], []
+    read = found = timeouts = 0
+    skip_reason = ""
     for day in days:
         if not current():
             return
         source = f"{label} {day}の一覧"
-        if limited:
-            failures[source, "アクセス制限のため見送りました。"] += 1
+        if skip_reason:
+            failures[source, skip_reason] += 1
             continue
         try:
-            papers, unreadable, more = read_daily_papers(day, retry_counts)
+            result = read_daily_papers(day, current, retry_counts)
         except ValueError as exc:
             failed_feeds.add(key)
             failures[source, str(exc)] += 1
-            limited = isinstance(exc, RateLimited)
+            timeouts += isinstance(exc, TemporaryConnectionError)
+            if isinstance(exc, RateLimited):
+                skip_reason = "アクセス制限のため見送りました。"
+            elif timeouts >= DAILY_PAPERS_TIMEOUTS:
+                skip_reason = "接続の失敗が続いたため見送りました。"
             continue
+        if result is None:
+            return
+        papers, unreadable, more = result
         read += 1
+        cut = cut or more
         if unreadable:
             failures[source, "形式が異なる論文を飛ばしました。"] += unreadable
         if more:
@@ -803,7 +828,7 @@ def daily_paper_pages(targets, period, identify, is_known, exclude, failures, cu
         # Sorting is stable, so ties keep the order of the list.
         top = sorted((row for row in papers if row["votes"] >= DAILY_PAPERS_VOTES), key=lambda row: -row["votes"])[:limit]
         if not top:
-            low.append(day)
+            (partly_low if unreadable or more else low).append(day)
         found += len(top)
         for row in top:
             text = (row["title"] + " " + row["abstract"]).lower()
@@ -811,9 +836,13 @@ def daily_paper_pages(targets, period, identify, is_known, exclude, failures, cu
                 continue
             if not current():
                 return
+            # Long author lists must not push the abstract out of what Claude reads.
             authors = row["authors"]
+            names = ", ".join(authors[:DAILY_PAPERS_AUTHORS]) or "不明"
+            if len(authors) > DAILY_PAPERS_AUTHORS:
+                names += f" ほか{len(authors) - DAILY_PAPERS_AUTHORS}人"
             heading = (f"Hugging Faceの注目の論文（{day}の一覧、取得時の賛成票 {row['votes']}）\n"
-                       f"著者 {', '.join(authors) or '不明'}\nhttps://{DAILY_PAPERS_HOST}/papers/{row['number']}"
+                       f"著者 {names}\nhttps://{DAILY_PAPERS_HOST}/papers/{row['number']}"
                        + (f"\n公開コード {row['code']}" if row["code"] else ""))
             now_day, clock = stamp().split()
             yield dict(url=row["url"], key=identify(row["url"]),
@@ -828,3 +857,5 @@ def daily_paper_pages(targets, period, identify, is_known, exclude, failures, cu
         notes.append(f"論文が0件の一覧 {'、'.join(empty)}（{hint}）")
     if low:
         notes.append(f"賛成票{DAILY_PAPERS_VOTES}以上の論文がない一覧 {'、'.join(low)}")
+    if partly_low:
+        notes.append(f"読めた範囲に賛成票{DAILY_PAPERS_VOTES}以上の論文がない一覧 {'、'.join(partly_low)}")
