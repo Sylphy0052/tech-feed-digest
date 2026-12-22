@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from itertools import zip_longest
+from itertools import chain, zip_longest
 from threading import Event
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -13,7 +13,8 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import DIRECT_ONLY, article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, subscriptions
+from feeds import (DIRECT_ONLY, article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, popular_pages,
+                   split_popular, subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -612,7 +613,7 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
             checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None,
-            record_search_groups=False, defer_summaries=False):
+            record_search_groups=False, defer_summaries=False, record_stars=None):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
     article_failures = {}
@@ -632,6 +633,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     removed = set(state["removed"])
     feed_skip = known_keys(state) if new_only else removed
     existing = {identify(x["url"]): x for x in state["items"] if x.get("url")}
+    # The search shows today's popularity, so it cannot answer for a period that ended earlier.
+    popular_period = not new_only and period.last >= period.closed
     processed = set()
     added, changes, messages = [], [], []
     stop_reason = None
@@ -692,20 +695,31 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         search_added = Counter()
         note_feeds = None
         try:
-            targets = subscriptions(settings, site)
+            targets = subscriptions(settings, site, popular=popular_period)
             note_feeds = note_tag_feeds(settings.get("noteTags", [])) if site == "note" else None
         except ValueError as exc:
             targets = {}
             failures["設定", str(exc)] += 1
             pages = ()
         else:
+            if site in DIRECT_ONLY and not targets:
+                metrics[site] = dict(outcome="対象外の期間")
+                messages.append(f"{site} 人気リポジトリは終了日が前日か当日の取得でだけ探します。")
+                continue
             if targets:
                 if new_only and site == "Zenn":
                     lookback_hours = 12
-                pages = feed_pages(site, targets, identify, feed_skip, failures, current, deleted=deleted,
+                feeds, popular = split_popular(targets)
+                pages = feed_pages(site, feeds, identify, feed_skip, failures, current, deleted=deleted,
                                    expanded=expanded, limited_sites=limited_sites, failed_feeds=failed_feeds,
                                    retry_counts=retry_counts, period=period, observed=observed,
                                    on_failure=on_failure, skip_body=skip_body, lookback_hours=lookback_hours)
+                if popular:
+                    known = known_keys(state)
+                    pages = chain(pages, popular_pages(
+                        popular, identify, lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
+                        {x["repoId"] for x in state["items"] if "repoId" in x}, settings["exclude"], failures,
+                        current, limited_sites=limited_sites, failed_feeds=failed_feeds, record_stars=record_stars))
             elif queries or note_feeds:
                 if record_search_groups and queries:
                     search_groups = [None] * len(queries)
@@ -764,6 +778,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         for page in pages:
             search_row = page.pop("searchRow", 0)
             first = page.pop("searchFirst", period.first)
+            discovered = page.pop("discovered", False)
             if not targets and not page["fullText"]:
                 reason = "公開本文が不足しています。"
                 failures["本文取得", reason] += 1
@@ -797,9 +812,10 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 if not old:
                     undated[key] = dict(s=site, title=page["title"], url=page["url"], posted=posted)
                 continue
-            observed.add(day)
             dated.add(key)
-            if not first <= day <= period.last and not period.in_lookback(posted, lookback_hours):
+            if not discovered:
+                observed.add(day)
+            if not discovered and not first <= day <= period.last and not period.in_lookback(posted, lookback_hours):
                 stats["期間外"] += 1
                 continue
             if not old and not targets and count >= search_limit:
@@ -863,6 +879,9 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         if site in DIRECT_ONLY and targets:
             counts = Counter(label for item in added if item["s"] == site for label in item["sources"])
             details += "・" + "、".join(f"{label} 新着{counts[label]}件" for label, _ in targets.values())
+            if not popular_period and not new_only and any(
+                    f["kind"] == "githubPopular" for f in settings["feeds"]) and site == "GitHub":
+                details += "・人気リポジトリは対象外の期間のため見送り"
         if targets and lookback_hours:
             late = sum(period.in_lookback(item["posted"], lookback_hours)
                        for item in added if item["s"] == site)
