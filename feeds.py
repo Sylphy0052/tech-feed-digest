@@ -8,17 +8,20 @@ from time import sleep
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
+from changelogs import KINDS as CHANGELOG_KINDS
 from discovery import SITES, article_path
 from periods import posting_day
 from reader import (ARXIV_FEEDS, BLOG_FEEDS, NOTE_TAG_FEED, OFFICIAL_RSS, POPULAR_FEED, RELEASE_FEED, REPOSITORY,
                     Article, RateLimited, TemporaryConnectionError,
                     note_url, posting_time, prefer_posted, preview, stamp)
 
-DIRECT_ONLY = {"GitHub", "arXiv", "Hugging Face", *BLOG_FEEDS}
+CHANGELOG_SITES = {"Claude Docs", "OpenAI Docs"}
+DIRECT_ONLY = {"GitHub", "arXiv", "Hugging Face", *BLOG_FEEDS, *CHANGELOG_SITES}
 # These show what is new today, so hourly checks and earlier periods leave them out.
 DAILY_ONLY = {"githubPopular": "人気リポジトリ", "arxivPapers": "論文"}
 # Votes need a day to build up, so hourly checks leave these out too. Past lists stay available, so earlier periods do not.
-NOT_HOURLY = {*DAILY_ONLY, "dailyPapers"}
+# Changelogs are large pages that change a few times a day at most.
+NOT_HOURLY = {*DAILY_ONLY, "dailyPapers", *CHANGELOG_KINDS}
 SOURCES = {
     # Releases come first: they share an hourly request allowance with READMEs.
     "GitHub": (("githubReleases", "リリース", ""), ("githubPopular", "人気リポジトリ", "")),
@@ -26,6 +29,8 @@ SOURCES = {
     "Go Blog": (("goBlog", "公式Atom", ""),),
     "arXiv": (("arxivPapers", "論文", ""),),
     "Hugging Face": (("dailyPapers", "注目の論文", ""),),
+    "Claude Docs": (("claudeDocs", "更新履歴", ""),),
+    "OpenAI Docs": (("openaiDocs", "更新履歴", ""),),
     "Qiita": (("qiitaTags", "タグ", "tags/"), ("qiitaUsers", "ユーザー", "")),
     "Zenn": (("zennTopics", "トピック", "topics/"), ("zennUsers", "ユーザー", "")),
 }
@@ -92,6 +97,9 @@ def subscriptions(settings, site, *, recent=True):
             value, limit = feed["name"], feed["limit"]
             if type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError("対象件数は1〜100件の整数で指定してください。")
+            if key in CHANGELOG_KINDS:
+                targets.update({page: (source.label, limit) for page, source in CHANGELOG_KINDS[key].items()})
+                continue
             if key == "githubPopular":
                 if limit > POPULAR_LIMIT:
                     raise ValueError(f"人気リポジトリの件数は1〜{POPULAR_LIMIT}件で指定してください。")
