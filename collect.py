@@ -11,11 +11,12 @@ from time import monotonic
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import cli_usage
+from changelogs import changelog_pages, entry_fragment
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, daily_paper_pages, feed_pages, note_priority, note_tag_feeds,
-                   paper_pages, paper_spellings, paper_url, parse_feed, popular_pages, read_papers, search_popular,
-                   split_popular, subscriptions)
+from feeds import (CHANGELOG_SITES, DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, daily_paper_pages, feed_pages,
+                   note_priority, note_tag_feeds, paper_pages, paper_spellings, paper_url, parse_feed, popular_pages,
+                   read_papers, search_popular, split_popular, subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -30,7 +31,7 @@ def legacy_key(url):
                 "twitter.com": ("X", r"/status/(\d+)")}
     query = urlencode([(k, v) for k, v in parse_qsl(target.query, keep_blank_values=True)
                        if not k.startswith("utm_") and k not in ("s", "t", "ref")])
-    key = urlunsplit((target.scheme, target.netloc, target.path.rstrip("/"), query, ""))
+    key = urlunsplit((target.scheme, target.netloc, target.path.rstrip("/"), query, entry_fragment(url)))
     if name == "zenn.dev" and "/articles/" in target.path:
         key = "Zenn/" + target.path.rstrip("/")
     if name in patterns:
@@ -661,6 +662,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         observed = set()
         unknown = 0
         notes, unmatched = [], set()
+        # The size of each changelog at its last reading, to notice when a page stops being readable.
+        listed = dict(state.get("siteStatus", {}).get(site, {}).get("listed", {}))
 
         def skip_body(candidate):
             nonlocal skipped_bodies
@@ -727,6 +730,11 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                                           settings["exclude"], failures, current, observed=observed,
                                           failed_feeds=failed_feeds, retry_counts=retry_counts, notes=notes,
                                           unmatched=unmatched)
+            elif site in CHANGELOG_SITES:
+                pages = changelog_pages(targets, period, listed, identify,
+                                        lambda url: seen_before(url, removed) or bool(deleted and deleted(url)),
+                                        failures, current, failed_feeds=failed_feeds, retry_counts=retry_counts,
+                                        notes=notes)
             elif targets:
                 if new_only and site == "Zenn":
                     lookback_hours = 12
@@ -931,6 +939,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             problems[site] = errors or stop_reason
         reports[site] = dict(stamp=stamp(), success=not failures and not stop_reason,
                              outcome=outcome, errors=errors, details=details)
+        if listed:
+            reports[site]["listed"] = listed
         metrics[site] = dict(outcome=outcome, fetched=fetched, added=count, updated=updated,
                              duplicates=duplicates, skippedBodies=skipped_bodies, unknown=unknown,
                              failures=failures.total(), summaries=summaries,
