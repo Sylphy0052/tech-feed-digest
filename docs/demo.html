@@ -2032,6 +2032,7 @@ function showCollection(scheduled=false,selection=null){
  (prefs.daily?.backfill||prefs.backfill?'<p>毎日の自動巡回の続きは取得しません。</p>':'')+
  (prefs.expanded?'<p class="hint">取得範囲を広げます。Qiitaのタグは不足分を公開APIで補います。件数が増えるとClaudeの利用量も増えます。</p>':'')+
  (activeFeeds(prefs).length?'<p><b>直接取得</b><br>'+feedDescription(prefs)+'</p>':'')+
+ (activeFeeds(prefs).some(f=>f.kind==='githubPopular')?'<p class="hint">人気リポジトリは投稿日で絞り込まず、今日の日付の一覧に載せます。終了日が昨日か今日のときだけ探します。</p>':'')+
  (searchSites(prefs).length?'<div class="hint">'+searchDescription(prefs,terms)+'</div>'+
  (terms.length&&!demo?'<small>過去の記事を探すときは、指定期間の前後を含む日付条件も公開検索に送ります。</small>':''):'')+
  '<p>除外語　'+esc(exclude.join('、')||'なし')+'</p>'+
