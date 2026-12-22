@@ -908,6 +908,57 @@ function tagDialog(){
  draw()
  $('tag-term').focus()
 }
+// Rank saved articles by shared words (BM25), entirely on this page.
+const similarLimit=5,termSaturation=1.2,lengthWeight=.75,similarBodyLimit=700
+let similarIndex={docs:new Map(),postings:new Map(),average:0}
+function similarText(x){
+ const content=hasSummary(x)?x.summary:(x.text||'').slice(0,similarBodyLimit)
+ return [x.title,x.title,content,...x.tags].join(' ').toLowerCase()
+}
+function similarDoc(text){
+ const words=text.match(/[a-z][a-z0-9.+#-]+/g)||[]
+ // Japanese has no spaces, so use character pairs. Hiragana-only pairs are mostly grammar.
+ const pairs=(text.match(/[ぁ-んァ-ヶー一-龠]+/g)||[]).flatMap(run=>
+  Array.from({length:run.length-1},(_,i)=>run.slice(i,i+2))).filter(pair=>!/^[ぁ-ん]+$/.test(pair))
+ const counts=new Map()
+ for(const term of [...words,...pairs])counts.set(term,(counts.get(term)||0)+1)
+ return {text,counts,length:words.length+pairs.length}
+}
+function refreshSimilarIndex(){
+ const previous=similarIndex.docs
+ const docs=new Map(state.items.filter(x=>!x.members).map(x=>{
+  const text=similarText(x),known=previous.get(x.key)
+  return [x.key,known?.text===text?known:similarDoc(text)]
+ }))
+ if(docs.size===previous.size&&[...docs].every(([key,doc])=>previous.get(key)===doc))return similarIndex
+ const postings=new Map()
+ let total=0
+ for(const [key,{counts,length}] of docs){
+  total+=length
+  for(const [term,count] of counts){
+   if(!postings.has(term))postings.set(term,[])
+   postings.get(term).push([key,count])
+  }
+ }
+ similarIndex={docs,postings,average:total/docs.size||1}
+ return similarIndex
+}
+function similarArticles(x){
+ const {docs,postings,average}=refreshSimilarIndex()
+ const scores=new Map()
+ for(const term of docs.get(x.key)?.counts.keys()||[]){
+  const found=postings.get(term)
+  const rarity=Math.log(1+(docs.size-found.length+.5)/(found.length+.5))
+  for(const [key,count] of found){
+   const saturation=termSaturation*(1-lengthWeight+lengthWeight*docs.get(key).length/average)
+   scores.set(key,(scores.get(key)||0)+rarity*count*(termSaturation+1)/(count+saturation))
+  }
+ }
+ // An older version may have saved the same article twice.
+ const identity=y=>y.articleKey||y.key
+ return state.items.filter(y=>scores.has(y.key)&&identity(y)!==identity(x))
+  .sort((a,b)=>scores.get(b.key)-scores.get(a.key)).slice(0,similarLimit)
+}
 function tagsOf(x){return [...new Set(x.tags.map(t=>t.trim().toLowerCase()).filter(Boolean))]}
 function postingInfo(value){
  const match=value?.trim().match(/^(\d{4}-\d\d-\d\d)(?:[T ]([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?(?:\.\d+)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/)
