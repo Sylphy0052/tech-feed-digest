@@ -303,7 +303,8 @@ def read_outline(value):
 
 
 @cli_usage.operation("個別要約")
-def summarize(text, *, before_send=None, outline=True):
+def summarize(text, *, before_send=None, outline=False):
+    # The outline triples the output, so only a request for one article asks for it.
     if not text.strip():
         raise ValueError("入力不足です。本文または抜粋が必要です。")
     detail = ('outlineには、原文を開かなくても内容が分かる詳しい要約を3〜5項目で書く。'

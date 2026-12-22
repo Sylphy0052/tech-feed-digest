@@ -112,11 +112,8 @@ def apply_articles(state, result):
             item.pop("summaryHold", None)
         item["publicSummary"] = digests.ready(page)
         item["purposes"] = page.get("purposes", [])
-        # A failed or held update has no outline, and the previous one describes the old text.
-        if "outline" in page:
-            item["outline"] = page["outline"]
-        else:
-            item.pop("outline", None)
+        # The saved outline describes the old text. The reader can request a new one.
+        item.pop("outline", None)
         item["tags"] = list(dict.fromkeys(item["tags"] + page["tags"])) if item["saved"] else page["tags"]
         updated += 1
     known = known_keys(state)
@@ -771,7 +768,7 @@ def api(command, payload):
 
         try:
             with cli_usage.source(payload.get("site")):
-                return summarize(payload["text"], before_send=check_version)
+                return summarize(payload["text"], before_send=check_version, outline=payload.get("outline") is True)
         except UsageLimitError as exc:
             return {"failure": str(exc), "stopped": True}
         except ValueError as exc:

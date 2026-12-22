@@ -3802,7 +3802,7 @@ async function collect(scheduled,selection,checkUpdates=false){
 // Keep the saved summary, tags and public status. Only the missing outline is stored.
 async function createOutline(x){
  progress('詳しい要約を作成中…')
- const result=demo?{outline:sampleOutline(x)}:await api('summarize',{text:x.text,version,site:x.s})
+ const result=demo?{outline:sampleOutline(x)}:await api('summarize',{text:x.text,version,site:x.s,outline:true})
  if(!present(x))return
  if(result.failure)throw Error(result.failure)
  if(!Array.isArray(result.outline))throw Error('詳しい要約を受け取れませんでした。もう一度お試しください。続く場合はアプリを再起動してください。')
@@ -3811,8 +3811,10 @@ async function createOutline(x){
  toast(x.outline.length?'詳しい要約を作成しました':'本文が短いため、詳しい要約は作られませんでした')
 }
 function sampleOutline(x){return x.points.map(({name,text})=>({heading:name,body:text}))}
+// Renew the outline only where the reader already asked for one.
 async function updateSummary(x){
- const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags,purposes:x.purposes,outline:sampleOutline(x)}:await api('summarize',{text:x.text,version,site:x.s})
+ const outline=Boolean(x.outline?.length)
+ const result=demo?{summary:x.points.map(p=>p.text).join(''),tags:x.tags,purposes:x.purposes,...(outline&&{outline:sampleOutline(x)})}:await api('summarize',{text:x.text,version,site:x.s,outline})
  if(!present(x))return result
  delete x.publicSummary
  delete x.summaryHold
@@ -3822,7 +3824,6 @@ async function updateSummary(x){
   x.summary=result.summary
   x.purposes=result.purposes||[]
   if(Array.isArray(result.outline))x.outline=result.outline
-  else delete x.outline
   x.tags=[...new Set([...x.tags,...result.tags])]
   x.summaryFailed=false
  }
