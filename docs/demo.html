@@ -375,6 +375,19 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
  #finder input{min-width:0}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+/* Only the search box gives way, so header labels stay on one line. */
+.brand,header>.btn{flex:none;white-space:nowrap}
+#finder,#finder input{min-width:0}
+#modal:has(#guide){width:640px;max-height:88vh}
+#guide:focus{outline:0}
+#guide ol{list-style:none;padding:0;margin:0;counter-reset:step}
+#guide li{counter-increment:step;position:relative;padding:14px 0 14px 40px;border-top:1px solid var(--line)}
+#guide li:before{content:counter(step);position:absolute;left:0;top:14px;width:26px;height:26px;border-radius:50%;background:var(--tint);color:var(--blue);font-size:14px;font-weight:700;line-height:26px;text-align:center}
+#guide h3{font-size:16px;line-height:26px;margin:0 0 4px}
+#guide p{font-size:14px;line-height:1.8;margin:0}
+#guide .hint{margin:0 0 14px}
+#guide .note{margin-top:4px}
+#guide>a{margin-left:-5px}
 #modal:has(#subscriptions){width:590px}
 .subscription{display:grid;grid-template-columns:1.4fr 1.2fr 94px auto;gap:8px;align-items:center;margin-top:8px}
 .subscription>*{min-width:0;font-size:13px}
@@ -388,6 +401,7 @@ aside .run-now{background:#13343d;color:var(--blue);border:1px solid #24575e}
 <header>
 <div class="brand"><svg width="33" height="33" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#235fdb"/><path d="M7 11l10-5 10 5-10 5z" fill="white"/><path d="M7 16l10 5 10-5M7 21l10 5 10-5" stroke="white" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Tech Digest</div>
 <span class="demo" id="badge">DEMO</span>
+<button class="btn" data-act="guide" aria-haspopup="dialog">使い方</button>
 <form id="finder" class="row">
 <select id="scope" aria-label="検索対象"><option>取得済み</option><option>新着</option></select>
 <input id="term" type="search" maxlength="120" aria-label="検索語" placeholder="キーワード検索">
@@ -2752,6 +2766,21 @@ function render(keepKey){
 }
 
 let previewItem=null,chosen=null
+const guideSteps=[
+ ['集める情報を決める','「取得設定」で、取得元、検索語、公開フィードを登録します。保存してある投稿は「保存情報を取込」、記事1件だけなら「URLを確認」から追加できます。'],
+ ['記事を取得する','「取得・要約」を押し、投稿日と条件を確かめて実行します。毎日の取得を設定してあれば、「調査実行」で同じ条件をすぐに使えます。取得の結果は「最終取得」で確認できます。'],
+ ['読む記事を選ぶ','「フィード」で日付を選びます。「朝の一覧」を押すと、その日の記事から最大10件（件数は変更可）を選んで表示します。用途やタグを押すと、当てはまる記事だけが残ります。'],
+ ['詳しく読む','記事を押すと詳細が開きます。一覧の要約で足りなければ「詳しい要約を作る」、背景や関連情報まで知りたければ「調査する」を押します。星を付けた記事は「お気に入り」に並びます。'],
+ ['探す・質問する','画面上部の検索は、「取得済み」なら保存した記事、「新着」ならまだ取得していない記事を探します。集めた記事をまとめて尋ねるときは「AIに質問」を使います。']]
+function guideBox(){
+ box('使い方ガイド','<div id="guide" tabindex="-1" autofocus>'+
+  (demo?'<p class="hint">デモでは架空の記事と回答を使います。再読み込みすると元に戻ります。</p>':'')+
+  '<ol>'+guideSteps.map(([title,text])=>'<li><h3>'+title+'</h3><p>'+text+'</p></li>').join('')+'</ol>'+
+  (demo?'':'<p class="note">要約、新着の検索、調査、AIへの質問では、Claudeの利用枠を使います。</p>')+
+  link('https://github.com/Sylphy0052/tech-feed-digest#readme','設定や機能の詳しい説明（README）')+'</div>')
+ // Focusing the tall content scrolls the dialog, so return to its title.
+ modal.scrollTop=0
+}
 function urlBox(value=''){
  box('URLから確認','<p>公開記事のURLを入力してください。ログイン情報や秘密のリンクを含めないでください。</p>'+
   '<label>記事・投稿のURL<input id="url" type="url" value="'+esc(value)+'" placeholder="https://…"></label>'+
@@ -3509,6 +3538,7 @@ async function action(act,x,b){
   cardLimit=100;trendRoot=null;modal.close();break
  case 'prev':case 'next':date=shift(date,act==='prev'?-1:1);trendRoot=null;break
  case 'view-url':return previewBox(x.url,x.s)
+ case 'guide':return guideBox()
  case 'url':return urlBox()
  case 'preview':return previewBox($('url').value)
  case 'fromURL':return researchBox(previewItem)
@@ -3661,7 +3691,7 @@ async function dispatch(act,x,b){
  const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','month-prev','month-next','unknown','prev','next','clear-summary-filter',
   'tag','purpose','more-tags','clear-facets','all-days','one-day','close-reader'].includes(act)
  if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
- if(busy&&!browsing&&!['close','status','options','confirm','delete','show','copy'].includes(act))
+ if(busy&&!browsing&&!['close','guide','status','options','confirm','delete','show','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
  const owner=!busy
  try{
