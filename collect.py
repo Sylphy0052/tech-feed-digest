@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
-from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
+from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, daily_paper_pages, feed_pages, note_priority, note_tag_feeds,
                    paper_pages, paper_spellings, paper_url, parse_feed, popular_pages, read_papers, search_popular,
                    split_popular, subscriptions)
 from periods import collection_period, posting_day
@@ -720,6 +720,13 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 pages = paper_pages(targets, papers, identify,
                                     lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
                                     settings["exclude"], current, unmatched=unmatched) if entry_count else ()
+            elif site == "Hugging Face":
+                known = known_keys(state)
+                pages = daily_paper_pages(targets, period, identify,
+                                          lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
+                                          settings["exclude"], failures, current, observed=observed,
+                                          failed_feeds=failed_feeds, retry_counts=retry_counts, notes=notes,
+                                          unmatched=unmatched)
             elif targets:
                 if new_only and site == "Zenn":
                     lookback_hours = 12
@@ -794,8 +801,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         for page in pages:
             search_row = page.pop("searchRow", 0)
             first = page.pop("searchFirst", period.first)
-            # Popular repositories and papers are dated when found and arrive with exclusions already applied.
-            # The heading we add must not match an exclusion, and the date says nothing about coverage.
+            # Popular repositories and papers arrive already selected, with exclusions applied before we add a heading.
+            # Most are dated when found, which says nothing about coverage. Daily papers record the lists they read.
             discovered = page.pop("discovered", False)
             if not targets and not page["fullText"]:
                 reason = "公開本文が不足しています。"

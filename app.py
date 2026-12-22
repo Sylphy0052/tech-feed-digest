@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from discovery import (ARTICLE_SITES, OFFICIAL, SITES, ResearchTimeout, UsageLimitError, article_path, daily_digest,
                        investigate, search, summarize)
-from feeds import DAILY_ONLY, SOURCES
+from feeds import NOT_HOURLY, SOURCES
 from reader import JST, prefer_posted, preview
 from reading import KINDS, reading_ranks, validate_reading
 from retry_articles import missing_rss, recover_rss, retry_articles
@@ -511,7 +511,7 @@ def feed_sites(settings):
 def hourly_sites(settings):
     # Popular repositories and papers are searched once a day, not on hourly checks.
     return feed_sites(dict(settings, feeds=[feed for feed in settings.get("feeds", [])
-                                            if feed["kind"] not in DAILY_ONLY]))
+                                            if feed["kind"] not in NOT_HOURLY]))
 
 
 def next_collection(state, now):
