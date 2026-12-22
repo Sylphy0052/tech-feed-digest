@@ -2791,6 +2791,7 @@ function render(keepKey){
   $('digest').innerHTML=''
   $('facets').innerHTML=''
   detailKey=null
+  opened=null
   return renderChats()
  }
  const terms=preferenceGroups(state.settings,state.items).flat()
@@ -2800,8 +2801,11 @@ function render(keepKey){
  if(mode==='spark')list.sort((a,b)=>b.history.at(-1).stamp.localeCompare(a.history.at(-1).stamp))
  if(keepKey===active&&active)cardLimit=Math.max(cardLimit,list.findIndex(x=>x.key===active)+1)
  const shown=list.slice(0,cardLimit)
+ if(opened&&(opened.from!==active||opened.view!==listView()||!openedArticle()))opened=null
  if(!shown.some(x=>x.key===active)&&!picks.some(({x})=>x.key===active))active=shown[0]?.key
- const selected=mode==='trend'?trendRoot:list.find(x=>x.key===active)
+ // A refresh can move the selection without the reader choosing another article.
+ if(opened)opened={...opened,from:active}
+ const selected=mode==='trend'?trendRoot:openedArticle()||list.find(x=>x.key===active)
  $('context').innerHTML=mode==='trend'?'<div class="row">'+
   [1,7,30].map(n=>btn('period-'+n,n+'日','','text'+(n===period?' primary':''))).join('')+
   '<small>前期 '+esc(periodLabel(shift(date,1-2*period),shift(date,-period)))+'</small></div>':
@@ -2916,7 +2920,7 @@ async function research(x){
    loadState(await api('history',{item:{...x,history:[]},entry,settings:state.settings}))
   }finally{savingHistory=false}
  }
- mode='spark';source='';active=x.key;clearFacets();detailKey=null
+ mode='spark';source='';active=x.key;opened=null;clearFacets();detailKey=null
  window.scrollTo(0,0)
  toast('履歴に追加しました')
 }
@@ -2946,6 +2950,12 @@ function rankReasons({excluded,reading,added,inferred,feedback}){
   btn('settings','取得設定を見直す','settings','text','data-field="'+target+'"')+'</div>'
 }
 let detailKey=null,reading=false
+// A similar article opened over the list selection. It lasts while the list stays the same.
+let opened=null
+function listView(){
+ return JSON.stringify([mode,source,date,basis,period,query,purposeFilter,[...tagFilter.keys()],$('summary-filter').value])
+}
+function openedArticle(){return opened&&state.items.find(x=>x.key===opened.key)}
 // On narrow screens the article opens over the list and closes back to the same card.
 function setReader(open){
  reading=open
@@ -3023,12 +3033,12 @@ function changeView(next){
  const compare=['feed','trend'].includes(mode)&&['feed','trend'].includes(next)
  if(!compare)source=''
  if(!compare||!date)date=currentDay()
- mode=next;active=null;trendRoot=null
+ mode=next;active=null;opened=null;trendRoot=null
  window.scrollTo(0,0)
 }
 function focusedItem(){
  if(mode==='trend')return trendRoot
- return [...state.items,...results].find(x=>x.key===active)
+ return openedArticle()||[...state.items,...results].find(x=>x.key===active)
 }
 function updateStatus(){
  const live=collection&&(!busy||collecting)
@@ -3495,7 +3505,7 @@ async function action(act,x,b){
   if(!b.isConnected||!modal.open)return
   x=(update?.state||state).items.find(item=>item.key===b.dataset.pick)
   if(!x)return weeklyBox($('week-day').value,'記事が削除されたため、集計を更新しました。')
-  const draft=active===x.key?$('follow')?.value:''
+  const draft=detailKey===x.key?$('follow')?.value:''
   if(update)loadState(update)
   modal.close()
   changeView('feed')
@@ -3534,13 +3544,13 @@ async function action(act,x,b){
   return morningBox()
  }
  case 'morning-all':case 'morning-show':{
-  const previous=active,draft=$('follow')?.value
+  const previous=detailKey,draft=$('follow')?.value
   modal.close()
   if(act==='morning-all'){source='';$('summary-filter').value=''}
-  else active=x?.key
+  else{active=x?.key;opened=null}
   cardLimit=Math.max(cardLimit,base().length)
   render()
-  if(draft&&active===previous&&$('follow'))$('follow').value=draft
+  if(draft&&detailKey===previous&&$('follow'))$('follow').value=draft
   $('list').scrollIntoView()
   if(act==='morning-show'){
    $('list').querySelector('.selected')?.focus()
@@ -3612,9 +3622,14 @@ async function action(act,x,b){
  }
  case 'star':
   if(x.pending)return previewBox(x.url,x.s)
-  x.star=!x.star;merge(x);active=x.key;await save()
+  x.star=!x.star;merge(x);active=x.key;opened=null;await save()
   toast(x.star?'お気に入りに登録しました':'お気に入りから解除しました');break
- case 'show':active=x.key;break
+ case 'show':active=x.key;opened=null;break
+ case 'similar':case 'close-similar':
+  opened=act==='similar'&&x&&x.key!==active?{key:x.key,from:active,view:listView()}:null
+  render()
+  ;($('close-similar')||$('detail').querySelector('.source-link'))?.focus({preventScroll:true})
+  return
  case 'original':return box('原文のプレビュー','<p>架空の記事のため、原文例を表示します。</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.text)+'</p>')
  case 'research':case 'follow':
   if(x.pending)return previewBox(x.url,x.s)
@@ -3744,7 +3759,7 @@ async function dispatch(act,x,b){
  const browsing=/^(site-|mode-|period-)/.test(act)||['days','jump','month-prev','month-next','unknown','prev','next','clear-summary-filter',
   'tag','purpose','more-tags','clear-facets','all-days','one-day','close-reader'].includes(act)
  if(savingHistory&&act==='delete')return toast('調査結果の保存後に削除してください。')
- if(busy&&!browsing&&!['close','guide','status','options','confirm','delete','show','copy'].includes(act))
+ if(busy&&!browsing&&!['close','guide','status','options','confirm','delete','show','similar','close-similar','copy'].includes(act))
   return toast('処理中です。完了までお待ちください。')
  const owner=!busy
  try{
