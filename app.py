@@ -337,6 +337,8 @@ def store(command, payload):
             if command == "daily" and updated is not None:
                 db.execute("DELETE FROM feed_pending")
                 db.execute("DELETE FROM daily_plan")
+                # Old counts expire even after every popular search has been removed.
+                save_stars(db, [])
             if updated is None:
                 if command == "manual":
                     raise ValueError("設定が変更されたため調査結果を保存しませんでした。")
@@ -457,6 +459,13 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
             return store("checkpoint", dict(settings=settings, entry=entry, is_update=is_update,
                                             checked_version=checked_version, reserve_day=daily if reserve else None))
 
+    def record_stars(rows):
+        # The counts are extra data. Failing to save them must not stop the collection.
+        try:
+            store("stars", rows)
+        except sqlite3.Error as exc:
+            raise ValueError("星の数を保存できませんでした。") from exc
+
     result = None
     used = 0
     if scheduled and daily:
@@ -475,7 +484,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
                              checkpoint=checkpoint if scheduled else None,
                              can_send=can_send if scheduled else None, rss_matches=rss_matches,
                              record_search_groups=scheduled and bool(daily),
-                             record_stars=lambda rows: store("stars", rows))
+                             record_stars=record_stars)
             if result and rss_matches:
                 result["rssMatches"] = rss_matches
             if result and deferred:

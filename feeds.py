@@ -400,14 +400,15 @@ def feed_pages(site, targets, identify, removed, failures, current, *, period, o
 
 
 def popular_rows(data):
-    """Read only the fields we use. The search API must describe public repositories."""
+    """Return public repositories with only the fields we use, and the number of unreadable entries."""
     items = data.get("items") if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise ValueError("GitHubの検索結果の形式を確認してください。")
-    rows = []
+    rows, unreadable = [], 0
     for item in items:
         if not isinstance(item, dict):
-            raise ValueError("GitHubの検索結果を読めませんでした。")
+            unreadable += 1
+            continue
         name, about = item.get("full_name"), item.get("description")
         created = posting_time(item["created_at"]) if isinstance(item.get("created_at"), str) else ""
         if (type(item.get("id")) is not int or type(item.get("stargazers_count")) is not int
@@ -415,32 +416,49 @@ def popular_rows(data):
                 or not isinstance(name, str) or not re.fullmatch(REPOSITORY, name)
                 or item.get("html_url") != f"https://github.com/{name}"
                 or about is not None and not isinstance(about, str)):
-            raise ValueError("GitHubの検索結果を読めませんでした。")
+            unreadable += 1
+            continue
         rows.append(dict(id=item["id"], name=name, url=item["html_url"], about=" ".join((about or "").split()),
                          stars=item["stargazers_count"], created=created[:10]))
-    return rows
+    return rows, unreadable
 
 
-def popular_pages(targets, identify, is_known, known_ids, exclude, failures, current, *, limited_sites,
-                  failed_feeds, record_stars=None):
+def search_popular(targets, failures, current, *, failed_feeds, record_stars=None):
+    """Run every search and record the star counts before any article is read, so a later stop keeps them."""
+    found = []
+    limited = False
+    for url, (label, limit) in targets.items():
+        if limited:
+            failed_feeds.add(url)
+            failures[label, "アクセス制限のため見送りました。"] += 1
+            continue
+        if not current():
+            return []
+        try:
+            rows, unreadable = popular_rows(preview(url, feed=True)["popular"])
+        except ValueError as exc:
+            failed_feeds.add(url)
+            failures[label, str(exc)] += 1
+            limited = isinstance(exc, RateLimited)
+            continue
+        if unreadable:
+            failures[label, "形式が異なる検索結果を飛ばしました。"] += unreadable
+        if record_stars:
+            try:
+                record_stars(rows)
+            except ValueError as exc:
+                failures[label, str(exc)] += 1
+        found.append((label, limit, rows))
+    return found
+
+
+def popular_pages(found, identify, is_known, known_ids, exclude, failures, current, *, limited_sites):
     """Yield new repositories, most starred first. Rejected ones never use up a subscription's limit."""
     def excluded(text):
         return any(term in text.lower() for term in exclude)
 
     queues, labels = [], {}
-    for url, (label, limit) in targets.items():
-        if not current():
-            return
-        try:
-            rows = popular_rows(preview(url, feed=True)["popular"])
-        except ValueError as exc:
-            failed_feeds.add(url)
-            failures[label, str(exc)] += 1
-            if isinstance(exc, RateLimited):
-                break
-            continue
-        if record_stars:
-            record_stars(rows)
+    for label, limit, rows in found:
         for row in rows:
             labels.setdefault(row["id"], []).append(label)
         queues.append([label, limit, iter(rows)])
@@ -471,6 +489,7 @@ def popular_pages(targets, identify, is_known, known_ids, exclude, failures, cur
                 failures[stage, "アクセス制限のため見送りました。"] += 1
                 return
             if reads == README_LIMIT:
+                failures[stage, f"1回の取得の上限（{README_LIMIT}回）に達したため、残りを見送りました。"] += 1
                 return
             reads += 1
             try:

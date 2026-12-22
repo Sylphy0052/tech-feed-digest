@@ -14,7 +14,7 @@ import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import (DIRECT_ONLY, article_url, feed_pages, note_priority, note_tag_feeds, parse_feed, popular_pages,
-                   split_popular, subscriptions)
+                   search_popular, split_popular, subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -716,10 +716,12 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                                    on_failure=on_failure, skip_body=skip_body, lookback_hours=lookback_hours)
                 if popular:
                     known = known_keys(state)
+                    found = search_popular(popular, failures, current, failed_feeds=failed_feeds,
+                                           record_stars=record_stars)
                     pages = chain(pages, popular_pages(
-                        popular, identify, lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
+                        found, identify, lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
                         {x["repoId"] for x in state["items"] if "repoId" in x}, settings["exclude"], failures,
-                        current, limited_sites=limited_sites, failed_feeds=failed_feeds, record_stars=record_stars))
+                        current, limited_sites=limited_sites))
             elif queries or note_feeds:
                 if record_search_groups and queries:
                     search_groups = [None] * len(queries)
@@ -778,6 +780,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         for page in pages:
             search_row = page.pop("searchRow", 0)
             first = page.pop("searchFirst", period.first)
+            # Popular repositories are dated when found and arrive with exclusions already applied.
+            # The heading we add must not match an exclusion, and the date says nothing about coverage.
             discovered = page.pop("discovered", False)
             if not targets and not page["fullText"]:
                 reason = "公開本文が不足しています。"
@@ -793,7 +797,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 continue
             old = existing.get(key)
             body = (page["title"] + " " + page["text"]).lower()
-            if any(t in body for t in settings["exclude"]):
+            if not discovered and any(t in body for t in settings["exclude"]):
                 stats["除外語"] += 1
                 continue
             if not current():
@@ -879,8 +883,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
         if site in DIRECT_ONLY and targets:
             counts = Counter(label for item in added if item["s"] == site for label in item["sources"])
             details += "・" + "、".join(f"{label} 新着{counts[label]}件" for label, _ in targets.values())
-            if not popular_period and not new_only and any(
-                    f["kind"] == "githubPopular" for f in settings["feeds"]) and site == "GitHub":
+            if site == "GitHub" and not new_only and not popular_period and any(
+                    f["kind"] == "githubPopular" for f in settings["feeds"]):
                 details += "・人気リポジトリは対象外の期間のため見送り"
         if targets and lookback_hours:
             late = sum(period.in_lookback(item["posted"], lookback_hours)
