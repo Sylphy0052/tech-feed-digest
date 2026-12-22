@@ -68,6 +68,7 @@ class Library:
     articles: list[Item]
     topics: list[Item]
     withheld: list[Item]
+    withheld_topics: list[Item]
     state: dict[str, Any]
 
 
@@ -119,12 +120,14 @@ def load_library() -> Library:
     hidden = {item["key"] for item in withheld}
     articles = [item for item in singles if item["key"] not in hidden]
     visible = {item["key"] for item in articles}
-    topics = [
-        item
-        for item in state["items"]
-        if item.get("members") and visible.issuperset(item["members"])
-    ]
-    return Library(articles, topics, withheld, state)
+    groups = [item for item in state["items"] if item.get("members")]
+    topics = [item for item in groups if visible.issuperset(item["members"])]
+    withheld_topics = (
+        []
+        if _include_private
+        else [item for item in groups if not visible.issuperset(item["members"])]
+    )
+    return Library(articles, topics, withheld, withheld_topics, state)
 
 
 def fold_tag(tag: str) -> str:
@@ -151,7 +154,10 @@ def scorer(query: str) -> Callable[[Item], int]:
         if any(char.isalpha() and not char.isascii() for char in word)
         and not re.fullmatch("[ぁ-ん]", word)
     }
-    if not patterns and not pairs and not phrases:
+    # Hiragana such as について is often filler. It ranks matches but cannot make one beside other words.
+    kana = {phrase for phrase in phrases if re.fullmatch("[ぁ-んー]+", phrase)}
+    has_other_words = bool(patterns or pairs or phrases - kana)
+    if not has_other_words and not kana:
         raise ToolError(
             "検索できる語がありません。英数字か、2文字以上の日本語の語を入れてください。"
         )
@@ -160,12 +166,13 @@ def scorer(query: str) -> Callable[[Item], int]:
         header = " ".join(
             [item["title"], item.get("summary", ""), *item["tags"]]
         ).lower()
-        total = 0
+        total = bonus = 0
         for text, weight in ((header, 3), (item.get("text", "").lower(), 1)):
             total += weight * sum(bool(pattern.search(text)) for pattern in patterns)
             total += weight * sum(pair in text for pair in pairs)
-            total += 3 * sum(phrase in text for phrase in phrases)
-        return total
+            total += 3 * sum(phrase in text for phrase in phrases - kana)
+            bonus += 3 * sum(phrase in text for phrase in kana)
+        return 0 if has_other_words and not total else total + bonus
 
     return score
 
@@ -267,6 +274,7 @@ def get_article(
     """1件の要約全文、保存済みの本文、過去の深掘り調査の要点を返す。
 
     is_full_textがfalseなら、textは抜粋の場合がある。
+    research_withheldは、非公開の投稿を含みうる記事と一緒に調べたため返さなかった調査の数。
     next_offsetがnullでなければ、その値をoffsetに渡すと本文の続きを読める。
     """
     library = load_library()
@@ -311,6 +319,11 @@ def get_article(
             }
             for entry in history
         ],
+        "research_withheld": sum(
+            len(topic.get("history", []))
+            for topic in library.withheld_topics
+            if item["key"] in topic["members"]
+        ),
     }
 
 
@@ -323,10 +336,11 @@ def get_digest(
         bool, Field(description="元記事のタイトルとURLも返す。100件を超える日もある")
     ] = False,
 ) -> dict[str, Any]:
-    """指定日の日別ダイジェストを返す。dayを省くと最新の日を返す。
+    """指定日の日別ダイジェストを返す。dayを省くと、読める中で最新の日を返す。
 
     日付の基準(posted/acquired)が違うものが同じ日にあれば、すべて返す。
     withheldは、非公開の投稿を含みうるため返さなかった、同じ日のダイジェストの数。
+    withheld_daysは、同じ理由で読めるものが1つもない日。返した日より新しい日が含まれることもある。
     """
     row = read_row("digests", "body")
     records = json.loads(row[0])["records"] if row else {}
@@ -380,6 +394,9 @@ def get_digest(
         "digests": digests,
         "withheld": withheld,
         "available_days": days[:RECENT_DAYS],
+        "withheld_days": sorted({name[0] for name in ready} - set(days), reverse=True)[
+            :RECENT_DAYS
+        ],
     }
 
 
