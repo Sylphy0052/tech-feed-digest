@@ -172,7 +172,7 @@ python3 app.py
 
 「この結果を削除」で元記事を残してダイジェストだけを削除できます。元記事を削除したり個別要約が変わったりすると、その記事を含む結果はすべて削除されます。すでに送信した内容は取り消せません。
 
-## GitHub、Rust・Goのブログ、arXivとHugging Faceの論文を購読する
+## GitHub、公式の更新履歴、Rust・Goのブログ、arXivとHugging Faceの論文を購読する
 
 「取得設定」の「公開フィードの直接取得」で「＋フィードを追加」を押し、配信ごとに種類と対象件数（1〜100件）を選んで保存します。初期状態では購読しません。
 
@@ -224,9 +224,29 @@ python3 app.py
 - 著者、票の数、Hugging Faceのページと公開コードのURL、要旨をClaudeに送って要約します。論文の本文は読みません。
 - 土日の一覧は通常0件です。0件だった日と、賛成票10以上の論文がなかった日は「取得状況」に分けて示します。
 
+### AnthropicとOpenAIの更新履歴を読む
+
+「取得設定」の「公開フィードの直接取得」で「＋公式の更新履歴を追加」を押して保存すると、「Claude Docs」と「OpenAI Docs」を購読します。ニュース記事にならない新モデルや機能の変更も拾えます。
+
+| 取得元 | 読む先 | 1件の記事にする単位 |
+| --- | --- | --- |
+| Claude Docs | [Claude API](https://platform.claude.com/docs/en/release-notes/overview) | 日付 |
+| Claude Docs | [Claude Code](https://code.claude.com/docs/en/changelog) | 版 |
+| Claude Docs | [Claudeアプリ](https://claude.com/changelog) | RSSの項目 |
+| OpenAI Docs | [OpenAI API](https://developers.openai.com/api/docs/changelog) | 日付 |
+| OpenAI Docs | [Codex](https://learn.chatgpt.com/docs/changelog) | RSSの項目 |
+| OpenAI Docs | [OpenAIモデル](https://help.openai.com/en/articles/9624314-model-release-notes)と[ChatGPT](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)のリリースノート | 日付 |
+
+- 毎日の取得では直近7日分を読み直します。遅れて載った発表を拾い、後から本文が変わった記事は要約し直します。手動の取得では、指定した期間のうち掲載が残っている分を載せます。1時間ごとの新着確認では読みません。
+- 対象件数は読む先1か所ごとの上限で、初期値は100件です。超えた分は古いものから見送り、「取得状況」に件数を示します。
+- 日付しか分からない記事の投稿時刻は、日本時間の9時とします。
+- 保存する本文は1件につき32,000字まで、要約に使うのは先頭の18,000字までです。超えた記事には「本文は途中まで」「要約は前半のみ」と表示します。
+- 読み取りに失敗したとき、記事を1件も読み取れないとき、記事の数が前回の半分未満に減ったときは、読む先ごとに「取得状況」へ理由を出します。ほかの読む先の取得は続けます。
+- ClaudeアプリのRSSは最新の49件だけを載せます。1週間ほど取得が止まると、その間の記事を取りこぼすことがあります。
+
 ### 送信と要約の範囲
 
-GitHub、Rust Blog、Go Blog、arXiv、Hugging Faceには公開検索を使いません。転送先や記事ページ、添付ファイルには自動で接続せず、要約する記事の本文や抜粋を配信やREADMEから取り出してClaudeに送ります。毎日の自動要約の上限は手動・毎時取得には適用されません。「取得状況」で購読先ごとの新着数と失敗理由を確認できます。
+GitHub、Claude Docs、OpenAI Docs、Rust Blog、Go Blog、arXiv、Hugging Faceには公開検索を使いません。Claudeアプリの更新履歴だけは各記事のページを開いて本文を読みます。それ以外は、転送先や記事ページ、添付ファイルには自動で接続せず、要約する記事の本文や抜粋を配信やREADMEから取り出してClaudeに送ります。毎日の自動要約の上限は手動・毎時取得には適用されません。「取得状況」で購読先ごとの新着数と失敗理由を確認できます。
 
 チェックを外すとそのサイトの取得を休止します。行の「外す」を押して保存すると購読を解除します。保存済みの記事は残ります。
 
