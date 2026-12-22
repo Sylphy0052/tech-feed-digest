@@ -252,6 +252,7 @@ POPULAR_FEED = re.compile(r"https://api\.github\.com/search/repositories\?q=[A-Z
                           r"&sort=stars&order=desc&per_page=100", re.ASCII)
 README_FEED = re.compile(rf"https://api\.github\.com/repos/{REPOSITORY}/readme", re.ASCII)
 ARXIV_FEEDS = tuple("https://rss.arxiv.org/rss/" + fields for fields in ("cs.AI+cs.SE", "cs.CL+cs.SD+eess.AS", "cs.CV"))
+DAILY_PAPERS = re.compile(r"https://huggingface\.co/api/daily_papers\?date=\d{4}-\d\d-\d\d&limit=100&p=\d", re.ASCII)
 README_TYPE = "application/vnd.github.raw+json"
 FEED_TYPES = ("application/atom+xml", "application/rss+xml", "application/xml", "text/xml")
 
@@ -313,6 +314,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     readme = feed and README_FEED.fullmatch(original)
     github = releases or popular or readme
     arxiv = feed and original in ARXIV_FEEDS
+    papers = feed and DAILY_PAPERS.fullmatch(original)
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
@@ -327,7 +329,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             raise ValueError("Qiita APIのURLを確認してください。")
         if feed:
             fixed = url == original and (url in OFFICIAL_RSS.values() or NOTE_TAG_FEED.fullmatch(url)
-                                         or github or arxiv or url in BLOG_FEEDS.values())
+                                         or github or arxiv or papers or url in BLOG_FEEDS.values())
             direct = target.scheme == "https" and host == origin and host in ("qiita.com", "zenn.dev")
             if not fixed and not direct:
                 raise ValueError("配信元のURLを確認してください。")
@@ -353,7 +355,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if target.scheme == "https":
                 conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=host)
             accept = ", ".join(FEED_TYPES) if feed else "text/html"
-            if qiita or releases or popular:
+            if qiita or releases or popular or papers:
                 accept = "application/json"
             elif readme:
                 accept = README_TYPE
@@ -362,7 +364,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if qiita:
                     raise ValueError("Qiita APIの転送先には接続できません。")
-                if feed and (github or arxiv or original in BLOG_FEEDS.values()):
+                if feed and (github or arxiv or papers or original in BLOG_FEEDS.values()):
                     raise ValueError("購読先からの転送は許可していません。")
                 destination = urljoin(url, response.getheader("Location"))
                 if same_article and destination.rstrip("/") != url.rstrip("/"):
@@ -378,7 +380,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 raise RateLimited(hostname, response.status)
             if readme and response.status == 404:
                 return {"readme": ""}
-            if arxiv and response.status in (500, 502, 503, 504):
+            if (arxiv or papers) and response.status in (500, 502, 503, 504):
                 raise TemporaryConnectionError(f"配信元で一時的な障害が起きています（HTTP {response.status}）。")
             if response.status != 200:
                 raise ValueError(f"ページを取得できません（HTTP {response.status}）。")
@@ -388,6 +390,9 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
             elif popular or readme:
                 if response.headers.get_content_type() != ("application/json" if popular else README_TYPE):
                     raise ValueError("GitHubの応答形式が異なります。")
+            elif papers:
+                if response.headers.get_content_type() != "application/json":
+                    raise ValueError("Hugging Faceの応答形式が異なります。")
             elif feed:
                 mime = response.headers.get_content_type()
                 if mime not in FEED_TYPES and not (url == OFFICIAL_RSS["Mistral AI"] and mime == "text/plain"):
@@ -405,7 +410,7 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                 chunk = response.read1(min(16384, limit - len(content)))
                 if not chunk:
                     # read1 can return EOF with bytes still due under Content-Length.
-                    if (check_length or arxiv) and response.length:
+                    if (check_length or arxiv or papers) and response.length:
                         raise http.client.IncompleteRead(bytes(content), response.length)
                     break
                 content.extend(chunk)
@@ -428,6 +433,11 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
                     return {"popular": json.loads(html)}
                 except (ValueError, RecursionError) as exc:
                     raise ValueError("GitHubの検索結果を読めませんでした。") from exc
+            if papers:
+                try:
+                    return {"papers": json.loads(html)}
+                except (ValueError, RecursionError) as exc:
+                    raise ValueError("Hugging Faceの論文一覧を読めませんでした。") from exc
             if readme:
                 return {"readme": html[:32000]}
             if feed:
