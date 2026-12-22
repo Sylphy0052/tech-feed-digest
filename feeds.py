@@ -635,6 +635,15 @@ def read_papers(failures, current, *, failed_feeds, retry_counts, notes):
     return list(papers.values()), total
 
 
+def paper_spellings(url):
+    """Yield the feed's address first, then others the same paper may have been saved or deleted under."""
+    number = url.removeprefix("https://arxiv.org/abs/")
+    for version in ("", *(f"v{n}" for n in range(1, 10))):
+        for scheme in ("https", "http"):
+            for page, suffix in (("abs", ""), ("html", ""), ("pdf", ""), ("pdf", ".pdf")):
+                yield f"{scheme}://arxiv.org/{page}/{number}{version}{suffix}"
+
+
 def paper_pages(targets, papers, identify, is_known, exclude, current, *, unmatched):
     """Yield new papers, title matches first. Rejected ones never use up a subscription's limit."""
     folded = [(row, fold(row["title"]), fold(row["abstract"])) for row in papers]

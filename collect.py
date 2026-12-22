@@ -14,7 +14,8 @@ import cli_usage
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
 from feeds import (DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, feed_pages, note_priority, note_tag_feeds,
-                   paper_pages, parse_feed, popular_pages, read_papers, search_popular, split_popular, subscriptions)
+                   paper_pages, paper_spellings, parse_feed, popular_pages, read_papers, search_popular, split_popular,
+                   subscriptions)
 from periods import collection_period, posting_day
 from reader import (OFFICIAL_RSS, RateLimited, TemporaryConnectionError, note_url, posting_time,
                     prefer_posted, preview, stamp)
@@ -714,7 +715,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 known = known_keys(state)
                 # Without a single entry, reporting "no match" for each search would be misleading.
                 pages = paper_pages(targets, papers, identify,
-                                    lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
+                                    lambda url: any(seen_before(form, known) or bool(deleted and deleted(form))
+                                                    for form in paper_spellings(url)),
                                     settings["exclude"], current, unmatched=unmatched) if entry_count else ()
             elif targets:
                 if new_only and site == "Zenn":
