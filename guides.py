@@ -22,6 +22,8 @@ from reader import (
 PAGE_LIMIT = 20
 # A list that stays this small for this many days in a row is accepted as the new size.
 SHRINK_DAYS = 3
+# A guide that could not be read on this many days is given up. Some listed pages have no Markdown version.
+UNREADABLE_DAYS = 3
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
 # Only these paths count as guides. API references, changelogs, adverts and galleries stay out.
@@ -166,6 +168,23 @@ def record(delta: dict[str, dict], pages: list[str]) -> None:
         change["add"] = sorted(known.union(change["add"]))
 
 
+def give_up(page: str, records: dict[str, dict], delta: dict[str, dict]) -> bool:
+    """Count today as a day on which the page could not be read. Record the page after too many."""
+    days = {stamp()[:10]}
+    for row in records.values():
+        days.update(row.get("unreadable", {}).get(page, []))
+    if len(days) >= UNREADABLE_DAYS:
+        record(delta, [page])
+        return True
+    for change in delta.values():
+        if page in change["current"]:
+            change["unreadable"] = {
+                **change.get("unreadable", {}),
+                page: sorted(days),
+            }
+    return False
+
+
 def read_guide(url: str, retry_counts: Counter) -> tuple[str, str]:
     """Return the title and the text of a guide."""
     markdown = retry_once(lambda: preview(url + ".md", feed=True), retry_counts)[
@@ -224,6 +243,8 @@ def guide_pages(
             timeouts = timeouts + 1 if isinstance(exc, TemporaryConnectionError) else 0
             if isinstance(exc, RateLimited) or timeouts >= PAGE_TIMEOUTS:
                 return
+            if not timeouts and give_up(page, records, delta):
+                notes.append(f"{page} {UNREADABLE_DAYS}日読めなかったため対象から外しました")
             continue
         timeouts = 0
         if any(term in f"{title} {text}".lower() for term in exclude):

@@ -306,6 +306,8 @@ def save_guides(db, delta):
         record["pages"] = sorted(set(record["pages"]).union(change["add"]))
         record["count"] = change.get("count", record["count"])
         record["smaller"] = change.get("smaller")
+        unreadable = {**record.get("unreadable", {}), **change.get("unreadable", {})}
+        record["unreadable"] = {page: days for page, days in unreadable.items() if page not in record["pages"]}
         db.execute("REPLACE INTO guide_pages VALUES (?,?)", (url, json.dumps(record)))
 
 
