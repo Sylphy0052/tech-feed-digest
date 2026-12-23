@@ -35,21 +35,34 @@ NO_TEXT_REASONS = (
 )
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
-# Only these paths count as guides. API references, changelogs, adverts and galleries stay out.
+# Pages with one of these names anywhere in the path are update histories, prices or indexes.
+NOT_GUIDES = frozenset(
+    (
+        "all",
+        "changelog",
+        "deprecations",
+        "model-deprecations",
+        "pricing",
+        "release-notes",
+        "releases",
+        "whats-new",
+    )
+)
+# Only these paths count as guides. API references, adverts and galleries stay out.
 GUIDE_PATHS = {
     "Claude API": re.compile(
         r"https://platform\.claude\.com/docs/en/(?:build-with-claude|agents-and-tools|managed-agents|models"
         rf"|about-claude|test-and-evaluate|manage-claude|cli-sdks-libraries)/{PATH}"
     ),
     "Claude Code": re.compile(
-        rf"https://code\.claude\.com/docs/en/(?!changelog$){PATH}"
+        rf"https://code\.claude\.com/docs/en/{PATH}"
     ),
     "OpenAI API": re.compile(
-        r"https://developers\.openai\.com/(?:api/docs/(?!(?:changelog|deprecations|pricing)$)"
-        rf"|api/training/|cookbook/(?:examples|articles)/|plugins/(?:build|guides|deploy|concepts)/){PATH}"
+        r"https://developers\.openai\.com/(?:api/docs/|api/training/|cookbook/(?:examples|articles)/"
+        rf"|plugins/(?:build|guides|deploy|concepts)/){PATH}"
     ),
     "Codex・ChatGPT": re.compile(
-        rf"https://learn\.chatgpt\.com/(?:docs/(?!changelog$)|use-cases/(?!collections(?:/|$))|guides/){PATH}"
+        rf"https://learn\.chatgpt\.com/(?:docs/|use-cases/(?!collections(?:/|$))|guides/){PATH}"
     ),
 }
 
@@ -99,7 +112,11 @@ def listed_pages(url: str, text: str) -> set[str]:
     for link in links:
         page = urljoin(url, link).split("#")[0].split("?")[0].rstrip("/")
         page = page.removesuffix(".md")
-        if pattern.fullmatch(page) and not page.endswith(".txt"):
+        if (
+            pattern.fullmatch(page)
+            and not page.endswith(".txt")
+            and NOT_GUIDES.isdisjoint(page.split("/"))
+        ):
             pages.add(page)
     return pages
 
