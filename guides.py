@@ -36,17 +36,9 @@ NO_TEXT_REASONS = (
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
 # Pages with one of these names anywhere in the path are update histories, prices or indexes.
-NOT_GUIDES = frozenset(
-    (
-        "all",
-        "changelog",
-        "deprecations",
-        "model-deprecations",
-        "pricing",
-        "release-notes",
-        "releases",
-        "whats-new",
-    )
+# Names such as "whats-new-opus-5-6" stay in: those pages explain how to move to one model.
+NOT_GUIDES = re.compile(
+    r"/(?:all|changelog|release-notes|releases|whats-new|(?:[\w.-]+-)?(?:deprecations|pricing))(?=/|$)"
 )
 # Only these paths count as guides. API references, adverts and galleries stay out.
 GUIDE_PATHS = {
@@ -115,7 +107,7 @@ def listed_pages(url: str, text: str) -> set[str]:
         if (
             pattern.fullmatch(page)
             and not page.endswith(".txt")
-            and NOT_GUIDES.isdisjoint(page.split("/"))
+            and not NOT_GUIDES.search(page)
         ):
             pages.add(page)
     return pages

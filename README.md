@@ -292,7 +292,7 @@ claude mcp list
 | OpenAI Docs | `developers.openai.com/api/docs/llms.txt`と`sitemap-0.xml` | APIの説明、cookbook、プラグインの作り方 |
 | OpenAI Docs | `learn.chatgpt.com/docs/llms.txt`と`chatgpt-sitemap-0.xml` | CodexとChatGPTの説明、活用例 |
 
-- API仕様、更新履歴、「What's new」の更新まとめ、料金、廃止予定、広告、作品例、研修講座、一覧だけのページは対象外です。
+- API仕様、更新履歴、ChatGPTの「What's new」、料金、廃止予定、広告、作品例、研修講座、一覧だけのページは対象外です。Claudeの新しいモデルへの移行を説明する「What's new in Claude Opus 5.6」のようなページは載せます。
 - 初回は一覧を記録するだけで、記事は保存しません。導入前に増えたガイドは載りません。
 - 一覧に公開日がないため、記事の日時は見つけた日時です。画面には「発見」と表示します。
 - 取得元ごとに1回20件までです。残りは件数を「取得状況」に示し、次回以降に載せます。
