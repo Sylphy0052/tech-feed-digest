@@ -306,8 +306,8 @@ def save_guides(db, delta):
         record["pages"] = sorted(set(record["pages"]).union(change["add"]))
         record["count"] = change.get("count", record["count"])
         record["smaller"] = change.get("smaller")
-        failed = {**record.get("failed", {}), **change.get("failed", {})}
-        record["failed"] = {page: failure for page, failure in failed.items() if page not in record["pages"]}
+        pending = {**record.get("pending", {}), **change.get("pending", {})}
+        record["pending"] = {page: failure for page, failure in pending.items() if page not in record["pages"]}
         db.execute("REPLACE INTO guide_pages VALUES (?,?)", (url, json.dumps(record)))
 
 

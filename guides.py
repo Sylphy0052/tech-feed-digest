@@ -24,6 +24,15 @@ PAGE_LIMIT = 20
 SHRINK_DAYS = 3
 # A guide without readable text on this many days is given up. Some listed pages have no Markdown version.
 UNREADABLE_DAYS = 3
+# Parts of the error messages of `reader.preview` and `read_guide` that count towards those days.
+NO_TEXT_REASONS = (
+    "HTTP 404",
+    "HTTP 410",
+    "応答形式が異なります",
+    "転送は許可していません",
+    "読み取り上限",
+    "公開本文が不足しています",
+)
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
 # Only these paths count as guides. API references, changelogs, adverts and galleries stay out.
@@ -158,7 +167,7 @@ def compare_lists(
         for page in pages - recorded:
             found[page] = source.product
     # A list recorded as a whole must leave out the new guides, which are recorded only once saved.
-    waiting = {page for row in records.values() for page in row.get("failed", {})}
+    waiting = {page for row in records.values() for page in row.get("pending", {})}
     for change in delta.values():
         new = (found.keys() | waiting) & set(change["add"])
         change["add"] = sorted(set(change["add"]) - new)
@@ -175,7 +184,7 @@ def record(delta: dict[str, dict], pages: list[str]) -> None:
 
 def past_failures(page: str, records: dict[str, dict]) -> dict:
     """Return when the page last failed, and the days on which it had no readable text."""
-    rows = [row["failed"][page] for row in records.values() if page in row.get("failed", {})]
+    rows = [row["pending"][page] for row in records.values() if page in row.get("pending", {})]
     return dict(
         last=max((row["last"] for row in rows), default=""),
         unreadable=sorted({day for row in rows for day in row["unreadable"]}),
@@ -184,10 +193,9 @@ def past_failures(page: str, records: dict[str, dict]) -> dict:
 
 def has_no_text(exc: ValueError) -> bool:
     """Tell a page without a usable Markdown version from an outage or a refusal, which may clear."""
-    if isinstance(exc, (RateLimited, TemporaryConnectionError)) or getattr(exc, "category", None):
-        return False
-    status = re.search(r"HTTP (\d+)", str(exc))
-    return not status or status[1] in ("404", "410")
+    return not isinstance(exc, (RateLimited, TemporaryConnectionError)) and any(
+        reason in str(exc) for reason in NO_TEXT_REASONS
+    )
 
 
 def note_failure(page: str, exc: ValueError, records: dict[str, dict], delta: dict[str, dict]) -> bool:
@@ -201,7 +209,7 @@ def note_failure(page: str, exc: ValueError, records: dict[str, dict], delta: di
         return True
     for change in delta.values():
         if page in change["current"]:
-            change["failed"] = {**change.get("failed", {}), page: dict(last=now, unreadable=days)}
+            change["pending"] = {**change["pending"], page: dict(last=now, unreadable=days)}
     return False
 
 
@@ -255,6 +263,9 @@ def guide_pages(
     )
     if len(wanted) > PAGE_LIMIT:
         notes.append(f"新しいガイド 上限のため{len(wanted) - PAGE_LIMIT}件を次回以降へ")
+    # Remember every guide until it is saved, even if this run never gets to it.
+    for change in delta.values():
+        change["pending"] = {page: past_failures(page, records) for page in wanted if page in change["current"]}
     timeouts = 0
     for page in wanted[:PAGE_LIMIT]:
         if not current():
