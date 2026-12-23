@@ -297,6 +297,25 @@ def save_stars(db, rows):
     db.execute("DELETE FROM repo_stars WHERE day<=?", ((today - timedelta(days=STAR_DAYS)).isoformat(),))
 
 
+def save_guides(db, delta):
+    """Update the recorded page lists, in the same transaction that saves the guides."""
+    db.execute("CREATE TABLE IF NOT EXISTS guide_pages (list TEXT PRIMARY KEY, body TEXT NOT NULL)")
+    for url, change in delta.items():
+        row = db.execute("SELECT body FROM guide_pages WHERE list=?", (url,)).fetchone()
+        record = json.loads(row[0]) if row else {"pages": [], "count": 0}
+        record["pages"] = sorted(set(record["pages"]).union(change["add"]))
+        record["count"] = change.get("count", record["count"])
+        record["smaller"] = change.get("smaller")
+        pending = {**record.get("pending", {}), **change.get("pending", {})}
+        record["pending"] = {page: failure for page, failure in pending.items() if page not in record["pages"]}
+        db.execute("REPLACE INTO guide_pages VALUES (?,?)", (url, json.dumps(record)))
+
+
+def load_guides(db):
+    db.execute("CREATE TABLE IF NOT EXISTS guide_pages (list TEXT PRIMARY KEY, body TEXT NOT NULL)")
+    return {url: json.loads(body) for url, body in db.execute("SELECT list, body FROM guide_pages")}
+
+
 def store(command, payload):
     with sqlite3.connect(HOME / "feed.sqlite") as db:
         db.execute("CREATE TABLE IF NOT EXISTS feed (id INTEGER PRIMARY KEY, version INTEGER, body TEXT)")
@@ -306,6 +325,8 @@ def store(command, payload):
                        "(key TEXT PRIMARY KEY, is_update INTEGER NOT NULL, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS daily_plan "
                        "(id INTEGER PRIMARY KEY, day TEXT NOT NULL, metadata TEXT NOT NULL, used INTEGER NOT NULL)")
+        if command == "load_guides":
+            return load_guides(db)
         if command == "stars":
             return save_stars(db, payload)
         if command == "stage":
@@ -336,6 +357,8 @@ def store(command, payload):
             state = json.loads(body)
             before = len(state["items"])
             updated = apply_collection(state, **{k: v for k, v in payload.items() if k != "consent"})
+            if updated is not None:
+                save_guides(db, payload["result"].get("guides", {}))
             if command == "daily" and updated is not None:
                 db.execute("DELETE FROM feed_pending")
                 db.execute("DELETE FROM daily_plan")
@@ -484,7 +507,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
                              checkpoint=checkpoint if scheduled else None,
                              can_send=can_send if scheduled else None, rss_matches=rss_matches,
                              record_search_groups=scheduled and bool(daily),
-                             record_stars=record_stars)
+                             record_stars=record_stars, guides=None if hourly else store("load_guides", None))
             if result and rss_matches:
                 result["rssMatches"] = rss_matches
             if result and deferred:

@@ -269,6 +269,17 @@ CHANGELOGS = {
     "https://help.openai.com/en/articles/9624314-model-release-notes": ("text/html",),
     "https://help.openai.com/en/articles/6825453-chatgpt-release-notes": ("text/html",),
 }
+# Page lists used to find new guides, and the guides themselves as Markdown.
+GUIDE_LISTS = {
+    "https://platform.claude.com/llms.txt": ("text/plain",),
+    "https://code.claude.com/docs/llms.txt": ("text/plain",),
+    "https://developers.openai.com/api/docs/llms.txt": ("text/plain",),
+    "https://developers.openai.com/sitemap-0.xml": FEED_TYPES,
+    "https://learn.chatgpt.com/docs/llms.txt": ("text/plain",),
+    "https://learn.chatgpt.com/chatgpt-sitemap-0.xml": FEED_TYPES,
+}
+GUIDE_PAGE = re.compile(r"https://(?:platform\.claude\.com/docs|code\.claude\.com/docs|developers\.openai\.com"
+                        r"|learn\.chatgpt\.com)(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+\.md", re.ASCII)
 CLAUDE_UPDATE = re.compile(r"https://claude\.com/changelog/[a-z0-9][a-z0-9-]{0,200}", re.ASCII)
 
 
@@ -330,7 +341,8 @@ def read_page(url, feed=False, qiita=False, limited_hosts=(), visited=None, visi
     github = releases or popular or readme
     arxiv = feed and original in ARXIV_FEEDS
     papers = feed and DAILY_PAPERS.fullmatch(original)
-    changelog = CHANGELOGS.get(original) if feed else None
+    changelog = (CHANGELOGS.get(original) or GUIDE_LISTS.get(original)
+                 or (("text/markdown",) if GUIDE_PAGE.fullmatch(original) else None)) if feed else None
     for _ in range(5):
         target = urlsplit(url)
         if (len(url) > 3000 or target.scheme not in ("https", "http") or target.username is not None
