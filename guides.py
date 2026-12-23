@@ -22,7 +22,7 @@ from reader import (
 PAGE_LIMIT = 20
 # A list that stays this small for this many days in a row is accepted as the new size.
 SHRINK_DAYS = 3
-# A guide that could not be read on this many days is given up. Some listed pages have no Markdown version.
+# A guide without readable text on this many days is given up. Some listed pages have no Markdown version.
 UNREADABLE_DAYS = 3
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
@@ -75,7 +75,8 @@ SITE_LISTS = {
         ),
     },
 }
-assert {url for lists in SITE_LISTS.values() for url in lists} == set(GUIDE_LISTS)
+PAGE_LISTS = {url: source for lists in SITE_LISTS.values() for url, source in lists.items()}
+assert set(PAGE_LISTS) == set(GUIDE_LISTS)
 
 
 def listed_pages(url: str, text: str) -> set[str]:
@@ -84,9 +85,7 @@ def listed_pages(url: str, text: str) -> set[str]:
         links = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", text)
     else:
         links = re.findall(r"\]\(([^()\s]+)\)", text)
-    pattern = GUIDE_PATHS[
-        next(lists[url].product for lists in SITE_LISTS.values() if url in lists)
-    ]
+    pattern = GUIDE_PATHS[PAGE_LISTS[url].product]
     pages = set()
     for link in links:
         page = urljoin(url, link).split("#")[0].split("?")[0].rstrip("/")
@@ -96,8 +95,8 @@ def listed_pages(url: str, text: str) -> set[str]:
     return pages
 
 
-def smaller_days(previous: dict, pages: set[str], today: str) -> dict:
-    """Count the days in a row on which the same shrunken list was read."""
+def shrink_record(previous: dict, pages: set[str], today: str) -> dict:
+    """Return the digest of a shrunken list, and the days in a row on which that same list was read."""
     digest = hashlib.sha256("\n".join(sorted(pages)).encode()).hexdigest()
     old = previous.get("smaller") or {}
     days = old.get("days", []) if old.get("digest") == digest else []
@@ -140,7 +139,7 @@ def compare_lists(
             notes.append(f"{source.label} 記録{len(pages)}件（初回のため記録のみ）")
             continue
         if len(pages) * 2 < previous["count"]:
-            smaller = smaller_days(previous, pages, today)
+            smaller = shrink_record(previous, pages, today)
             if len(smaller["days"]) < SHRINK_DAYS:
                 delta[url] = dict(add=[], smaller=smaller, current=[])
                 failed_feeds.add(url)
@@ -158,6 +157,12 @@ def compare_lists(
         notes.append(f"{source.label} 掲載{len(pages)}件（記録{len(previous['pages'])}件）")
         for page in pages - recorded:
             found[page] = source.product
+    # A list recorded as a whole must leave out the new guides, which are recorded only once saved.
+    waiting = {page for row in records.values() for page in row.get("failed", {})}
+    for change in delta.values():
+        new = (found.keys() | waiting) & set(change["add"])
+        change["add"] = sorted(set(change["add"]) - new)
+        change["current"] = sorted(new.union(change["current"]))
     return found
 
 
@@ -168,20 +173,35 @@ def record(delta: dict[str, dict], pages: list[str]) -> None:
         change["add"] = sorted(known.union(change["add"]))
 
 
-def give_up(page: str, records: dict[str, dict], delta: dict[str, dict]) -> bool:
-    """Count today as a day on which the page could not be read. Record the page after too many."""
-    days = {stamp()[:10]}
-    for row in records.values():
-        days.update(row.get("unreadable", {}).get(page, []))
+def past_failures(page: str, records: dict[str, dict]) -> dict:
+    """Return when the page last failed, and the days on which it had no readable text."""
+    rows = [row["failed"][page] for row in records.values() if page in row.get("failed", {})]
+    return dict(
+        last=max((row["last"] for row in rows), default=""),
+        unreadable=sorted({day for row in rows for day in row["unreadable"]}),
+    )
+
+
+def has_no_text(exc: ValueError) -> bool:
+    """Tell a page without a usable Markdown version from an outage or a refusal, which may clear."""
+    if isinstance(exc, (RateLimited, TemporaryConnectionError)) or getattr(exc, "category", None):
+        return False
+    status = re.search(r"HTTP (\d+)", str(exc))
+    return not status or status[1] in ("404", "410")
+
+
+def note_failure(page: str, exc: ValueError, records: dict[str, dict], delta: dict[str, dict]) -> bool:
+    """Save the failure, or record the page and return True once it had no text on too many days."""
+    now = stamp()
+    days = past_failures(page, records)["unreadable"]
+    if has_no_text(exc):
+        days = sorted({*days, now[:10]})
     if len(days) >= UNREADABLE_DAYS:
         record(delta, [page])
         return True
     for change in delta.values():
         if page in change["current"]:
-            change["unreadable"] = {
-                **change.get("unreadable", {}),
-                page: sorted(days),
-            }
+            change["failed"] = {**change.get("failed", {}), page: dict(last=now, unreadable=days)}
     return False
 
 
@@ -228,7 +248,11 @@ def guide_pages(
     )
     known = [page for page in found if is_known(page)]
     record(delta, known)
-    wanted = sorted(found.keys() - set(known))
+    # Pages that failed before go last, so that they cannot keep the others from being read.
+    wanted = sorted(
+        found.keys() - set(known),
+        key=lambda page: (past_failures(page, records)["last"], page),
+    )
     if len(wanted) > PAGE_LIMIT:
         notes.append(f"新しいガイド 上限のため{len(wanted) - PAGE_LIMIT}件を次回以降へ")
     timeouts = 0
@@ -241,10 +265,10 @@ def guide_pages(
         except ValueError as exc:
             failures[f"{label} 本文取得", str(exc)] += 1
             timeouts = timeouts + 1 if isinstance(exc, TemporaryConnectionError) else 0
+            if note_failure(page, exc, records, delta):
+                notes.append(f"{page} {UNREADABLE_DAYS}日読めなかったため対象から外しました")
             if isinstance(exc, RateLimited) or timeouts >= PAGE_TIMEOUTS:
                 return
-            if not timeouts and give_up(page, records, delta):
-                notes.append(f"{page} {UNREADABLE_DAYS}日読めなかったため対象から外しました")
             continue
         timeouts = 0
         if any(term in f"{title} {text}".lower() for term in exclude):

@@ -306,8 +306,8 @@ def save_guides(db, delta):
         record["pages"] = sorted(set(record["pages"]).union(change["add"]))
         record["count"] = change.get("count", record["count"])
         record["smaller"] = change.get("smaller")
-        unreadable = {**record.get("unreadable", {}), **change.get("unreadable", {})}
-        record["unreadable"] = {page: days for page, days in unreadable.items() if page not in record["pages"]}
+        failed = {**record.get("failed", {}), **change.get("failed", {})}
+        record["failed"] = {page: failure for page, failure in failed.items() if page not in record["pages"]}
         db.execute("REPLACE INTO guide_pages VALUES (?,?)", (url, json.dumps(record)))
 
 
@@ -325,7 +325,7 @@ def store(command, payload):
                        "(key TEXT PRIMARY KEY, is_update INTEGER NOT NULL, body TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS daily_plan "
                        "(id INTEGER PRIMARY KEY, day TEXT NOT NULL, metadata TEXT NOT NULL, used INTEGER NOT NULL)")
-        if command == "guides":
+        if command == "load_guides":
             return load_guides(db)
         if command == "stars":
             return save_stars(db, payload)
@@ -507,7 +507,7 @@ def collect_saved(state, settings, terms=None, *, hourly=False, scheduled=False,
                              checkpoint=checkpoint if scheduled else None,
                              can_send=can_send if scheduled else None, rss_matches=rss_matches,
                              record_search_groups=scheduled and bool(daily),
-                             record_stars=record_stars, guides=None if hourly else store("guides", None))
+                             record_stars=record_stars, guides=None if hourly else store("load_guides", None))
             if result and rss_matches:
                 result["rssMatches"] = rss_matches
             if result and deferred:

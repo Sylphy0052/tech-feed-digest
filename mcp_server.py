@@ -184,6 +184,8 @@ def brief(item: Item) -> dict[str, Any]:
         "url": item["url"],
         "site": item["s"],
         "posted": item.get("posted", ""),
+        # New guides have no publication date.
+        **({"posted_is_found_time": True} if item.get("found") else {}),
         "acquired": item.get("date", ""),
         "tags": item["tags"],
         "purposes": item.get("purposes", []),
@@ -224,6 +226,7 @@ def search_articles(
 
     queryは空白で区切った語の一致で順位付けする。語の一部だけが一致した記事も下位に含むため、
     totalは関連記事の件数とはみなさない。withheldは、非公開の投稿を含みうるため検索しなかった記事の総数。
+    posted_is_found_timeがtrueの記事では、postedは公開日時ではなく、アプリが見つけた日時を表す。
     """
     if since and until and since > until:
         raise ToolError("sinceはuntil以前の日付にしてください。")

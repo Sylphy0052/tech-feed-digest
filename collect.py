@@ -926,6 +926,8 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
             details += "・" + "、".join(f"{label} 新着{counts[label]}件" + (no_match if label in unmatched else "")
                                     for label, _ in targets.values())
             details += "".join("・" + note for note in notes)
+            if new_guides := sum(item["s"] == site and bool(item.get("found")) for item in added):
+                details += f"・使い方ガイド 新着{new_guides}件"
             if site == "GitHub" and not new_only and not recent_period and any(
                     f["kind"] == "githubPopular" for f in settings["feeds"]):
                 details += "・人気リポジトリは対象外の期間のため見送り"
@@ -1016,7 +1018,8 @@ def summarize_ranked(result, reading, slots, checkpoint, can_send, progress):
 
     def order(job):
         page = job[0]
-        return rank_article(page, reading)["score"], posting_time(page.get("posted", ""))
+        # A guide is dated when found, which must not put it ahead of articles with the same score.
+        return rank_article(page, reading)["score"], not page.get("found"), posting_time(page.get("posted", ""))
 
     jobs.sort(key=order, reverse=True)
     started = monotonic()
