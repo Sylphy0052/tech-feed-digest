@@ -14,6 +14,8 @@ import cli_usage
 from changelogs import changelog_pages, entry_fragment
 from discovery import (ARTICLE_SITES, OFFICIAL, QUERY_LIMIT, SITES, SUMMARY_LIMIT, UsageLimitError,
                        article_path, search, summarize)
+from guides import guide_pages
+from guides import record as record_guides
 from feeds import (CHANGELOG_SITES, DAILY_ONLY, DIRECT_ONLY, SOURCES, article_url, daily_paper_pages, feed_pages,
                    note_priority, note_tag_feeds, paper_pages, paper_spellings, paper_url, parse_feed, popular_pages,
                    read_papers, search_popular, split_popular, subscriptions)
@@ -618,12 +620,13 @@ def summarize_batch(jobs, checkpoint, can_send):
 
 def collect(settings, state, current, deleted=None, progress=None, *, new_only=False,
             checkpoint=None, can_send=None, period=None, check_updates=False, rss_matches=None,
-            record_search_groups=False, defer_summaries=False, record_stars=None):
+            record_search_groups=False, defer_summaries=False, record_stars=None, guides=None):
     period = period or collection_period(state.get("settings", {}), hourly=new_only)
     undated, dated = {}, set()
     article_failures = {}
     recovered = set()
     started = monotonic()
+    guide_delta = {}
     reports = {}
     metrics = {}
     confirmed = set()
@@ -735,6 +738,14 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                                         lambda url: seen_before(url, removed) or bool(deleted and deleted(url)),
                                         failures, current, failed_feeds=failed_feeds, retry_counts=retry_counts,
                                         notes=notes)
+                # Guides carry no date, so hourly checks and earlier periods cannot look for them.
+                if guides is not None and targets and recent_period:
+                    known = known_keys(state)
+                    pages = chain(pages, guide_pages(
+                        site, guides, guide_delta, identify,
+                        lambda url: seen_before(url, known) or bool(deleted and deleted(url)),
+                        settings["exclude"], failures, current, failed_feeds=failed_feeds,
+                        retry_counts=retry_counts, notes=notes))
             elif targets:
                 if new_only and site == "Zenn":
                     lookback_hours = 12
@@ -960,6 +971,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
                 metrics[skipped] = dict(outcome=problems[skipped])
                 messages.append(f"{skipped} 中断のため指定期間は未確認です。")
             break
+    record_guides(guide_delta, [item["url"] for item in added if item.get("found")])
     elapsed = monotonic() - started
     totals = (f"取得{page_count}件・要約{summary_count}件・計{elapsed:.1f}秒"
               f"（取得等{elapsed - total_summary_time:.1f}秒・要約{total_summary_time:.1f}秒）")
@@ -973,7 +985,7 @@ def collect(settings, state, current, deleted=None, progress=None, *, new_only=F
     if period.historical:
         counts += f"・過去記事 追加{past}件"
     totals = f"{counts}　{period.label}　" + totals
-    return {"items": added, "changes": changes, "undated": undated, "dated": sorted(dated),
+    return {"items": added, "changes": changes, "guides": guide_delta, "undated": undated, "dated": sorted(dated),
             "articleFailures": article_failures, "recovered": sorted(recovered),
             "calendar": dict(first=period.first, last=period.last, clock=period.clock, closed=period.closed,
                              observed=sorted(confirmed), problems=problems, sources=settings["sites"],
